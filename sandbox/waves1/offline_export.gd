@@ -1,0 +1,207 @@
+extends Node
+
+signal status_changed(message: String)
+
+const TakeFile = preload("res://take_file.gd")
+
+var active := false
+var cancelling := false
+var pid := -1
+var job: Dictionary
+var job_path := ""
+var last_progress := ""
+var last_check_usec := 0
+
+
+func start(take_path: String, output: String, width: int, height: int, fps: int, scene: Node, debug_enabled: bool = false) -> String:
+	if active:
+		return "An offline export is already running."
+	if not output.to_lower().ends_with(".mp4"):
+		return "Choose an output filename ending in .mp4."
+	if width < 2 or height < 2 or width > 7680 or height > 4320 or width % 2 != 0 or height % 2 != 0 or fps < 1 or fps > 120:
+		return "Invalid output dimensions or frame rate."
+	var device := RenderingServer.get_rendering_device()
+	if device == null:
+		return "Offline export requires a Vulkan rendering device."
+	var max_width := mini(device.limit_get(RenderingDevice.LIMIT_MAX_TEXTURE_SIZE_2D), mini(device.limit_get(RenderingDevice.LIMIT_MAX_FRAMEBUFFER_WIDTH), device.limit_get(RenderingDevice.LIMIT_MAX_VIEWPORT_DIMENSIONS_X)))
+	var max_height := mini(device.limit_get(RenderingDevice.LIMIT_MAX_TEXTURE_SIZE_2D), mini(device.limit_get(RenderingDevice.LIMIT_MAX_FRAMEBUFFER_HEIGHT), device.limit_get(RenderingDevice.LIMIT_MAX_VIEWPORT_DIMENSIONS_Y)))
+	if width > max_width or height > max_height:
+		return "The GPU cannot render %dx%d (maximum %dx%d)." % [width, height, max_width, max_height]
+	var take := TakeFile.new()
+	var error := take.load_take(take_path, scene)
+	if not error.is_empty():
+		return error
+	var ffmpeg_version := ""
+	for program in ["ffmpeg", "ffprobe"]:
+		var executable: String = program
+		var arguments := PackedStringArray(["-version"])
+		if OS.has_environment("FLATPAK_ID"):
+			executable = "/usr/bin/flatpak-spawn"
+			arguments = PackedStringArray(["--host", program, "-version"])
+		var output_lines := []
+		if OS.execute(executable, arguments, output_lines, true) != 0:
+			return program + " is required for offline export."
+		if program == "ffmpeg" and not output_lines.is_empty():
+			ffmpeg_version = str(output_lines[0]).get_slice("\n", 0)
+	var encoder_executable := "ffmpeg"
+	var encoder_arguments := PackedStringArray(["-hide_banner", "-encoders"])
+	if OS.has_environment("FLATPAK_ID"):
+		encoder_executable = "/usr/bin/flatpak-spawn"
+		encoder_arguments = PackedStringArray(["--host", "ffmpeg", "-hide_banner", "-encoders"])
+	var encoder_output := []
+	var encoder_code := OS.execute(encoder_executable, encoder_arguments, encoder_output, true)
+	var encoders := "\n".join(encoder_output)
+	if encoder_code != 0 or not encoders.contains("libx264") or not encoders.contains(" aac "):
+		return "FFmpeg with libx264 and AAC encoders is required."
+	var token := "%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var prefix := ProjectSettings.globalize_path("user://waves1-export-" + token)
+	job_path = prefix + ".json"
+	job = {
+		"take": take_path,
+		"output": output,
+		"width": width,
+		"height": height,
+		"fps": fps,
+		"temporary_output": output.get_base_dir().path_join(".%s.waves1-%s.tmp.mp4" % [output.get_file(), token]),
+		"progress": prefix + ".progress",
+		"result": prefix + ".result",
+		"cancel": prefix + ".cancel",
+		"debug_log": output.get_base_dir().path_join("%s.debug-%s.jsonl" % [output.get_file(), token]) if debug_enabled else "",
+	}
+	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.debug_log]:
+		if not path.is_empty() and FileAccess.file_exists(path):
+			return "Temporary export file already exists; try again."
+	var probe := FileAccess.open(job.temporary_output, FileAccess.WRITE)
+	if probe == null:
+		return "Cannot write to the selected destination: " + error_string(FileAccess.get_open_error())
+	probe.close()
+	var remove_error := DirAccess.remove_absolute(job.temporary_output)
+	if remove_error != OK:
+		return "Cannot remove temporary destination file: " + error_string(remove_error)
+	if debug_enabled:
+		var log := FileAccess.open(job.debug_log, FileAccess.WRITE)
+		if log == null:
+			return "Cannot create debug log: " + error_string(FileAccess.get_open_error())
+		var entry := JSON.stringify({
+			"event": "export_start", "time": Time.get_datetime_string_from_system(),
+			"take": take_path, "output": output, "width": width, "height": height, "fps": fps,
+			"ffmpeg_version": ffmpeg_version,
+		}) + "\n"
+		log.store_string(entry)
+		log.flush()
+		if log.get_error() != OK or log.get_length() != entry.to_utf8_buffer().size():
+			log.close()
+			return "Cannot write debug log: " + job.debug_log
+		log.close()
+	var file := FileAccess.open(job_path, FileAccess.WRITE)
+	if file == null:
+		return "Cannot create export job: " + error_string(FileAccess.get_open_error()) + _debug_suffix()
+	var text := JSON.stringify(job)
+	file.store_string(text)
+	file.flush()
+	if file.get_error() != OK or file.get_length() != text.to_utf8_buffer().size():
+		file.close()
+		return "Could not write export job." + _cleanup() + _debug_suffix()
+	file.close()
+	var worker_arguments := PackedStringArray([
+		"--path", ProjectSettings.globalize_path("res://"),
+		"--fixed-fps", str(fps), "--disable-vsync",
+	])
+	if DisplayServer.get_name().to_lower() == "wayland":
+		worker_arguments.append_array(PackedStringArray(["--display-driver", "wayland"]))
+	worker_arguments.append_array(PackedStringArray(["--script", "res://offline_worker.gd", "--", job_path]))
+	pid = OS.create_process(OS.get_executable_path(), worker_arguments)
+	if pid < 0:
+		return "Cannot start offline renderer." + _cleanup() + _debug_suffix()
+	active = true
+	cancelling = false
+	last_progress = ""
+	last_check_usec = 0
+	_emit_status("Starting offline export...")
+	return ""
+
+
+func _process(_delta: float) -> void:
+	if not active:
+		return
+	var now := Time.get_ticks_usec()
+	if now - last_check_usec < 250000:
+		return
+	last_check_usec = now
+	if not OS.is_process_running(pid):
+		_complete()
+		return
+	if not cancelling and FileAccess.file_exists(job.progress):
+		var text := FileAccess.get_file_as_string(job.progress)
+		if not text.is_empty() and text != last_progress:
+			last_progress = text
+			_emit_status(text)
+
+
+func cancel() -> void:
+	if not active or cancelling:
+		return
+	var file := FileAccess.open(job.cancel, FileAccess.WRITE)
+	if file == null:
+		_emit_status("Cannot cancel export: " + error_string(FileAccess.get_open_error()))
+		return
+	file.store_string("cancel")
+	file.flush()
+	if file.get_error() != OK or file.get_length() != 6:
+		_emit_status("Cannot write export cancellation request.")
+		return
+	file.close()
+	cancelling = true
+	_emit_status("Cancelling export...")
+
+
+func _complete() -> void:
+	var code := OS.get_process_exit_code(pid)
+	var error := ""
+	if FileAccess.file_exists(job.result):
+		var result: Variant = JSON.parse_string(FileAccess.get_file_as_string(job.result))
+		if typeof(result) != TYPE_DICTIONARY or typeof(result.get("error")) != TYPE_STRING:
+			error = "Invalid offline export result."
+		else:
+			error = result.error
+	else:
+		error = "Offline renderer exited without a result (%d)." % code
+	if code != 0 and error.is_empty():
+		error = "Offline renderer failed (%d)." % code
+	if error.is_empty() and not FileAccess.file_exists(job.output):
+		error = "Offline renderer did not create an MP4."
+	error += _cleanup()
+	active = false
+	cancelling = false
+	pid = -1
+	if error.is_empty():
+		_emit_status("Saved %s" % job.output.get_file())
+	else:
+		_emit_status("Offline export failed: " + error)
+
+
+func _debug_suffix() -> String:
+	var path: String = job.get("debug_log", "")
+	return " (debug log: %s)" % path.get_file() if not path.is_empty() else ""
+
+
+func _emit_status(message: String) -> void:
+	status_changed.emit(message + _debug_suffix())
+
+
+func _cleanup() -> String:
+	var errors := ""
+	for path in [job_path, job.get("temporary_output", ""), job.get("progress", ""), job.get("result", ""), job.get("cancel", "")]:
+		if not path.is_empty() and FileAccess.file_exists(path):
+			var result := DirAccess.remove_absolute(path)
+			if result != OK:
+				errors += " Cannot remove %s: %s" % [path, error_string(result)]
+	return errors
+
+
+func _exit_tree() -> void:
+	if active:
+		cancel()
+		while OS.is_process_running(pid):
+			OS.delay_msec(100)
+		_complete()

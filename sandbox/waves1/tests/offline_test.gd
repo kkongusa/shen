@@ -1,0 +1,225 @@
+extends SceneTree
+
+var failures := 0
+
+
+func check(condition: bool, message: String) -> void:
+	if not condition:
+		failures += 1
+		printerr("FAIL: " + message)
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var scene = load("res://waves1.tscn").instantiate()
+	root.add_child(scene)
+	await process_frame
+	var water = scene.ocean.get_node("Water")
+	water.mesh_quality = water.MeshQuality.HIGH
+	water.get_node("WaterSprayEmitter").visible = false
+	await process_frame
+	var capture = scene.take_capture
+	var exporter = scene.offline_export
+	var last_status := [""]
+	exporter.status_changed.connect(func(message): last_status[0] = message)
+	var token := "%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var prefix := ProjectSettings.globalize_path("user://waves1-offline-test-" + token)
+	var take_path := prefix + ".json"
+	var output := prefix + ".mp4"
+	var first_path := prefix + "-first.png"
+	var last_path := prefix + "-last.png"
+	var decoded_audio_path := prefix + ".f32"
+	var invalid_path := prefix + "-invalid.json"
+	var cancelled_output := prefix + "-cancelled.mp4"
+	var short_take_path := prefix + "-short.json"
+	var normal_output := prefix + "-normal.mp4"
+	var cancelled_debug_path := ""
+	var effect_count := AudioServer.get_bus_effect_count(0)
+	scene.record_mode.select(1)
+	scene.record_mode.item_selected.emit(1)
+	check(scene.render_take.visible and scene.record_start.text == "Capture take", "offline mode exposes take controls")
+	check(not scene.offline_debug.button_pressed, "debug logging is disabled by default")
+	scene._play()
+	scene._start_take(take_path)
+	check(capture.active and scene.record_start.disabled and not scene.record_stop.disabled and scene.preview_pause.disabled, "take starts through application controls and prevents pausing")
+	if not capture.active:
+		quit(1)
+		return
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var origin := camera.global_position
+	var start := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start < 1300:
+		var elapsed := float(Time.get_ticks_msec() - start) / 1000.0
+		camera.global_position = origin + Vector3(elapsed * 20.0, 0.0, 0.0)
+		await process_frame
+	scene._stop_recording()
+	check(FileAccess.file_exists(take_path), "take is saved")
+	check(AudioServer.get_bus_effect_count(0) == effect_count, "take restores audio effects")
+	var take = preload("res://take_file.gd").new()
+	var error: String = take.load_take(take_path, scene)
+	check(error.is_empty(), "load take: " + error)
+	if not error.is_empty():
+		scene.queue_free()
+		quit(1)
+		return
+	check(take.data.samples.size() > 2, "take captures multiple camera samples")
+	take.apply_at(float(take.data.duration) / 2.0, scene)
+	check(camera.global_position.x > origin.x + 5.0, "camera samples interpolate")
+	var wav_info := []
+	var code := OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,channels", "-of", "csv=p=0", take.audio_path]), wav_info, true)
+	check(code == 0 and "\n".join(wav_info).strip_edges() == "pcm_f32le,2", "take audio is float WAV")
+	var invalid: Dictionary = take.data.duplicate(true)
+	invalid.audio_file = "missing.wav"
+	var invalid_file := FileAccess.open(invalid_path, FileAccess.WRITE)
+	invalid_file.store_string(JSON.stringify(invalid))
+	invalid_file.close()
+	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "missing take audio is rejected")
+	scene.preview_pause.pressed.emit()
+	check(scene.preview_paused and scene.record_start.disabled, "take capture is disabled while the preview is paused")
+	scene.selected_take = take_path
+	scene.resolution_choice.select(0)
+	scene.fps_choice.select(2)
+	scene.offline_debug.button_pressed = true
+	scene._start_offline_export(output)
+	check(exporter.active and scene.record_mode.disabled and not scene.record_stop.disabled and not scene.preview_pause.disabled, "offline render and controls work with the preview paused")
+	var debug_path: String = exporter.job.get("debug_log", "")
+	check(not debug_path.is_empty() and FileAccess.file_exists(debug_path), "debug log is created before rendering")
+	if exporter.active:
+		var deadline := Time.get_ticks_msec() + 180000
+		while exporter.active and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(not exporter.active, "offline export finishes")
+		check(last_status[0].begins_with("Saved "), "offline export succeeds: " + last_status[0])
+		check(FileAccess.file_exists(output), "offline MP4 exists")
+		check(last_status[0].contains(debug_path.get_file()), "export status identifies the retained debug log")
+		var stages := {}
+		var start_seen := false
+		var finish_seen := false
+		var entries_valid := true
+		var worker_display := ""
+		for line in FileAccess.get_file_as_string(debug_path).split("\n", false):
+			var entry: Variant = JSON.parse_string(line)
+			if typeof(entry) != TYPE_DICTIONARY:
+				entries_valid = false
+				continue
+			if entry.get("event") == "export_start":
+				start_seen = entry.get("width") == 854 and entry.get("height") == 480 and entry.get("fps") == 60
+			if entry.get("event") == "worker_start":
+				worker_display = str(entry.get("display_driver", "")).to_lower()
+			if entry.get("event") == "worker_finish":
+				finish_seen = entry.get("error") == ""
+			if entry.get("frame") == 0 and entry.get("event") in ["begin", "end"]:
+				var phase: String = entry.get("phase", "")
+				var key: String = phase + ":" + entry.event
+				stages[key] = true
+				if entry.event == "end" and (not entry.has("duration_ms") or float(entry.duration_ms) < 0.0):
+					entries_valid = false
+		check(entries_valid and start_seen and finish_seen, "debug log is valid JSONL with export metadata and outcome")
+		if DisplayServer.get_name().to_lower() == "wayland":
+			check(worker_display == "wayland", "offline worker uses the preview's Wayland display driver")
+		for phase in ["apply_take", "schedule_waves", "update_cascades", "update_camera", "wait_frame_draw", "gpu_readback", "convert_image", "copy_frame_bytes", "write_ffmpeg_pipe", "wait_process_frame"]:
+			check(stages.has(phase + ":begin") and stages.has(phase + ":end"), "debug log captures timing for " + phase)
+		if FileAccess.file_exists(output):
+			var info := []
+			code = OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffprobe", "-v", "error", "-show_streams", "-of", "json", output]), info, true)
+			check(code == 0, "offline MP4 probes")
+			if code == 0:
+				var streams: Dictionary = JSON.parse_string("\n".join(info))
+				var video := {}
+				var audio := {}
+				for stream in streams.streams:
+					if stream.codec_type == "video":
+						video = stream
+					elif stream.codec_type == "audio":
+						audio = stream
+				check(not video.is_empty() and video.width == 854 and video.height == 480 and int(video.nb_frames) == ceili(float(take.data.duration) * 60.0) and video.r_frame_rate == "60/1", "offline video has every requested frame")
+				check(not audio.is_empty() and audio.codec_name == "aac", "offline video contains audio")
+			var ignored := []
+			code = OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffmpeg", "-v", "error", "-n", "-i", output, "-frames:v", "1", first_path]), ignored, true)
+			code += OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffmpeg", "-v", "error", "-n", "-sseof", "-0.2", "-i", output, "-frames:v", "1", last_path]), ignored, true)
+			check(code == 0, "offline frames decode")
+			if code == 0:
+				var first := Image.load_from_file(first_path)
+				var last := Image.load_from_file(last_path)
+				var difference := 0.0
+				var count := 0
+				for y in range(10, 470, 10):
+					for x in range(10, 844, 10):
+						var a := first.get_pixel(x, y)
+						var b := last.get_pixel(x, y)
+						difference += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+						count += 3
+				print("OFFLINE FRAME DIFFERENCE ", difference / count)
+				check(difference / count > 0.004, "offline render follows camera movement")
+			var source_audio := FileAccess.get_file_as_bytes(take.audio_path)
+			var rate := source_audio.decode_u32(24)
+			code = OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffmpeg", "-v", "error", "-n", "-i", output, "-f", "f32le", "-ac", "2", "-ar", str(rate), decoded_audio_path]), ignored, true)
+			check(code == 0, "offline audio decodes")
+			if code == 0:
+				var rendered_audio := FileAccess.get_file_as_bytes(decoded_audio_path)
+				var audio_samples := mini((source_audio.size() - 44) / 4, rendered_audio.size() / 4)
+				var cross := 0.0
+				var src_energy := 0.0
+				var dst_energy := 0.0
+				for i in audio_samples:
+					var a := source_audio.decode_float(44 + i * 4)
+					var b := rendered_audio.decode_float(i * 4)
+					cross += a * b
+					src_energy += a * a
+					dst_energy += b * b
+				check(src_energy > 0.001 and dst_energy > 0.001 and cross / sqrt(src_energy * dst_energy) > 0.95, "offline audio matches the recorded take without a timing shift")
+			var frame_differences := []
+			code = OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffmpeg", "-v", "error", "-i", output, "-an", "-vf", "tblend=all_mode=difference,signalstats,metadata=print:file=-", "-f", "null", "-"]), frame_differences, true)
+			var changed := 0
+			var compared := 0
+			for line in "\n".join(frame_differences).split("\n"):
+				if line.begins_with("lavfi.signalstats.YAVG="):
+					compared += 1
+					if float(line.get_slice("=", 1)) > 1.5:
+						changed += 1
+			check(code == 0 and compared > 20 and float(changed) / compared > 0.8, "successive offline frames change without real-time duplicate-frame stutter")
+		var existing := FileAccess.open(cancelled_output, FileAccess.WRITE)
+		existing.store_string("existing output")
+		existing.close()
+		error = exporter.start(take_path, cancelled_output, 854, 480, 60, scene, true)
+		check(error.is_empty(), "cancellation test starts: " + error)
+		if error.is_empty():
+			cancelled_debug_path = exporter.job.debug_log
+			exporter.cancel()
+			deadline = Time.get_ticks_msec() + 180000
+			while exporter.active and Time.get_ticks_msec() < deadline:
+				await process_frame
+			check(not exporter.active and last_status[0].contains("cancelled"), "offline export cancellation is reported")
+			check(FileAccess.get_file_as_string(cancelled_output) == "existing output", "cancellation preserves existing output")
+			check(FileAccess.file_exists(cancelled_debug_path) and FileAccess.get_file_as_string(cancelled_debug_path).contains("worker_finish"), "cancelled export retains its debug log")
+		var short_take: Dictionary = take.data.duplicate(true)
+		var last_sample: Dictionary = short_take.samples.back().duplicate(true)
+		last_sample.time = 0.1
+		short_take.duration = 0.1
+		short_take.samples = [short_take.samples[0], last_sample]
+		var short_file := FileAccess.open(short_take_path, FileAccess.WRITE)
+		short_file.store_string(JSON.stringify(short_take))
+		short_file.close()
+		error = exporter.start(short_take_path, normal_output, 320, 180, 10, scene)
+		check(error.is_empty(), "non-debug export starts: " + error)
+		if error.is_empty():
+			check(exporter.job.debug_log.is_empty(), "non-debug export does not create a debug log")
+			deadline = Time.get_ticks_msec() + 180000
+			while exporter.active and Time.get_ticks_msec() < deadline:
+				await process_frame
+			check(not exporter.active and last_status[0].begins_with("Saved ") and FileAccess.file_exists(normal_output), "non-debug export completes")
+	scene.preview_pause.pressed.emit()
+	check(not scene.preview_paused and not root.disable_3d, "preview can resume after offline exports")
+	if failures == 0:
+		for path in [take_path, take.audio_path, output, first_path, last_path, decoded_audio_path, invalid_path, cancelled_output, debug_path, cancelled_debug_path, short_take_path, normal_output]:
+			if not path.is_empty() and FileAccess.file_exists(path):
+				DirAccess.remove_absolute(path)
+	else:
+		print("TEST OUTPUT ", prefix)
+	scene.queue_free()
+	await process_frame
+	print("Offline integration: ", "PASS" if failures == 0 else "FAIL")
+	quit(0 if failures == 0 else 1)

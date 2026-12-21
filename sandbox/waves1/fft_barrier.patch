@@ -1,0 +1,33 @@
+--- a/assets/shaders/compute/fft_compute.glsl
++++ b/assets/shaders/compute/fft_compute.glsl
+@@ -44,3 +44,3 @@
+-	if (gl_LocalInvocationID.x >= map_size) return;
+-
+-	ROW_SHARED(col, 0) = DATA_IN(id, spectrum);
++	if (col < map_size) {
++		ROW_SHARED(col, 0) = DATA_IN(id, spectrum);
++	}
+@@ -49,2 +49,3 @@
+-		uvec2 buf_idx = uvec2(stage % 2, (stage + 1) % 2); // x=read index, y=write index
+-		vec4 butterfly_data = BUTTERFLY(col, stage);
++		if (col < map_size) {
++			uvec2 buf_idx = uvec2(stage % 2, (stage + 1) % 2); // x=read index, y=write index
++			vec4 butterfly_data = BUTTERFLY(col, stage);
+@@ -52,2 +53,2 @@
+-		uvec2 read_indices = uvec2(floatBitsToUint(butterfly_data.xy));
+-		vec2 twiddle_factor = butterfly_data.zw;
++			uvec2 read_indices = uvec2(floatBitsToUint(butterfly_data.xy));
++			vec2 twiddle_factor = butterfly_data.zw;
+@@ -55,3 +56,7 @@
+-		vec2 upper = ROW_SHARED(read_indices[0], buf_idx[0]);
+-		vec2 lower = ROW_SHARED(read_indices[1], buf_idx[0]);
+-		ROW_SHARED(col, buf_idx[1]) = upper + mul_complex(lower, twiddle_factor);
++			vec2 upper = ROW_SHARED(read_indices[0], buf_idx[0]);
++			vec2 lower = ROW_SHARED(read_indices[1], buf_idx[0]);
++			ROW_SHARED(col, buf_idx[1]) = upper + mul_complex(lower, twiddle_factor);
++		}
++	}
++	if (col < map_size) {
++		DATA_OUT(id, spectrum) = ROW_SHARED(col, num_stages % 2);
+@@ -59 +63,0 @@
+-	DATA_OUT(id, spectrum) = ROW_SHARED(col, num_stages % 2);

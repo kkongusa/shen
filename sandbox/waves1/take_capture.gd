@@ -1,0 +1,217 @@
+extends Node
+
+signal status_changed(message: String)
+
+const SettingsFile = preload("res://settings_file.gd")
+const TakeFile = preload("res://take_file.gd")
+const MAX_AUDIO_BYTES := 4294967259
+
+var active := false
+var app: Node
+var camera: Camera3D
+var effect: AudioEffectCapture
+var audio: FileAccess
+var audio_path := ""
+var temporary_json := ""
+var destination := ""
+var sample_rate := 0
+var audio_frames := 0
+var start_usec := 0
+var last_status_second := -1
+var settings: Dictionary
+var wave_phase: Array = []
+var samples: Array = []
+
+
+func start(path: String, scene: Node) -> String:
+	if active:
+		return "A take is already being captured."
+	if not path.to_lower().ends_with(".json"):
+		return "Choose a take filename ending in .json."
+	var snapshot: Dictionary = SettingsFile.new()._snapshot(scene)
+	var error: String = SettingsFile.new()._validate(snapshot, scene)
+	if not error.is_empty():
+		return "Cannot capture current settings: " + error
+	var token := "%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var base := path.get_file().get_basename()
+	audio_path = path.get_base_dir().path_join("%s-audio-%s.wav" % [base, token])
+	temporary_json = path.get_base_dir().path_join(".%s-%s.tmp" % [path.get_file(), token])
+	if FileAccess.file_exists(audio_path) or FileAccess.file_exists(temporary_json):
+		return "Temporary take files already exist; try again."
+	audio = FileAccess.open(audio_path, FileAccess.WRITE)
+	if audio == null:
+		return "Cannot create take audio: " + error_string(FileAccess.get_open_error())
+	var header := PackedByteArray()
+	header.resize(44)
+	audio.store_buffer(header)
+	app = scene
+	camera = scene.ocean.get_node("Camera")
+	destination = path
+	settings = snapshot
+	wave_phase.clear()
+	for cascade in scene.ocean.get_node("Water").parameters:
+		wave_phase.append(cascade.time)
+	samples.clear()
+	audio_frames = 0
+	last_status_second = -1
+	sample_rate = int(AudioServer.get_mix_rate())
+	effect = AudioEffectCapture.new()
+	effect.buffer_length = 5.0
+	AudioServer.add_bus_effect(0, effect)
+	effect.clear_buffer()
+	start_usec = Time.get_ticks_usec()
+	active = true
+	_add_sample(0.0)
+	status_changed.emit("Capturing take 00:00")
+	return ""
+
+
+func _process(_delta: float) -> void:
+	if not active:
+		return
+	var error := _capture_audio()
+	if not error.is_empty():
+		_abort(error)
+		return
+	var elapsed := float(Time.get_ticks_usec() - start_usec) / 1000000.0
+	_add_sample(elapsed)
+	var seconds := int(elapsed)
+	if seconds != last_status_second:
+		last_status_second = seconds
+		status_changed.emit("Capturing take %02d:%02d" % [seconds / 60, seconds % 60])
+
+
+func stop() -> void:
+	if not active:
+		return
+	var duration := float(Time.get_ticks_usec() - start_usec) / 1000000.0
+	var error := _capture_audio()
+	_remove_effect()
+	active = false
+	if error.is_empty() and audio_frames == 0:
+		error = "No audio was captured."
+	if error.is_empty():
+		_add_sample(duration)
+		_write_wav_header()
+		audio.flush()
+		if audio.get_error() != OK or audio.get_length() != 44 + audio_frames * 8:
+			error = "Could not finish take audio."
+	audio.close()
+	audio = null
+	if error.is_empty():
+		var data := {
+			"version": 1,
+			"duration": duration,
+			"audio_file": audio_path.get_file(),
+			"settings": settings,
+			"wave_phase": wave_phase,
+			"samples": samples,
+		}
+		var content := JSON.stringify(data, "\t") + "\n"
+		if content.to_utf8_buffer().size() > TakeFile.MAX_FILE_SIZE:
+			error = "Take file exceeds the 128 MiB limit."
+		else:
+			var file := FileAccess.open(temporary_json, FileAccess.WRITE)
+			if file == null:
+				error = "Cannot create take file: " + error_string(FileAccess.get_open_error())
+			else:
+				file.store_string(content)
+				file.flush()
+				if file.get_error() != OK or file.get_length() != content.to_utf8_buffer().size():
+					error = "Could not write take file."
+				file.close()
+		if error.is_empty():
+			var result := DirAccess.rename_absolute(temporary_json, destination)
+			if result != OK:
+				error = "Cannot save take file: " + error_string(result)
+	if not error.is_empty():
+		error += _cleanup()
+		status_changed.emit("Take failed: " + error)
+	else:
+		status_changed.emit("Saved take %s" % destination.get_file())
+
+
+func _capture_audio() -> String:
+	if effect.get_discarded_frames() > 0:
+		return "Audio capture overflowed."
+	var count := effect.get_frames_available()
+	if count == 0:
+		return ""
+	if (audio_frames + count) * 8 > MAX_AUDIO_BYTES:
+		return "Take audio exceeds the WAV size limit."
+	var frames := effect.get_buffer(count)
+	var bytes := PackedByteArray()
+	bytes.resize(frames.size() * 8)
+	for i in frames.size():
+		bytes.encode_float(i * 8, frames[i].x)
+		bytes.encode_float(i * 8 + 4, frames[i].y)
+	var position := audio.get_position()
+	audio.store_buffer(bytes)
+	if audio.get_error() != OK or audio.get_position() != position + bytes.size():
+		return "Could not write take audio."
+	audio_frames += frames.size()
+	return ""
+
+
+func _add_sample(time: float) -> void:
+	if not samples.is_empty() and time <= samples.back().time:
+		return
+	var transform := camera.global_transform
+	var rotation := transform.basis.get_rotation_quaternion()
+	var waves := []
+	for cascade in app.ocean.get_node("Water").parameters:
+		waves.append([cascade.displacement_scale, cascade.foam_amount])
+	samples.append({
+		"time": time,
+		"position": [transform.origin.x, transform.origin.y, transform.origin.z],
+		"rotation": [rotation.x, rotation.y, rotation.z, rotation.w],
+		"fov": camera.fov,
+		"waves": waves,
+	})
+
+
+func _write_wav_header() -> void:
+	audio.seek(0)
+	audio.store_buffer("RIFF".to_ascii_buffer())
+	audio.store_32(36 + audio_frames * 8)
+	audio.store_buffer("WAVEfmt ".to_ascii_buffer())
+	audio.store_32(16)
+	audio.store_16(3)
+	audio.store_16(2)
+	audio.store_32(sample_rate)
+	audio.store_32(sample_rate * 8)
+	audio.store_16(8)
+	audio.store_16(32)
+	audio.store_buffer("data".to_ascii_buffer())
+	audio.store_32(audio_frames * 8)
+
+
+func _remove_effect() -> void:
+	for index in AudioServer.get_bus_effect_count(0):
+		if AudioServer.get_bus_effect(0, index) == effect:
+			AudioServer.remove_bus_effect(0, index)
+			break
+	effect = null
+
+
+func _abort(message: String) -> void:
+	_remove_effect()
+	active = false
+	audio.close()
+	audio = null
+	status_changed.emit("Take failed: " + message + _cleanup())
+
+
+func _cleanup() -> String:
+	var errors := ""
+	for path in [audio_path, temporary_json]:
+		if not path.is_empty() and FileAccess.file_exists(path):
+			var result := DirAccess.remove_absolute(path)
+			if result != OK:
+				errors += " Cannot remove %s: %s" % [path, error_string(result)]
+	return errors
+
+
+func _exit_tree() -> void:
+	if active:
+		stop()

@@ -1,0 +1,251 @@
+extends RefCounted
+
+const MidiFile = preload("res://midi_file.gd")
+const WavFile = preload("res://wav_file.gd")
+const AudioLevel = preload("res://audio_level.gd")
+const MAX_FILE_SIZE := 1024 * 1024
+const CASCADE_FIELDS := ["displacement_scale", "normal_scale", "wind_speed", "wind_direction", "fetch_length", "swell", "spread", "detail", "whitecap", "foam_amount"]
+const CASCADE_RANGES := {
+	"displacement_scale": [0.0, 2.0], "normal_scale": [0.0, 2.0],
+	"wind_speed": [0.0001, 1000000.0], "wind_direction": [-360.0, 360.0],
+	"fetch_length": [0.0001, 1000000.0], "swell": [0.0, 2.0],
+	"spread": [0.0, 1.0], "detail": [0.0, 1.0],
+	"whitecap": [0.0, 2.0], "foam_amount": [0.0, 10.0],
+}
+
+func export_settings(app: Node, path: String) -> String:
+	var data := _snapshot(app)
+	var error := _validate(data, app)
+	if not error.is_empty():
+		return "Cannot export current settings: " + error
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return "Cannot open file: " + error_string(FileAccess.get_open_error())
+	file.store_string(JSON.stringify(data, "\t") + "\n")
+	file.flush()
+	var write_error := file.get_error()
+	file.close()
+	if write_error != OK:
+		return "Could not write settings (the file may be incomplete): " + error_string(write_error)
+	return ""
+
+func import_settings(app: Node, path: String) -> String:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return "Cannot open file: " + error_string(FileAccess.get_open_error())
+	if file.get_length() > MAX_FILE_SIZE:
+		return "Settings file is larger than 1 MiB."
+	var text := file.get_as_text()
+	var read_error := file.get_error()
+	file.close()
+	if read_error != OK and read_error != ERR_FILE_EOF:
+		return "Cannot read file: " + error_string(read_error)
+	var parser := JSON.new()
+	if parser.parse(text) != OK:
+		return "Invalid JSON on line %d: %s" % [parser.get_error_line(), parser.get_error_message()]
+	if typeof(parser.data) != TYPE_DICTIONARY:
+		return "Settings must be a JSON object."
+	var data: Dictionary = parser.data
+	var error := _validate(data, app)
+	if not error.is_empty():
+		return error
+	var midi: Dictionary = {}
+	var audio: Dictionary = {}
+	if not data.playback.midi_path.is_empty():
+		midi = MidiFile.new().load_file(data.playback.midi_path)
+		if midi.has("error"):
+			return "MIDI file: " + str(midi.error)
+	if not data.playback.audio_path.is_empty():
+		audio = WavFile.new().load_file(data.playback.audio_path)
+		if audio.has("error"):
+			return "WAV file: " + str(audio.error)
+	_apply(app, data, midi, audio)
+	return ""
+
+func _snapshot(app: Node) -> Dictionary:
+	var water = app.ocean.get_node("Water")
+	var camera = app.ocean.get_node("Camera")
+	var cascades := []
+	for i in water.parameters.size():
+		var parameter = water.parameters[i]
+		var values := {"tile_length": [parameter.tile_length.x, parameter.tile_length.y]}
+		for field in CASCADE_FIELDS:
+			values[field] = parameter.get(field)
+		if app.music.playing:
+			values.displacement_scale = app.baselines[i].displacement
+			values.foam_amount = app.baselines[i].foam
+		cascades.append(values)
+	return {
+		"version": 2,
+		"playback": {
+			"mode": app.mode, "midi_path": app.midi_path, "audio_path": app.audio_path,
+			"smoothing": app.smoothing_slider.value, "strength": app.strength_slider.value,
+			"ambient_volume": app.ambient_volume_slider.value, "music_volume": app.music_volume_slider.value,
+		},
+		"mood": app.mood.settings_snapshot(),
+		"island": app.island_controls.settings_snapshot(),
+		"ocean": {
+			"map_size": water.map_size, "mesh_quality": water.mesh_quality,
+			"updates_per_second": water.updates_per_second,
+			"sea_spray": water.get_node("WaterSprayEmitter").visible,
+			"cascades": cascades,
+		},
+		"camera": {
+			"position": [camera.position.x, camera.position.y, camera.position.z],
+			"rotation": [camera.rotation.x, camera.rotation.y, camera.rotation.z],
+			"fov": camera.fov, "velocity": camera._velocity,
+		},
+	}
+
+func _validate(data: Dictionary, app: Node) -> String:
+	if not data.has("version") or not _number_between(data.version, 1.0, 2.0) or float(data.version) not in [1.0, 2.0]:
+		return "Unsupported or missing settings version."
+	for section in ["playback", "mood", "ocean", "camera"]:
+		if not data.has(section) or typeof(data[section]) != TYPE_DICTIONARY:
+			return "Missing or invalid section: " + section
+	var playback: Dictionary = data.playback
+	var error := _check_numbers(playback, {
+		"mode": [0.0, 1.0], "smoothing": [0.0, 15.0], "strength": [0.0, 5.0],
+		"ambient_volume": [0.0, 1.0], "music_volume": [0.0, 1.0],
+	})
+	if not error.is_empty():
+		return "Playback " + error
+	if float(playback.mode) not in [0.0, 1.0]:
+		return "Invalid playback mode."
+	error = _check_steps(playback, {"smoothing": 0.1, "strength": 0.1, "ambient_volume": 0.01, "music_volume": 0.01})
+	if not error.is_empty():
+		return "Playback " + error
+	for field in ["midi_path", "audio_path"]:
+		if not playback.has(field) or typeof(playback[field]) != TYPE_STRING:
+			return "Missing or invalid playback " + field
+	var mood: Dictionary = data.mood
+	error = _check_numbers(mood, {"preset": [0.0, 2.0], "blend": [0.0, 1.0], "sun_brightness": [0.0, 3.0]})
+	if not error.is_empty():
+		return "Mood " + error
+	if float(mood.preset) not in [0.0, 1.0, 2.0]:
+		return "Invalid mood preset."
+	error = _check_steps(mood, {"blend": 0.01, "sun_brightness": 0.05})
+	if not error.is_empty():
+		return "Mood " + error
+	if not mood.has("blend_custom") or typeof(mood.blend_custom) != TYPE_BOOL:
+		return "Missing or invalid mood blend_custom."
+	if not mood.has("sky_kind") or typeof(mood.sky_kind) != TYPE_STRING or mood.sky_kind not in ["original", "blend", "procedural"]:
+		return "Missing or invalid mood sky_kind."
+	if mood.sky_kind == "blend" and app.mood.blend_material == null:
+		return "The original panoramic sky is unavailable for blending."
+	for field in ["sky_color", "sun_color", "water_color", "foam_color"]:
+		if not mood.has(field) or not _number_array(mood[field], 3, 0.0, 1.0):
+			return "Missing or invalid mood " + field
+	if data.has("island"):
+		if typeof(data.island) != TYPE_DICTIONARY:
+			return "Missing or invalid section: island"
+		var island: Dictionary = data.island
+		if not island.has("enabled") or typeof(island.enabled) != TYPE_BOOL:
+			return "Missing or invalid island enabled."
+		error = _check_numbers(island, {"seed": [0.0, 999999.0], "radius": [20.0, 100.0], "height": [10.0, 80.0]})
+		if not error.is_empty():
+			return "Island " + error
+		error = _check_steps(island, {"seed": 1.0, "radius": 1.0, "height": 1.0})
+		if not error.is_empty():
+			return "Island " + error
+	elif float(data.version) == 2.0:
+		return "Missing or invalid section: island"
+	var ocean: Dictionary = data.ocean
+	error = _check_numbers(ocean, {"map_size": [128.0, 1024.0], "mesh_quality": [0.0, 1.0], "updates_per_second": [0.0, 60.0]})
+	if not error.is_empty():
+		return "Ocean " + error
+	if float(ocean.map_size) not in [128.0, 256.0, 512.0, 1024.0] or float(ocean.mesh_quality) not in [0.0, 1.0]:
+		return "Invalid ocean resolution or mesh quality."
+	if not ocean.has("sea_spray") or typeof(ocean.sea_spray) != TYPE_BOOL:
+		return "Missing or invalid ocean sea_spray."
+	if not ocean.has("cascades") or typeof(ocean.cascades) != TYPE_ARRAY or ocean.cascades.size() != app.ocean.get_node("Water").parameters.size():
+		return "The number of ocean cascades does not match this scene."
+	for i in ocean.cascades.size():
+		var values = ocean.cascades[i]
+		if typeof(values) != TYPE_DICTIONARY:
+			return "Invalid ocean cascade %d." % (i + 1)
+		if not values.has("tile_length") or not _number_array(values.tile_length, 2, 0.0001, 1000000.0):
+			return "Invalid tile length in ocean cascade %d." % (i + 1)
+		error = _check_numbers(values, CASCADE_RANGES)
+		if not error.is_empty():
+			return "Ocean cascade %d %s" % [i + 1, error]
+	var camera: Dictionary = data.camera
+	error = _check_numbers(camera, {"fov": [20.0, 170.0], "velocity": [0.0, 1000.0]})
+	if not error.is_empty():
+		return "Camera " + error
+	for field in ["position", "rotation"]:
+		if not camera.has(field) or not _number_array(camera[field], 3, -1000000.0, 1000000.0):
+			return "Missing or invalid camera " + field
+	return ""
+
+func _check_numbers(data: Dictionary, ranges: Dictionary) -> String:
+	for field in ranges:
+		if not data.has(field) or not _number_between(data[field], ranges[field][0], ranges[field][1]):
+			return "missing or invalid " + field + "."
+	return ""
+
+func _check_steps(data: Dictionary, steps: Dictionary) -> String:
+	for field in steps:
+		var units: float = float(data[field]) / float(steps[field])
+		if absf(units - roundf(units)) > 0.0001:
+			return "invalid increment for " + field + "."
+	return ""
+
+func _number_between(value: Variant, minimum: float, maximum: float) -> bool:
+	return (typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT) and is_finite(float(value)) and float(value) >= minimum and float(value) <= maximum
+
+func _number_array(value: Variant, length: int, minimum: float, maximum: float) -> bool:
+	if typeof(value) != TYPE_ARRAY or value.size() != length:
+		return false
+	for item in value:
+		if not _number_between(item, minimum, maximum):
+			return false
+	return true
+
+func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) -> void:
+	app._stop()
+	var playback: Dictionary = data.playback
+	app.midi_path = playback.midi_path
+	app.notes = midi.notes if midi.has("notes") else []
+	app.audio_path = playback.audio_path
+	app.music.stream = audio.stream if audio.has("stream") else null
+	app.audio_level = AudioLevel.new(audio.stream) if audio.has("stream") else null
+	app.mode_selector.select(int(playback.mode))
+	app._set_mode(int(playback.mode))
+	app.smoothing_slider.value = playback.smoothing
+	app.strength_slider.value = playback.strength
+	app.ambient_volume_slider.value = playback.ambient_volume
+	app.music_volume_slider.value = playback.music_volume
+	var ocean: Dictionary = data.ocean
+	var water = app.ocean.get_node("Water")
+	if water.map_size != int(ocean.map_size):
+		water.map_size = int(ocean.map_size)
+	water.mesh_quality = int(ocean.mesh_quality)
+	app.ocean.clipmap_tile_size = 1.0 if water.mesh_quality == water.MeshQuality.HIGH else 4.0
+	app.ocean.previous_tile = Vector3i.MAX
+	water.updates_per_second = ocean.updates_per_second
+	app.ocean._updates_per_second[0] = water.updates_per_second
+	water.get_node("WaterSprayEmitter").visible = ocean.sea_spray
+	app.ocean._is_sea_spray_visible[0] = ocean.sea_spray
+	app.baselines.clear()
+	for i in water.parameters.size():
+		var parameter = water.parameters[i]
+		var values: Dictionary = ocean.cascades[i]
+		parameter.tile_length = Vector2(values.tile_length[0], values.tile_length[1])
+		for field in CASCADE_FIELDS:
+			parameter.set(field, values[field])
+		app.baselines.append({"displacement": parameter.displacement_scale, "foam": parameter.foam_amount})
+	app.mood.apply_settings(data.mood)
+	if data.has("island"):
+		app.island_controls.apply_settings(data.island)
+	else:
+		app.island_controls.enabled.set_pressed_no_signal(false)
+		app.island_controls.island.visible = false
+	app.ocean._water_color = [water.water_color.r, water.water_color.g, water.water_color.b]
+	app.ocean._foam_color = [water.foam_color.r, water.foam_color.g, water.foam_color.b]
+	var camera = app.ocean.get_node("Camera")
+	camera.position = Vector3(data.camera.position[0], data.camera.position[1], data.camera.position[2])
+	camera.rotation = Vector3(data.camera.rotation[0], data.camera.rotation[1], data.camera.rotation[2])
+	camera.fov = data.camera.fov
+	camera._velocity = data.camera.velocity
+	app.ocean._camera_fov[0] = camera.fov

@@ -3,9 +3,12 @@ extends Node
 const MidiFile = preload("res://midi_file.gd")
 const WavFile = preload("res://wav_file.gd")
 const AudioLevel = preload("res://audio_level.gd")
+const SettingsFile = preload("res://settings_file.gd")
 const MAX_BASS_NOTE := 60
 const DECAY_SECONDS := 0.75
 const ANALYSIS_INTERVAL := 1.0 / 30.0
+const EXPORT_SIZES := [Vector2i(854, 480), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(3840, 2160), Vector2i(7680, 4320)]
+const EXPORT_RATES := [24, 30, 60]
 
 enum Mode { MIDI, AUDIO }
 
@@ -22,6 +25,27 @@ enum Mode { MIDI, AUDIO }
 @onready var music_volume_slider: HSlider = $Controls/Panel/Layout/MusicVolume/Slider
 @onready var midi_dialog: FileDialog = $Controls/MidiDialog
 @onready var audio_dialog: FileDialog = $Controls/AudioDialog
+@onready var mood = $Controls/Panel/Layout/Mood
+@onready var island_controls = $Controls/Panel/Layout/IslandControls
+@onready var import_settings_dialog: FileDialog = $Controls/ImportSettingsDialog
+@onready var export_settings_dialog: FileDialog = $Controls/ExportSettingsDialog
+@onready var recorder = $Recorder
+@onready var take_capture = $TakeCapture
+@onready var offline_export = $OfflineExport
+@onready var record_dialog: FileDialog = $Controls/RecordDialog
+@onready var take_save_dialog: FileDialog = $Controls/TakeSaveDialog
+@onready var take_open_dialog: FileDialog = $Controls/TakeOpenDialog
+@onready var preview_pause: Button = $Controls/Panel/Layout/SettingsButtons/PreviewPause
+@onready var offline_options: ConfirmationDialog = $Controls/OfflineOptions
+@onready var offline_output_dialog: FileDialog = $Controls/OfflineOutputDialog
+@onready var resolution_choice: OptionButton = $Controls/OfflineOptions/Layout/Resolution/Choice
+@onready var fps_choice: OptionButton = $Controls/OfflineOptions/Layout/FrameRate/Choice
+@onready var offline_debug: CheckBox = $Controls/OfflineOptions/Layout/Debug
+@onready var record_mode: OptionButton = $Controls/Panel/Layout/Recording/Mode
+@onready var record_start: Button = $Controls/Panel/Layout/Recording/Start
+@onready var record_stop: Button = $Controls/Panel/Layout/Recording/Stop
+@onready var render_take: Button = $Controls/Panel/Layout/Recording/Export
+@onready var record_status: Label = $Controls/Panel/Layout/RecordingStatus
 
 var notes: Array = []
 var baselines: Array = []
@@ -37,6 +61,12 @@ var midi_target := 0.0
 var mode := Mode.MIDI
 var ambient_bus := ""
 var music_bus := ""
+var selected_take := ""
+var preview_paused := false
+var preview_water_process_mode: Node.ProcessMode
+var preview_camera_process_mode: Node.ProcessMode
+var preview_disable_3d := false
+var preview_max_fps := 0
 
 func _ready() -> void:
 	ocean.should_render_imgui = false
@@ -57,6 +87,32 @@ func _ready() -> void:
 	$Controls/Panel/Layout/Buttons/Audio.pressed.connect(func(): audio_dialog.popup_centered_ratio(0.8))
 	midi_dialog.file_selected.connect(_load_midi)
 	audio_dialog.file_selected.connect(_load_audio)
+	$Controls/Panel/Layout/SettingsButtons/Import.pressed.connect(func(): import_settings_dialog.popup_centered_ratio(0.8))
+	$Controls/Panel/Layout/SettingsButtons/Export.pressed.connect(func(): export_settings_dialog.popup_centered_ratio(0.8))
+	preview_pause.pressed.connect(_toggle_preview_pause)
+	import_settings_dialog.file_selected.connect(_import_settings)
+	export_settings_dialog.file_selected.connect(_export_settings)
+	record_mode.add_item("Real time")
+	record_mode.add_item("Offline")
+	record_mode.item_selected.connect(func(_index): _update_recording_controls())
+	record_start.pressed.connect(_choose_recording)
+	record_stop.pressed.connect(_stop_recording)
+	render_take.pressed.connect(func(): take_open_dialog.popup_centered_ratio(0.8))
+	record_dialog.file_selected.connect(_start_recording)
+	take_save_dialog.file_selected.connect(_start_take)
+	take_open_dialog.file_selected.connect(_select_take)
+	offline_options.confirmed.connect(func(): offline_output_dialog.popup_centered_ratio(0.8))
+	offline_output_dialog.file_selected.connect(_start_offline_export)
+	recorder.status_changed.connect(_recording_status_changed)
+	take_capture.status_changed.connect(_recording_status_changed)
+	offline_export.status_changed.connect(_recording_status_changed)
+	for label in ["SD 854 × 480", "HD 1280 × 720", "Full HD 1920 × 1080", "4K 3840 × 2160", "8K 7680 × 4320"]:
+		resolution_choice.add_item(label)
+	resolution_choice.select(2)
+	for fps in EXPORT_RATES:
+		fps_choice.add_item("%d fps" % fps)
+	fps_choice.select(2)
+	_update_recording_controls()
 	music.finished.connect(_stop)
 	mode_selector.add_item("MIDI notes + matching WAV", Mode.MIDI)
 	mode_selector.add_item("Audio reactive (WAV only)", Mode.AUDIO)
@@ -65,6 +121,106 @@ func _ready() -> void:
 	strength_slider.value_changed.connect(func(value): $Controls/Panel/Layout/Strength/Value.text = "%.1f" % value)
 	_load_midi(ProjectSettings.globalize_path("res://demo.mid"))
 	_load_audio(ProjectSettings.globalize_path("res://demo.wav"))
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_U and event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed and not event.shift_pressed:
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus is LineEdit or focus is TextEdit:
+			return
+		$Controls/Panel.visible = not $Controls/Panel.visible
+		get_viewport().set_input_as_handled()
+
+func _import_settings(path: String) -> void:
+	var error: String = SettingsFile.new().import_settings(self, path)
+	status.text = "Settings import failed: " + error if not error.is_empty() else "Settings imported: " + path.get_file()
+
+func _export_settings(path: String) -> void:
+	var error: String = SettingsFile.new().export_settings(self, path)
+	status.text = "Settings export failed: " + error if not error.is_empty() else "Settings exported: " + path.get_file()
+
+func _start_recording(path: String) -> void:
+	if preview_paused:
+		_recording_status_changed("Resume the preview before recording.")
+		return
+	var error: String = recorder.start(path, ocean.get_node("Camera"))
+	if not error.is_empty():
+		_recording_status_changed("Recording failed: " + error)
+
+func _choose_recording() -> void:
+	if record_mode.selected == 0:
+		record_dialog.popup_centered_ratio(0.8)
+	else:
+		take_save_dialog.popup_centered_ratio(0.8)
+
+func _start_take(path: String) -> void:
+	if preview_paused:
+		_recording_status_changed("Resume the preview before capturing a take.")
+		return
+	var error: String = take_capture.start(path, self)
+	if not error.is_empty():
+		_recording_status_changed("Take failed: " + error)
+
+func _select_take(path: String) -> void:
+	selected_take = path
+	offline_options.popup_centered()
+
+func _start_offline_export(path: String) -> void:
+	var size: Vector2i = EXPORT_SIZES[resolution_choice.selected]
+	var fps: int = EXPORT_RATES[fps_choice.selected]
+	var error: String = offline_export.start(selected_take, path, size.x, size.y, fps, self, offline_debug.button_pressed)
+	if not error.is_empty():
+		_recording_status_changed("Offline export failed: " + error)
+
+func _stop_recording() -> void:
+	if take_capture.active:
+		take_capture.stop()
+	elif offline_export.active:
+		offline_export.cancel()
+	else:
+		recorder.stop()
+
+func _recording_status_changed(message: String) -> void:
+	record_status.text = message
+	_update_recording_controls()
+
+func _toggle_preview_pause() -> void:
+	if not preview_paused and (take_capture.active or recorder.state != recorder.State.IDLE):
+		_recording_status_changed("Stop recording or capturing before pausing the preview.")
+		return
+	var water: Node = ocean.get_node("Water")
+	var camera: Node = ocean.get_node("Camera")
+	var viewport := get_viewport()
+	if not preview_paused:
+		preview_water_process_mode = water.process_mode
+		preview_camera_process_mode = camera.process_mode
+		preview_disable_3d = viewport.disable_3d
+		preview_max_fps = Engine.max_fps
+		water.process_mode = Node.PROCESS_MODE_DISABLED
+		camera.process_mode = Node.PROCESS_MODE_DISABLED
+		viewport.disable_3d = true
+		if Engine.max_fps == 0 or Engine.max_fps > 15:
+			Engine.max_fps = 15
+		preview_paused = true
+	else:
+		water.process_mode = preview_water_process_mode
+		camera.process_mode = preview_camera_process_mode
+		viewport.disable_3d = preview_disable_3d
+		Engine.max_fps = preview_max_fps
+		preview_paused = false
+	preview_pause.text = "Resume preview" if preview_paused else "Pause preview"
+	_update_recording_controls()
+
+func _update_recording_controls() -> void:
+	var busy: bool = recorder.state != recorder.State.IDLE or take_capture.active or offline_export.active
+	var offline := record_mode.selected == 1
+	preview_pause.disabled = take_capture.active or recorder.state != recorder.State.IDLE
+	record_mode.disabled = busy
+	record_start.disabled = busy or preview_paused
+	record_start.text = "Capture take" if offline else "Start recording"
+	record_stop.text = "Cancel export" if offline_export.active else ("Stop take" if offline else "Stop recording")
+	record_stop.disabled = not (recorder.state == recorder.State.RECORDING or take_capture.active or (offline_export.active and not offline_export.cancelling))
+	render_take.visible = offline
+	render_take.disabled = busy
 
 func _create_audio_bus(prefix: String) -> String:
 	var bus_name := "%s_%d" % [prefix, get_instance_id()]
@@ -81,6 +237,8 @@ func _set_volume(bus_name: String, value: float, label: Label) -> void:
 	label.text = "%d%%" % roundi(value * 100.0)
 
 func _exit_tree() -> void:
+	if preview_paused:
+		_toggle_preview_pause()
 	for bus_name in [ambient_bus, music_bus]:
 		var index := AudioServer.get_bus_index(bus_name)
 		if index > 0:
@@ -134,12 +292,21 @@ func _play() -> void:
 	if mode == Mode.MIDI and midi_path.is_empty():
 		status.text = "Choose a MIDI file and its matching WAV."
 		return
+	if not music.playing:
+		_capture_baselines()
 	_reset()
 	music.play()
 
 func _stop() -> void:
+	if not music.playing and is_zero_approx(energy):
+		_capture_baselines()
 	music.stop()
 	_reset()
+
+func _capture_baselines() -> void:
+	var cascades = ocean.get_node("Water").parameters
+	for i in baselines.size():
+		baselines[i] = {"displacement": cascades[i].displacement_scale, "foam": cascades[i].foam_amount}
 
 func _reset() -> void:
 	next_note = 0

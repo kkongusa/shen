@@ -22,7 +22,9 @@ it is synthesized locally, with no external music or soundfonts.
 
 `setup.sh` copies the existing `../../../GodotOceanWaves` checkout into ignored local
 dependency files so Godot's hard-coded `res://assets` and `res://addons` paths work
-without changing the original checkout. It includes local uncommitted changes from
+without changing the original checkout. If needed, it applies `fft_barrier.patch`
+to the copied shader so smaller wave resolutions do not hang the GPU; this requires
+the `patch` command. It includes local uncommitted changes from
 that checkout. Pass another ocean checkout as the first argument if desired. Setup
 refuses to overwrite existing dependency files or demo files. To update the library,
 move the generated `assets`, `addons`, `main.gd`, `ocean_demo.tscn`,
@@ -70,9 +72,160 @@ change those wind settings. Music still drives the visuals when its audio is mut
 The ambient default is 10% and the WAV default is 100%. Very high ambient settings
 may cause clipping because the original ocean sound can be amplified.
 
+### Lighting and mood
+
+Choose **Inferno** for a red sky, warm sunlight, red water and fiery foam.
+The **Original–Inferno** slider blends the two looks continuously, including
+the sky, fog, sunlight, water and foam. Moving it resets any custom colors or
+sun brightness to the corresponding blend. Editing an individual control marks
+the slider **Custom**; its handle remains at the last blend position.
+Use the **Sky**, **Sun**, **Water** and **Foam** color buttons and **Sun brightness**
+slider to customize the mood. Choosing a sky color replaces the original panoramic
+sky with a procedural sky and also changes fog color. With the original panorama,
+the sky swatch shows its fog color rather than representing the multicolored image;
+between presets it is an approximate color, not the blended sky image.
+Choose **Original ocean** to
+restore the original sky, fog, sunlight, water and foam. Changes apply immediately,
+including during music playback.
+These controls are application code; they do not modify the GodotOceanWaves checkout.
+
+### Procedural island
+
+An island appears in front of the starting camera. Use **Show island** to hide or
+show it. Change the **Seed**, approximate **Radius**, or **Height** scale, then click
+**Generate**; the same values produce the same island. **Random island** chooses a new seed
+and generates it. Fly the camera closer to explore.
+
+The island is visual terrain only: water and waves do not interact with its
+shoreline, and the camera does not collide with it. The generator and controls
+live in the application, not the original ocean checkout.
+
+### Saving settings
+
+Use **Export settings** to save a JSON file and **Import settings** to restore it.
+The file includes the prototype's music, volume and lighting controls, selected
+MIDI/WAV paths, island parameters and visibility, advanced ocean and cascade settings,
+and camera position, orientation, field of view and movement speed. It does not
+contain the music files themselves.
+Paths must exist on the machine importing the file; importing an invalid file or
+missing MIDI/WAV leaves the current settings unchanged and reports an error.
+The JSON contains those local paths, so review it before sharing.
+Import stops music; press **Play** to restart. Settings are not loaded automatically
+on startup. When exporting during playback, wave displacement and foam are saved
+as their baseline settings, not as the momentary music-driven values.
+Only generated island values are saved; click **Generate** before exporting edits.
+Older settings files still import and hide the island.
+
 Camera: hold right mouse button to look, W/A/S/D to move, Q/E up/down,
-Shift to speed up, mouse wheel to change speed. Ctrl+H toggles the underlying
-ocean settings; Ctrl+F toggles fullscreen.
+Shift to speed up, mouse wheel to change speed. **Ctrl+U** hides or shows the
+prototype panel; **Ctrl+H** separately toggles the underlying ocean settings.
+**Ctrl+F** toggles fullscreen.
+
+Use **Pause preview** to stop drawing the 3D scene and updating its waves, and
+limit the preview's frame rate to 15 fps. Audio continues. Click **Resume preview**
+to restore it. You can pause while an offline export runs; progress and cancellation
+remain available, and the separate renderer is unaffected. Resume before starting
+real-time recording or capturing a take.
+
+### Recording and rendering an MP4
+
+Install host FFmpeg and ffprobe with the `libx264` and AAC encoders (`ffmpeg` on Debian/Ubuntu).
+When running in Flatpak, the app invokes host FFmpeg through `flatpak-spawn --host`.
+The selected destination must be writable and have room for the finished MP4;
+Godot's user-data directory also needs space for temporary video and uncompressed audio.
+
+Choose **Real time** to record as you perform. Click **Start recording**, choose an
+`.mp4` filename, then play music and move the
+camera as desired. Click **Stop recording** and wait for the **Saved** status before
+opening the file or starting another recording. Closing the app during recording
+stops and finalizes it; this can take some time. The output is 1280×720 H.264 video
+at 30 fps with AAC audio. It contains the mixed music and ocean sounds at their
+current volume settings, including mute. Neither control overlay is recorded, even
+when visible. MIDI drives animation; its accompanying WAV supplies the audio.
+
+Capture and encoding run in real time, so slow hardware can produce repeated frames
+and visible stutter. The status reports how many frames were repeated; on the
+development machine more than half were repeated in a short test. For a smoother
+result, try lowering **Wave Resolution** or **Wave Mesh Quality** in the ocean
+controls (**Ctrl+H**), and close other GPU-intensive applications. During recording
+the on-screen scene preview uses the 720p recording viewport, then returns to its
+normal resolution. The final file is created only after successful encoding; an
+existing destination is replaced only when finalization succeeds. Errors are shown
+in the recording status. Audio and visuals can have some playback/capture latency.
+
+For smoother results, choose **Offline**:
+
+1. Set up the scene, camera, music, and volume controls. Click **Capture take** and
+   choose a `.json` filename. Capture starts immediately.
+2. Press **Play** when desired and move the camera normally. The take records your
+   camera movement, music-driven wave displacement and foam, and the mixed audio,
+   including volume changes, muting, and music starting or stopping. Click **Stop
+   take** when finished. The capture lasts from start to stop, including any silence.
+3. Click **Render take**, choose the saved JSON, select a resolution and frame rate,
+   and choose the MP4 destination. Wait for **Saved**; **Cancel export** requests
+   cancellation. A separate Godot window may appear during rendering.
+
+The JSON is human-readable and stores timed camera positions, rotations, field of
+view, wave values and the initial scene settings. A separate WAV file is saved beside
+it; keep both files together when moving or sharing the take. The WAV contains the
+actual mixed sound, so you can render the same take again without the original music
+file. Reusing the same JSON filename creates a new WAV; older WAVs are not removed.
+The JSON is limited to 128 MiB and the float WAV to just under 4 GiB.
+
+Scene appearance, island, and advanced ocean settings are captured **at the start
+of the take**; changes to these settings during capture are not replayed. Camera
+and wave values are interpolated between recorded samples. The ocean is simulated
+again at export, so individual wave and spray details may differ from the live view.
+The camera cannot be steered live during the offline export: record a new take to
+change its path. Very low live frame rates can still limit the fidelity of captured
+camera movements.
+
+Offline output presets range from SD (854×480) through 8K (7680×4320), at 24, 30,
+or 60 fps; the default is 1080p at 60 fps. Every output frame advances the simulation
+by the selected fixed interval, independently of wall-clock rendering speed, and
+each ocean cascade is updated for every frame. FFmpeg encodes H.264/AAC without
+control overlays. Rendering can take much longer than the take and uses substantial
+GPU memory, CPU time and disk space, particularly at 4K or 8K. Supported dimensions
+depend on the GPU; selecting a supported size does not guarantee enough free memory.
+If export fails, try a lower resolution. Keep the application open until it reports
+completion; cancellation or closing may take time while the current frame and
+encoder finish. An existing output is replaced only after a successful export.
+
+#### Diagnosing offline exports
+
+Enable **Debug logging** in the offline rendering options before choosing the MP4
+destination. A uniquely named `.jsonl` log is written beside that destination; its
+filename also appears in the recording status. It remains available after success,
+failure, or cancellation. Debugging applies to new exports only; restart an already
+running export to enable it.
+
+The log records the selected settings, GPU and FFmpeg information, and a timestamped
+`begin`/`end` pair for each frame stage, including wave updates, waiting for the
+draw, GPU readback, image conversion and writing to FFmpeg. Frame numbers start at
+zero, and end records include elapsed time in milliseconds. If a render stops
+progressing, the final `begin`
+without a matching `end` identifies the stage that was in progress; it does not
+by itself prove which component caused the delay. For example:
+
+```sh
+tail -f /path/to/your-output.mp4.debug-*.jsonl
+```
+
+Debug logs add per-frame disk writes and may slow rendering. They include local
+file paths and FFmpeg arguments; review them before sharing.
+
+On Linux, if Godot crashes with an X11/XCB assertion, a Wayland session may avoid
+that display path. For example, with the Flatpak build:
+
+```sh
+flatpak run org.godotengine.GodotSharp --display-driver wayland --path "$PWD"
+```
+
+The offline worker also uses Wayland when the preview does. Check `display_driver`
+in the debug log's `worker_start` entry to confirm; this is a workaround, not a
+guarantee against crashes. Wayland must be available in the graphical session.
+During testing, an export stalled waiting for a frame while the Wayland desktop
+was locked. Keep the graphical session unlocked during an offline export.
 
 The simulation runs on the GPU. Use a graphical session with Vulkan; headless mode
 cannot show or validate the ocean. The music controller adjusts the existing
@@ -82,4 +235,6 @@ To run the MIDI, WAV, and live ocean integration checks after importing:
 
 ```sh
 flatpak run org.godotengine.GodotSharp --path "$PWD" --script res://tests/prototype_test.gd
+flatpak run org.godotengine.GodotSharp --path "$PWD" --script res://tests/recording_test.gd
+flatpak run org.godotengine.GodotSharp --path "$PWD" --script res://tests/offline_test.gd
 ```

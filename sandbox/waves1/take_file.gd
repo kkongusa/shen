@@ -1,0 +1,92 @@
+extends RefCounted
+
+const MAX_FILE_SIZE := 128 * 1024 * 1024
+
+var data: Dictionary
+var audio_path := ""
+var cursor := 0
+
+
+func load_take(path: String, scene: Node) -> String:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return "Cannot open take: " + error_string(FileAccess.get_open_error())
+	if file.get_length() > MAX_FILE_SIZE:
+		return "Take file is larger than 128 MiB."
+	var parser := JSON.new()
+	if parser.parse(file.get_as_text()) != OK:
+		return "Invalid take JSON on line %d: %s" % [parser.get_error_line(), parser.get_error_message()]
+	if typeof(parser.data) != TYPE_DICTIONARY:
+		return "Take must be a JSON object."
+	var take: Dictionary = parser.data
+	if take.get("version") != 1 or not _number(take.get("duration"), 0.001, 86400.0):
+		return "Invalid take version or duration."
+	if typeof(take.get("settings")) != TYPE_DICTIONARY:
+		return "Take settings are missing."
+	var error: String = preload("res://settings_file.gd").new()._validate(take.settings, scene)
+	if not error.is_empty():
+		return "Invalid take settings: " + error
+	if typeof(take.get("audio_file")) != TYPE_STRING or take.audio_file.is_empty() or take.audio_file != take.audio_file.get_file() or take.audio_file in [".", ".."]:
+		return "Invalid take audio filename."
+	var selected_audio: String = path.get_base_dir().path_join(take.audio_file)
+	if not FileAccess.file_exists(selected_audio):
+		return "Take audio file is missing: " + selected_audio
+	if typeof(take.get("samples")) != TYPE_ARRAY or take.samples.size() < 2:
+		return "Take must contain at least two samples."
+	var cascade_count: int = scene.ocean.get_node("Water").parameters.size()
+	if not _array(take.get("wave_phase"), cascade_count, -1000000000.0, 1000000000.0):
+		return "Invalid initial wave phase."
+	var previous_time := -1.0
+	for sample in take.samples:
+		if typeof(sample) != TYPE_DICTIONARY or not _number(sample.get("time"), 0.0, float(take.duration)) or float(sample.time) <= previous_time:
+			return "Invalid or unordered take sample time."
+		if not _array(sample.get("position"), 3, -1000000.0, 1000000.0) or not _array(sample.get("rotation"), 4, -1.001, 1.001) or not _number(sample.get("fov"), 1.0, 179.0):
+			return "Invalid camera sample."
+		var rotation := Quaternion(sample.rotation[0], sample.rotation[1], sample.rotation[2], sample.rotation[3])
+		if absf(rotation.length_squared() - 1.0) > 0.01:
+			return "Invalid camera rotation."
+		if typeof(sample.get("waves")) != TYPE_ARRAY or sample.waves.size() != cascade_count:
+			return "Invalid wave sample."
+		for wave in sample.waves:
+			if not _array(wave, 2, 0.0, 100.0):
+				return "Invalid wave values."
+		previous_time = float(sample.time)
+	if float(take.samples[0].time) != 0.0 or absf(previous_time - float(take.duration)) > 0.001:
+		return "Take samples do not span its duration."
+	data = take
+	audio_path = selected_audio
+	cursor = 0
+	return ""
+
+
+func apply_at(time: float, scene: Node) -> void:
+	var samples: Array = data.samples
+	while cursor + 1 < samples.size() - 1 and float(samples[cursor + 1].time) < time:
+		cursor += 1
+	var a: Dictionary = samples[cursor]
+	var b: Dictionary = samples[cursor + 1]
+	var weight := clampf((time - float(a.time)) / (float(b.time) - float(a.time)), 0.0, 1.0)
+	var pa := Vector3(a.position[0], a.position[1], a.position[2])
+	var pb := Vector3(b.position[0], b.position[1], b.position[2])
+	var qa := Quaternion(a.rotation[0], a.rotation[1], a.rotation[2], a.rotation[3]).normalized()
+	var qb := Quaternion(b.rotation[0], b.rotation[1], b.rotation[2], b.rotation[3]).normalized()
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	camera.global_transform = Transform3D(Basis(qa.slerp(qb, weight)), pa.lerp(pb, weight))
+	camera.fov = lerpf(a.fov, b.fov, weight)
+	var cascades = scene.ocean.get_node("Water").parameters
+	for i in cascades.size():
+		cascades[i].displacement_scale = lerpf(a.waves[i][0], b.waves[i][0], weight)
+		cascades[i].foam_amount = lerpf(a.waves[i][1], b.waves[i][1], weight)
+
+
+func _number(value: Variant, minimum: float, maximum: float) -> bool:
+	return (typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT) and is_finite(float(value)) and float(value) >= minimum and float(value) <= maximum
+
+
+func _array(value: Variant, length: int, minimum: float, maximum: float) -> bool:
+	if typeof(value) != TYPE_ARRAY or value.size() != length:
+		return false
+	for item in value:
+		if not _number(item, minimum, maximum):
+			return false
+	return true
