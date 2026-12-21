@@ -6,7 +6,7 @@ or download code. License and attribution files remain with each component.
 - `GodotOceanWaves`: [2Retr0/GodotOceanWaves](https://github.com/2Retr0/GodotOceanWaves)
   commit `a171446f8174348895aaafc426576c26261058b9`, with the local scene
   and project settings from the existing checkout. Its FFT shader includes
-  the barrier fix recorded in `sandbox/waves1/fft_barrier.patch`. The
+  the barrier fix recorded in `src/fft_barrier.patch`. The
   original project README contains asset attributions.
 - `imgui-godot`: [pkdawson/imgui-godot](https://github.com/pkdawson/imgui-godot)
   v6.2.1, commit `5b5081bc660d0a04325573861bc4e4420a0c29ba`.

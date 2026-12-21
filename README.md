@@ -1,6 +1,6 @@
 # shen
 
-The music-reactive ocean prototype lives in [sandbox/waves1](sandbox/waves1/README.md).
+The music-reactive ocean application lives in [src](src/README.md).
 On Linux x86_64, install Godot 4.3, Node.js, `make`, CMake, and rsync, then run:
 
 ```sh

@@ -1,0 +1,10 @@
+.godot/
+addons/
+assets/
+main.gd
+ocean_demo.tscn
+OCEAN-LICENSE.txt
+OCEAN-README.md
+demo.mid
+demo.wav
+demo.wav.import

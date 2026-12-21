@@ -34,9 +34,9 @@ with the GodotSharp Flatpak; the recording tests require host FFmpeg and ffprobe
 Those tests currently use `flatpak-spawn` and do not support native Godot.
 
 The patched ocean source, its license, and attribution are in
-[vendor/GodotOceanWaves](../../vendor/GodotOceanWaves). The ImGui extension, Dear ImGui, godot-cpp,
+[vendor/GodotOceanWaves](../vendor/GodotOceanWaves). The ImGui extension, Dear ImGui, godot-cpp,
 dear_bindings, and PLY sources are vendored at pinned revisions; their provenance
-and build changes are documented in [vendor/README.md](../../vendor/README.md). The build does not depend
+and build changes are documented in [vendor/README.md](../vendor/README.md). The build does not depend
 on an adjacent GodotOceanWaves checkout or download dependency source.
 
 ## Own music

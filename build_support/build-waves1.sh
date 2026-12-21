@@ -2,7 +2,7 @@
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-app="$root/sandbox/waves1"
+app="$root/src"
 ocean="$root/vendor/GodotOceanWaves"
 imgui="$root/vendor/imgui-godot"
 runtime="$root/build/waves1"
