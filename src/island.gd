@@ -86,11 +86,11 @@ func generate(new_seed: int, new_radius: float, new_height: float) -> void:
 			if x < resolution and z < resolution:
 				var cell := (z * resolution + x) * 6
 				indices[cell] = index
-				indices[cell + 1] = index + side
-				indices[cell + 2] = index + 1
+				indices[cell + 1] = index + 1
+				indices[cell + 2] = index + side
 				indices[cell + 3] = index + 1
-				indices[cell + 4] = index + side
-				indices[cell + 5] = index + side + 1
+				indices[cell + 4] = index + side + 1
+				indices[cell + 5] = index + side
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices

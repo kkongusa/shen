@@ -177,6 +177,14 @@ func run() -> void:
 			green_change += green_island.get_pixel(x, y).g - red_island.get_pixel(x, y).g
 			color_samples += 1
 	check(green_change / color_samples > 0.005, "island colors visibly change in the rendered preview")
+	camera.global_position = island.global_position + Vector3(0, 150, 0)
+	camera.look_at(island.global_position, Vector3.FORWARD)
+	for i in 5:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var overhead: Image = root.get_texture().get_image()
+	var center := overhead.get_pixel(overhead.get_width() / 2, overhead.get_height() / 2)
+	check(center.g > 0.1 and center.g > center.r * 1.5 and center.g > center.b * 1.5, "island surface is visible from above")
 	island_controls.sand_picker.color = island.DEFAULT_SAND
 	island_controls.sand_picker.color_changed.emit(island.DEFAULT_SAND)
 	island_controls.grass_picker.color = custom_grass
