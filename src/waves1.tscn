@@ -298,6 +298,10 @@ text = "Generate"
 layout_mode = 2
 text = "Random island"
 
+[node name="Edit" type="Button" parent="Controls/Panel/Layout/IslandControls/Parameters"]
+layout_mode = 2
+text = "Details..."
+
 [node name="Size" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls"]
 layout_mode = 2
 
@@ -322,6 +326,146 @@ layout_mode = 2
 min_value = 10.0
 max_value = 80.0
 value = 38.0
+
+[node name="Advanced" type="AcceptDialog" parent="Controls/Panel/Layout/IslandControls"]
+title = "Island detail and appearance"
+size = Vector2i(440, 260)
+ok_button_text = "Close"
+
+[node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced"]
+offset_left = 8.0
+offset_top = 8.0
+offset_right = 432.0
+offset_bottom = 210.0
+
+[node name="Resolution" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Resolution"]
+layout_mode = 2
+text = "Mesh resolution"
+
+[node name="Value" type="OptionButton" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Resolution"]
+layout_mode = 2
+tooltip_text = "Higher resolutions add vertices and can take considerably more time and memory."
+
+[node name="Shape" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+
+[node name="WidthLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Shape"]
+layout_mode = 2
+text = "Width scale"
+
+[node name="Width" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Shape"]
+custom_minimum_size = Vector2(85, 0)
+layout_mode = 2
+min_value = 0.5
+max_value = 2.0
+step = 0.05
+value = 1.0
+
+[node name="LengthLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Shape"]
+layout_mode = 2
+text = "Length scale"
+
+[node name="Length" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Shape"]
+custom_minimum_size = Vector2(85, 0)
+layout_mode = 2
+min_value = 0.5
+max_value = 2.0
+step = 0.05
+value = 1.0
+
+[node name="Terrain" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+
+[node name="CoastlineLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Terrain"]
+layout_mode = 2
+text = "Coastline"
+
+[node name="Coastline" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Terrain"]
+custom_minimum_size = Vector2(85, 0)
+layout_mode = 2
+min_value = 0.0
+max_value = 2.0
+step = 0.05
+value = 1.0
+tooltip_text = "Controls shoreline irregularity."
+
+[node name="RoughnessLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Terrain"]
+layout_mode = 2
+text = "Roughness"
+
+[node name="Roughness" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Terrain"]
+custom_minimum_size = Vector2(85, 0)
+layout_mode = 2
+min_value = 0.0
+max_value = 2.0
+step = 0.05
+value = 1.0
+tooltip_text = "Controls large-scale variation in terrain height."
+
+[node name="Detail" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+
+[node name="FineLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Detail"]
+layout_mode = 2
+text = "Terrain detail"
+
+[node name="Fine" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Detail"]
+custom_minimum_size = Vector2(85, 0)
+layout_mode = 2
+min_value = 0.0
+max_value = 2.0
+step = 0.05
+tooltip_text = "Adds smaller-scale elevation features. Higher mesh resolution reveals more detail."
+
+[node name="SurfaceLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Detail"]
+layout_mode = 2
+text = "Surface detail"
+
+[node name="Surface" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Detail"]
+custom_minimum_size = Vector2(85, 0)
+layout_mode = 2
+min_value = 0.0
+max_value = 1.0
+step = 0.05
+tooltip_text = "Controls procedural surface color variation."
+
+[node name="Colors" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+
+[node name="SandLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Colors"]
+layout_mode = 2
+text = "Sand"
+
+[node name="Sand" type="ColorPickerButton" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Colors"]
+custom_minimum_size = Vector2(50, 28)
+layout_mode = 2
+edit_alpha = false
+
+[node name="GrassLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Colors"]
+layout_mode = 2
+text = "Vegetation"
+
+[node name="Grass" type="ColorPickerButton" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Colors"]
+custom_minimum_size = Vector2(50, 28)
+layout_mode = 2
+edit_alpha = false
+
+[node name="RockLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Colors"]
+layout_mode = 2
+text = "Rock"
+
+[node name="Rock" type="ColorPickerButton" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Colors"]
+custom_minimum_size = Vector2(50, 28)
+layout_mode = 2
+edit_alpha = false
+
+[node name="Generate" type="Button" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+tooltip_text = "Apply mesh, size, and terrain changes to the preview."
+text = "Generate island"
 
 [node name="Play" type="Button" parent="Controls/Panel/Layout/Buttons"]
 layout_mode = 2

@@ -1,20 +1,31 @@
 extends MeshInstance3D
 
-const GRID_SIZE := 128
+const DEFAULT_RESOLUTION := 128
 const EDGE_DEPTH := 8.0
 const DEFAULT_SEED := 42
 const DEFAULT_RADIUS := 55.0
 const DEFAULT_HEIGHT := 38.0
+const DEFAULT_SAND := Color(0.52, 0.40, 0.25)
+const DEFAULT_GRASS := Color(0.12, 0.30, 0.08)
+const DEFAULT_ROCK := Color(0.25, 0.24, 0.21)
 
 var island_seed := DEFAULT_SEED
 var radius := DEFAULT_RADIUS
 var peak_height := DEFAULT_HEIGHT
+var resolution := DEFAULT_RESOLUTION
+var width_scale := 1.0
+var length_scale := 1.0
+var coastline := 1.0
+var roughness := 1.0
+var fine_detail := 0.0
 
 func _ready() -> void:
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.vertex_color_is_srgb = true
-	material.roughness = 1.0
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://island_surface.gdshader")
+	material.set_shader_parameter("sand_color", DEFAULT_SAND)
+	material.set_shader_parameter("grass_color", DEFAULT_GRASS)
+	material.set_shader_parameter("rock_color", DEFAULT_ROCK)
+	material.set_shader_parameter("surface_detail", 0.0)
 	material_override = material
 	generate(island_seed, radius, peak_height)
 
@@ -26,9 +37,11 @@ func generate(new_seed: int, new_radius: float, new_height: float) -> void:
 	noise.seed = island_seed
 	noise.frequency = 1.0
 	noise.fractal_octaves = 4
-	var side := GRID_SIZE + 1
-	var extent := radius * 1.3
-	var spacing := extent * 2.0 / GRID_SIZE
+	var side := resolution + 1
+	var extent_x := radius * 1.3 * width_scale
+	var extent_z := radius * 1.3 * length_scale
+	var spacing_x := extent_x * 2.0 / resolution
+	var spacing_z := extent_z * 2.0 / resolution
 	var heights := PackedFloat32Array()
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -38,17 +51,18 @@ func generate(new_seed: int, new_radius: float, new_height: float) -> void:
 	vertices.resize(side * side)
 	normals.resize(side * side)
 	colors.resize(side * side)
-	indices.resize(GRID_SIZE * GRID_SIZE * 6)
+	indices.resize(resolution * resolution * 6)
 	for z in side:
 		for x in side:
-			var px := -extent + x * spacing
-			var pz := -extent + z * spacing
-			var point := Vector2(px, pz) / radius
+			var px := -extent_x + x * spacing_x
+			var pz := -extent_z + z * spacing_z
+			var point := Vector2(px / (radius * width_scale), pz / (radius * length_scale))
 			var distance := point.length()
 			var direction := point.normalized() if distance > 0.0 else Vector2.RIGHT
-			var shoreline := 0.88 + 0.22 * noise.get_noise_2d(direction.x * 1.6, direction.y * 1.6)
+			var shoreline := 0.88 + 0.22 * coastline * noise.get_noise_2d(direction.x * 1.6, direction.y * 1.6)
 			var elevation := pow(maxf(0.0, 1.0 - distance / shoreline), 1.15)
-			var detail := 0.9 + 0.3 * noise.get_noise_2d(point.x * 3.2 + 11.0, point.y * 3.2 - 7.0)
+			var detail := 0.9 + 0.3 * roughness * noise.get_noise_2d(point.x * 3.2 + 11.0, point.y * 3.2 - 7.0)
+			detail += 0.15 * fine_detail * noise.get_noise_2d(point.x * 14.0 - 23.0, point.y * 14.0 + 17.0)
 			var height := -EDGE_DEPTH + (peak_height + EDGE_DEPTH) * elevation * detail
 			var index := z * side + x
 			heights[index] = height
@@ -57,19 +71,16 @@ func generate(new_seed: int, new_radius: float, new_height: float) -> void:
 		for x in side:
 			var index := z * side + x
 			var left := heights[z * side + maxi(x - 1, 0)]
-			var right := heights[z * side + mini(x + 1, GRID_SIZE)]
+			var right := heights[z * side + mini(x + 1, resolution)]
 			var back := heights[maxi(z - 1, 0) * side + x]
-			var front := heights[mini(z + 1, GRID_SIZE) * side + x]
-			var normal := Vector3(left - right, spacing * 2.0, back - front).normalized()
+			var front := heights[mini(z + 1, resolution) * side + x]
+			var normal := Vector3((left - right) / (spacing_x * 2.0), 1.0, (back - front) / (spacing_z * 2.0)).normalized()
 			normals[index] = normal
-			var beach := Color(0.52, 0.40, 0.25)
-			var grass := Color(0.12, 0.30, 0.08)
-			var rock := Color(0.25, 0.24, 0.21)
 			var above_water := smoothstep(0.5, 5.0, heights[index])
 			var rocky := clampf((0.82 - normal.y) * 2.0 + smoothstep(peak_height * 0.8, peak_height, heights[index]) * 0.3, 0.0, 1.0)
-			colors[index] = beach.lerp(grass, above_water).lerp(rock, rocky * above_water)
-			if x < GRID_SIZE and z < GRID_SIZE:
-				var cell := (z * GRID_SIZE + x) * 6
+			colors[index] = Color(above_water, rocky * above_water, 0.0, 1.0)
+			if x < resolution and z < resolution:
+				var cell := (z * resolution + x) * 6
 				indices[cell] = index
 				indices[cell + 1] = index + side
 				indices[cell + 2] = index + 1

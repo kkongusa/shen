@@ -5,6 +5,7 @@ const WavFile = preload("res://wav_file.gd")
 const AudioLevel = preload("res://audio_level.gd")
 const MAX_FILE_SIZE := 1024 * 1024
 const CASCADE_FIELDS := ["displacement_scale", "normal_scale", "wind_speed", "wind_direction", "fetch_length", "swell", "spread", "detail", "whitecap", "foam_amount"]
+const ISLAND_DETAIL_FIELDS := ["resolution", "width_scale", "length_scale", "coastline", "roughness", "fine_detail", "surface_detail", "sand_color", "grass_color", "rock_color"]
 const CASCADE_RANGES := {
 	"displacement_scale": [0.0, 2.0], "normal_scale": [0.0, 2.0],
 	"wind_speed": [0.0001, 1000000.0], "wind_direction": [-360.0, 360.0],
@@ -148,6 +149,30 @@ func _validate(data: Dictionary, app: Node) -> String:
 		error = _check_steps(island, {"seed": 1.0, "radius": 1.0, "height": 1.0})
 		if not error.is_empty():
 			return "Island " + error
+		var has_detail := false
+		for field in ISLAND_DETAIL_FIELDS:
+			if island.has(field):
+				has_detail = true
+				break
+		if has_detail:
+			error = _check_numbers(island, {
+				"resolution": [128.0, 1024.0], "width_scale": [0.5, 2.0], "length_scale": [0.5, 2.0],
+				"coastline": [0.0, 2.0], "roughness": [0.0, 2.0], "fine_detail": [0.0, 2.0],
+				"surface_detail": [0.0, 1.0],
+			})
+			if not error.is_empty():
+				return "Island " + error
+			if float(island.resolution) not in [128.0, 256.0, 512.0, 1024.0]:
+				return "Invalid island resolution."
+			error = _check_steps(island, {
+				"width_scale": 0.05, "length_scale": 0.05, "coastline": 0.05,
+				"roughness": 0.05, "fine_detail": 0.05, "surface_detail": 0.05,
+			})
+			if not error.is_empty():
+				return "Island " + error
+			for field in ["sand_color", "grass_color", "rock_color"]:
+				if not island.has(field) or not _number_array(island[field], 3, 0.0, 1.0):
+					return "Missing or invalid island " + field
 	elif float(data.version) == 2.0:
 		return "Missing or invalid section: island"
 	var ocean: Dictionary = data.ocean

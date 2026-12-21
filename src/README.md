@@ -103,9 +103,24 @@ show it. Change the **Seed**, approximate **Radius**, or **Height** scale, then 
 **Generate**; the same values produce the same island. **Random island** chooses a new seed
 and generates it. Fly the camera closer to explore.
 
+Open **Details...** for:
+
+- **Mesh resolution:** 128, 256, 512, or 1024 cells per side. Higher resolutions
+  reveal smaller terrain features but take substantially more CPU time and memory:
+  1024 uses over one million vertices and two million triangles.
+- **Width and length scale:** stretch the island independently along each axis.
+  **Coastline** controls shoreline irregularity; **Roughness** changes broad
+  height variation; **Terrain detail** adds smaller elevation features.
+- **Surface detail** adds procedural color variation. The sand, vegetation, and
+  rock colors can be edited independently. These appearance changes update
+  immediately; mesh and shape changes apply when you click **Generate island**
+  or the main **Generate** button. Changes affect the preview.
+
 The island is visual terrain only: water and waves do not interact with its
-shoreline, and the camera does not collide with it. The generator and controls
-live in the application, not the original ocean checkout.
+shoreline, and the camera does not collide with it. Surface detail is procedural
+color variation, not individual rocks, trees, or other objects. High resolutions
+can stall the preview while generating. The generator and controls live in the
+application, not the original ocean checkout.
 
 ### Saving settings
 
@@ -120,8 +135,10 @@ The JSON contains those local paths, so review it before sharing.
 Import stops music; press **Play** to restart. Settings are not loaded automatically
 on startup. When exporting during playback, wave displacement and foam are saved
 as their baseline settings, not as the momentary music-driven values.
-Only generated island values are saved; click **Generate** before exporting edits.
-Older settings files still import and hide the island.
+Only generated island mesh and terrain values are saved; click **Generate** before
+exporting those edits. Appearance changes are saved immediately.
+Older settings files still import; version 1 files without island settings hide it,
+and older island settings use the original shape and appearance defaults.
 
 Camera: hold right mouse button to look, W/A/S/D to move, Q/E up/down,
 Shift to speed up, mouse wheel to change speed. **Ctrl+U** hides or shows the

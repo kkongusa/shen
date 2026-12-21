@@ -42,13 +42,23 @@ func _run() -> void:
 	scene.record_mode.item_selected.emit(1)
 	check(scene.render_take.visible and scene.record_start.text == "Capture take", "offline mode exposes take controls")
 	check(not scene.offline_debug.button_pressed, "debug logging is disabled by default")
+	scene.island_controls.width_input.value = 1.4
+	scene.island_controls.fine_input.value = 0.8
+	scene.island_controls.surface_input.value = 0.5
+	scene.island_controls.get_node("Advanced/Layout/Generate").pressed.emit()
+	for picker in [scene.island_controls.sand_picker, scene.island_controls.grass_picker, scene.island_controls.rock_picker]:
+		picker.color = Color.GREEN
+		picker.color_changed.emit(picker.color)
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var island: Node3D = scene.get_node("Island")
+	camera.global_position = island.global_position + Vector3(0, 60, -85)
+	camera.look_at(island.global_position + Vector3(0, 10, 0), Vector3.UP)
 	scene._play()
 	scene._start_take(take_path)
 	check(capture.active and scene.record_start.disabled and not scene.record_stop.disabled and scene.preview_pause.disabled, "take starts through application controls and prevents pausing")
 	if not capture.active:
 		quit(1)
 		return
-	var camera: Camera3D = scene.ocean.get_node("Camera")
 	var origin := camera.global_position
 	var start := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - start < 1300:
@@ -66,6 +76,8 @@ func _run() -> void:
 		quit(1)
 		return
 	check(take.data.samples.size() > 2, "take captures multiple camera samples")
+	check(is_equal_approx(take.data.settings.island.width_scale, 1.4) and is_equal_approx(take.data.settings.island.fine_detail, 0.8) and is_equal_approx(take.data.settings.island.surface_detail, 0.5), "take captures island detail and appearance for offline rendering")
+	check(take.data.settings.island.grass_color == [0.0, 1.0, 0.0], "take captures the island color")
 	take.apply_at(float(take.data.duration) / 2.0, scene)
 	check(camera.global_position.x > origin.x + 5.0, "camera samples interpolate")
 	var wav_info := []
@@ -146,14 +158,18 @@ func _run() -> void:
 				var last := Image.load_from_file(last_path)
 				var difference := 0.0
 				var count := 0
+				var green_pixels := 0
 				for y in range(10, 470, 10):
 					for x in range(10, 844, 10):
 						var a := first.get_pixel(x, y)
 						var b := last.get_pixel(x, y)
 						difference += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+						if a.g > 0.3 and a.g > a.r * 1.5 and a.g > a.b * 1.5:
+							green_pixels += 1
 						count += 3
 				print("OFFLINE FRAME DIFFERENCE ", difference / count)
 				check(difference / count > 0.004, "offline render follows camera movement")
+				check(green_pixels > 5, "offline render includes the captured island appearance")
 			var source_audio := FileAccess.get_file_as_bytes(take.audio_path)
 			var rate := source_audio.decode_u32(24)
 			code = OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffmpeg", "-v", "error", "-n", "-i", output, "-f", "f32le", "-ac", "2", "-ar", str(rate), decoded_audio_path]), ignored, true)

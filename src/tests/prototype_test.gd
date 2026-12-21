@@ -113,6 +113,67 @@ func run() -> void:
 	check(island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] == generated_vertices, "the same seed and dimensions regenerate the same island")
 	island_controls.get_node("Parameters/Randomize").pressed.emit()
 	check(island.island_seed != 12345 and island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] != generated_vertices, "Random island selects a different seed and terrain")
+	island_controls.resolution_input.select(island_controls.resolution_input.get_item_index(256))
+	island_controls.width_input.value = 1.5
+	island_controls.length_input.value = 0.75
+	island_controls.coastline_input.value = 1.5
+	island_controls.roughness_input.value = 1.4
+	island_controls.fine_input.value = 1.0
+	var pending_island: Dictionary = island_controls.settings_snapshot()
+	check(pending_island.resolution == 128 and is_equal_approx(pending_island.width_scale, 1.0), "unapplied terrain edits do not change saved or rendered settings")
+	island_controls.get_node("Advanced/Layout/Generate").pressed.emit()
+	var detailed_vertices: PackedVector3Array = island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	check(detailed_vertices.size() == 257 * 257 and island.mesh.get_aabb().size.x > island.mesh.get_aabb().size.z * 1.9, "detail controls generate the requested mesh and elongated shape")
+	island_controls.fine_input.value = 0.0
+	island_controls.get_node("Advanced/Layout/Generate").pressed.emit()
+	check(island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] != detailed_vertices, "terrain detail changes the generated shape")
+	var unchanged_mesh: Mesh = island.mesh
+	var custom_grass := Color(0.7, 0.2, 0.1)
+	island_controls.grass_picker.color = custom_grass
+	island_controls.grass_picker.color_changed.emit(custom_grass)
+	island_controls.surface_input.value = 0.65
+	check(island.mesh == unchanged_mesh and island_controls.island_material.get_shader_parameter("grass_color").is_equal_approx(custom_grass) and is_equal_approx(island_controls.island_material.get_shader_parameter("surface_detail"), 0.65), "appearance changes update the preview without regenerating the mesh")
+	island_controls.get_node("Parameters/Edit").pressed.emit()
+	await process_frame
+	check(island_controls.advanced.visible and island_controls.resolution_input.is_visible_in_tree(), "island detail controls open")
+	island_controls.advanced.hide()
+	var camera_transform: Transform3D = camera.global_transform
+	var water_visible: bool = water.visible
+	var panel_visible: bool = scene.get_node("Controls/Panel").visible
+	water.visible = false
+	scene.get_node("Controls/Panel").hide()
+	camera.global_position = island.global_position + Vector3(0, 60, -85)
+	camera.look_at(island.global_position + Vector3(0, 10, 0), Vector3.UP)
+	for picker in [island_controls.sand_picker, island_controls.grass_picker, island_controls.rock_picker]:
+		picker.color = Color.RED
+		picker.color_changed.emit(picker.color)
+	for i in 5:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var red_island: Image = root.get_texture().get_image()
+	for picker in [island_controls.sand_picker, island_controls.grass_picker, island_controls.rock_picker]:
+		picker.color = Color.GREEN
+		picker.color_changed.emit(picker.color)
+	for i in 5:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var green_island: Image = root.get_texture().get_image()
+	var green_change := 0.0
+	var color_samples := 0
+	for y in range(0, red_island.get_height(), 8):
+		for x in range(0, red_island.get_width(), 8):
+			green_change += green_island.get_pixel(x, y).g - red_island.get_pixel(x, y).g
+			color_samples += 1
+	check(green_change / color_samples > 0.005, "island colors visibly change in the rendered preview")
+	island_controls.sand_picker.color = island.DEFAULT_SAND
+	island_controls.sand_picker.color_changed.emit(island.DEFAULT_SAND)
+	island_controls.grass_picker.color = custom_grass
+	island_controls.grass_picker.color_changed.emit(custom_grass)
+	island_controls.rock_picker.color = island.DEFAULT_ROCK
+	island_controls.rock_picker.color_changed.emit(island.DEFAULT_ROCK)
+	camera.global_transform = camera_transform
+	water.visible = water_visible
+	scene.get_node("Controls/Panel").visible = panel_visible
 	var ambient_index := AudioServer.get_bus_index(scene.ambient_bus)
 	var music_index := AudioServer.get_bus_index(scene.music_bus)
 	var ocean_audio: AudioStreamPlayer = scene.ocean.get_node("OceanAudioPlayer")
@@ -288,6 +349,7 @@ func run() -> void:
 	island_controls.seed_input.value = 731
 	island_controls.radius_input.value = 65
 	island_controls.height_input.value = 44
+	island_controls.fine_input.value = 0.8
 	island_controls.get_node("Parameters/Generate").pressed.emit()
 	var saved_island_vertices: PackedVector3Array = island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	island_controls.enabled.button_pressed = false
@@ -340,6 +402,8 @@ func run() -> void:
 	check(mood.world.environment == mood.blend_environment and is_equal_approx(mood.blend_slider.value, 0.37) and mood.blend_value.text == "Custom" and mood.sun.light_color.is_equal_approx(custom_sun), "import restores a blend with custom sunlight")
 	check(not island.visible and not island_controls.enabled.button_pressed and island.island_seed == 731 and is_equal_approx(island.radius, 65.0) and is_equal_approx(island.peak_height, 44.0), "import restores island settings and visibility")
 	check(island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] == saved_island_vertices, "import regenerates the same island")
+	check(island.resolution == 256 and is_equal_approx(island.width_scale, 1.5) and is_equal_approx(island.length_scale, 0.75) and is_equal_approx(island.coastline, 1.5) and is_equal_approx(island.roughness, 1.4) and is_equal_approx(island.fine_detail, 0.8), "import restores island shape and detail")
+	check(island_controls.grass_picker.color.is_equal_approx(custom_grass) and is_equal_approx(island_controls.surface_input.value, 0.65), "import restores island appearance")
 	check(cascade.tile_length.is_equal_approx(Vector2(77.0, 81.0)) and is_equal_approx(cascade.wind_speed, 12.5), "import restores advanced cascade parameters")
 	check(is_equal_approx(cascade.displacement_scale, 0.7) and is_equal_approx(cascade.foam_amount, 2.3) and is_equal_approx(scene.baselines[0].displacement, 0.7), "import restores wave baselines")
 	check(water.map_size == 128 and water.mesh_quality == water.MeshQuality.LOW and is_equal_approx(water.updates_per_second, 23.0) and not water.get_node("WaterSprayEmitter").visible, "import restores ocean rendering controls")
@@ -374,6 +438,14 @@ func run() -> void:
 	file.close()
 	scene._import_settings(invalid_path)
 	check(scene.status.text.begins_with("Settings imported:") and not island.visible and not island_controls.enabled.button_pressed, "version 1 settings import and hide the island")
+	var legacy_island: Dictionary = settings_data.duplicate(true)
+	for field in scene.SettingsFile.ISLAND_DETAIL_FIELDS:
+		legacy_island.island.erase(field)
+	file = FileAccess.open(invalid_path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(legacy_island))
+	file.close()
+	scene._import_settings(invalid_path)
+	check(scene.status.text.begins_with("Settings imported:") and island.resolution == 128 and is_equal_approx(island.width_scale, 1.0) and island_controls.grass_picker.color.is_equal_approx(island.DEFAULT_GRASS), "older version 2 island settings use original defaults")
 	var before_invalid: Dictionary = scene.SettingsFile.new()._snapshot(scene)
 	file = FileAccess.open(invalid_path, FileAccess.WRITE)
 	file.store_string("{not JSON")
@@ -400,6 +472,20 @@ func run() -> void:
 	scene._import_settings(invalid_path)
 	check(scene.status.text.begins_with("Settings import failed:") and scene.SettingsFile.new()._snapshot(scene) == before_invalid, "invalid island settings are rejected atomically")
 	settings_data.island.radius = 65.0
+	settings_data.island.resolution = 300
+	file = FileAccess.open(invalid_path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(settings_data))
+	file.close()
+	scene._import_settings(invalid_path)
+	check(scene.status.text.begins_with("Settings import failed:") and scene.SettingsFile.new()._snapshot(scene) == before_invalid, "invalid island resolution is rejected atomically")
+	settings_data.island.resolution = 256
+	settings_data.island.erase("rock_color")
+	file = FileAccess.open(invalid_path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(settings_data))
+	file.close()
+	scene._import_settings(invalid_path)
+	check(scene.status.text.begins_with("Settings import failed:") and scene.SettingsFile.new()._snapshot(scene) == before_invalid, "incomplete island detail settings are rejected atomically")
+	settings_data.island.rock_color = [island.DEFAULT_ROCK.r, island.DEFAULT_ROCK.g, island.DEFAULT_ROCK.b]
 	settings_data.playback.audio_path = "user://missing-waves1-settings.wav"
 	file = FileAccess.open(invalid_path, FileAccess.WRITE)
 	file.store_string(JSON.stringify(settings_data))
