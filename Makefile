@@ -1,0 +1,12 @@
+.PHONY: all run test
+
+all:
+	sh build_support/build-waves1.sh
+
+run: all
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1"
+
+test: all
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/prototype_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/recording_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/offline_test.gd

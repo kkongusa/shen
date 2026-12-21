@@ -1,36 +1,43 @@
 # Music Ocean prototype
 
-An application built around the separate [GodotOceanWaves](https://github.com/2Retr0/GodotOceanWaves) project.
+An application built around the vendored [GodotOceanWaves](https://github.com/2Retr0/GodotOceanWaves) project.
 Choose between MIDI-driven animation with matching audio and audio-reactive animation
 driven directly by a WAV file. Both change wave displacement and foam while the ocean
 simulation continues.
 
 ## Setup and run
 
-Requires Godot 4.3 with a Vulkan-capable GPU and Node.js (only for creating the demo).
-From this directory:
+The source build currently targets Linux x86_64. It needs a graphical Vulkan
+session, Godot 4.3, Node.js, `make`, CMake and rsync. With a native Godot install,
+it also needs a C++ compiler, Python 3, and FreeType development headers. The
+GodotSharp Flatpak provides the compiler, Python and FreeType through its SDK.
+From the repository root:
 
 ```sh
-sh setup.sh
-flatpak run org.godotengine.GodotSharp --editor --path "$PWD"
+make
+make run
 ```
 
-In the editor, wait for the import to complete, then press **F5**. Select
-**Audio reactive (WAV only)** and click **Play**, or select MIDI mode to use the
-original note-based animation. The generated 16-second demo is included by setup;
-it is synthesized locally, with no external music or soundfonts.
+The first build compiles the native ImGui extension and imports resources, so it
+can take several minutes. The generated runtime is in `build/waves1`; it does not
+overwrite the source prototype or any recordings or settings there. The build uses
+an installed `godot` executable if available, otherwise the GodotSharp Flatpak.
+Set `GODOT_BIN` to a different Godot executable when necessary. On a Wayland
+desktop, use `GODOT_DISPLAY_DRIVER=wayland make run` to start both the preview
+and offline worker with Wayland. Set `JOBS` to change the default of four compiler
+jobs.
 
-`setup.sh` copies the existing `../../../GodotOceanWaves` checkout into ignored local
-dependency files so Godot's hard-coded `res://assets` and `res://addons` paths work
-without changing the original checkout. If needed, it applies `fft_barrier.patch`
-to the copied shader so smaller wave resolutions do not hang the GPU; this requires
-the `patch` command. It includes local uncommitted changes from
-that checkout. Pass another ocean checkout as the first argument if desired. Setup
-refuses to overwrite existing dependency files or demo files. To update the library,
-move the generated `assets`, `addons`, `main.gd`, `ocean_demo.tscn`,
-`OCEAN-LICENSE.txt`, `OCEAN-README.md`, `demo.mid`, and `demo.wav` out of this directory
-first, then rerun setup. The copied license and README include the upstream MIT notice
-and additional attributions; retain the applicable notices when distributing files.
+Select **Audio reactive (WAV only)** and click **Play**, or select MIDI mode to
+use the original note-based animation. The 16-second demo is synthesized locally,
+with no external music or soundfonts. `make test` runs the integration tests
+with the GodotSharp Flatpak; the recording tests require host FFmpeg and ffprobe.
+Those tests currently use `flatpak-spawn` and do not support native Godot.
+
+The patched ocean source, its license, and attribution are in
+[vendor/GodotOceanWaves](../../vendor/GodotOceanWaves). The ImGui extension, Dear ImGui, godot-cpp,
+dear_bindings, and PLY sources are vendored at pinned revisions; their provenance
+and build changes are documented in [vendor/README.md](../../vendor/README.md). The build does not depend
+on an adjacent GodotOceanWaves checkout or download dependency source.
 
 ## Own music
 
@@ -218,7 +225,7 @@ On Linux, if Godot crashes with an X11/XCB assertion, a Wayland session may avoi
 that display path. For example, with the Flatpak build:
 
 ```sh
-flatpak run org.godotengine.GodotSharp --display-driver wayland --path "$PWD"
+GODOT_DISPLAY_DRIVER=wayland make run
 ```
 
 The offline worker also uses Wayland when the preview does. Check `display_driver`
@@ -234,7 +241,5 @@ displacement and foam parameters without replacing the wave generator.
 To run the MIDI, WAV, and live ocean integration checks after importing:
 
 ```sh
-flatpak run org.godotengine.GodotSharp --path "$PWD" --script res://tests/prototype_test.gd
-flatpak run org.godotengine.GodotSharp --path "$PWD" --script res://tests/recording_test.gd
-flatpak run org.godotengine.GodotSharp --path "$PWD" --script res://tests/offline_test.gd
+make test
 ```

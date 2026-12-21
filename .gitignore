@@ -1,0 +1,5 @@
+/build/
+/vendor/imgui-godot/gdext/gen/
+/vendor/imgui-godot/gdext/godot-cpp/__pycache__/
+/vendor/imgui-godot/gdext/dear_bindings/**/__pycache__/
+/vendor/ply/**/__pycache__/

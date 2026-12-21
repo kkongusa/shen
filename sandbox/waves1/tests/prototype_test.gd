@@ -161,6 +161,7 @@ func run() -> void:
 	check(scene.music.playing and ocean_audio.playing and wind_audio.playing, "pausing the preview leaves audio playing")
 	scene.preview_pause.pressed.emit()
 	var mood = scene.get_node("Controls/Panel/Layout/Mood")
+	check(mood.blend_material.shader != null, "mood blend shader is available in the runtime")
 	var original_environment: Environment = mood.world.environment
 	var original_sky: Sky = original_environment.sky
 	var original_fog: Color = original_environment.fog_light_color
