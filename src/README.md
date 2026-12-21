@@ -116,8 +116,10 @@ Open **Details...** for:
   immediately; mesh and shape changes apply when you click **Generate island**
   or the main **Generate** button. Changes affect the preview.
 
-The island is visual terrain only: water and waves do not interact with its
-shoreline, and the camera does not collide with it. Surface detail is procedural
+The shoreline uses a terrain height map to reduce wave displacement in shallow
+water, hide water below the ground, add foam, and darken wet sand. These are
+visual approximations; waves do not yet refract or wrap around the island.
+The camera does not collide with the island. Surface detail is procedural
 color variation, not individual rocks, trees, or other objects. High resolutions
 can stall the preview while generating. The generator and controls live in the
 application, not the original ocean checkout.

@@ -1,5 +1,7 @@
 extends MeshInstance3D
 
+signal terrain_changed
+
 const DEFAULT_RESOLUTION := 128
 const EDGE_DEPTH := 8.0
 const DEFAULT_SEED := 42
@@ -18,6 +20,8 @@ var length_scale := 1.0
 var coastline := 1.0
 var roughness := 1.0
 var fine_detail := 0.0
+var height_texture: ImageTexture
+var terrain_extent := Vector2.ZERO
 
 func _ready() -> void:
 	var material := ShaderMaterial.new()
@@ -96,3 +100,7 @@ func generate(new_seed: int, new_radius: float, new_height: float) -> void:
 	var generated := ArrayMesh.new()
 	generated.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh = generated
+	terrain_extent = Vector2(extent_x, extent_z)
+	var height_image := Image.create_from_data(side, side, false, Image.FORMAT_RF, heights.to_byte_array())
+	height_texture = ImageTexture.create_from_image(height_image)
+	terrain_changed.emit()

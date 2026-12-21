@@ -4,8 +4,14 @@ uniform vec4 sand_color : source_color;
 uniform vec4 grass_color : source_color;
 uniform vec4 rock_color : source_color;
 uniform float surface_detail : hint_range(0.0, 1.0) = 0.0;
+uniform bool shore_enabled = false;
+uniform float shore_sea_level = 0.0;
+uniform vec4 shore_map_scales[8];
+global uniform uint num_cascades;
+global uniform sampler2DArray displacements;
 
 varying vec3 island_position;
+varying vec3 island_world_position;
 
 float hash_cell(vec3 cell) {
 	return fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))) * 43758.5453);
@@ -24,6 +30,7 @@ float surface_noise(vec3 point) {
 
 void vertex() {
 	island_position = VERTEX;
+	island_world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
@@ -32,6 +39,15 @@ void fragment() {
 	if (surface_detail > 0.0) {
 		float grain = surface_noise(island_position * 0.8) * 0.7 + surface_noise(island_position * 3.2) * 0.3;
 		ALBEDO *= 1.0 + (grain - 0.5) * surface_detail;
+	}
+	if (shore_enabled) {
+		float surface_height = shore_sea_level;
+		for (uint i = 0U; i < num_cascades; ++i) {
+			vec4 scales = shore_map_scales[i];
+			surface_height += texture(displacements, vec3(island_world_position.xz * scales.xy, float(i))).y * scales.z;
+		}
+		float wetness = (1.0 - smoothstep(0.0, 2.0, island_world_position.y - surface_height)) * (1.0 - COLOR.r);
+		ALBEDO *= 1.0 - 0.4 * wetness;
 	}
 	ROUGHNESS = 1.0;
 }

@@ -1,4 +1,4 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -8,6 +8,7 @@
 [ext_resource type="Script" path="res://scene_recorder.gd" id="6"]
 [ext_resource type="Script" path="res://take_capture.gd" id="7"]
 [ext_resource type="Script" path="res://offline_export.gd" id="8"]
+[ext_resource type="Script" path="res://shoreline.gd" id="9"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -17,6 +18,9 @@ script = ExtResource("2")
 [node name="Island" type="MeshInstance3D" parent="."]
 position = Vector3(-35, 0, 120)
 script = ExtResource("4")
+
+[node name="Shoreline" type="Node" parent="."]
+script = ExtResource("9")
 
 [node name="Music" type="AudioStreamPlayer" parent="."]
 

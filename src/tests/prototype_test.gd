@@ -99,8 +99,17 @@ func run() -> void:
 	var initial_vertices: PackedVector3Array = island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	check(island.visible and initial_vertices.size() > 0, "a generated island is visible at startup")
 	check(initial_vertices[0].y < 0.0 and island.mesh.get_aabb().end.y > 0.0, "island extends above and below sea level")
+	var water_material: ShaderMaterial = water.material_override
+	var height_image: Image = island.height_texture.get_image()
+	var side: int = island.resolution + 1
+	check(height_image.get_size() == Vector2i(side, side), "shore height map matches island mesh dimensions")
+	for index in [0, side * (side / 2) + side / 2, side * side - 1]:
+		check(is_equal_approx(height_image.get_pixel(index % side, index / side).r, initial_vertices[index].y), "shore height map matches generated terrain")
+	check(water_material.get_shader_parameter("shore_enabled"), "shore effects are enabled while the island is visible")
 	island_controls.enabled.button_pressed = false
 	check(not island.visible, "island can be hidden")
+	await process_frame
+	check(not water_material.get_shader_parameter("shore_enabled"), "hiding the island disables shore effects")
 	island_controls.enabled.button_pressed = true
 	island_controls.seed_input.value = 12345
 	island_controls.radius_input.value = 70
@@ -109,6 +118,9 @@ func run() -> void:
 	var generated_vertices: PackedVector3Array = island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	check(island.island_seed == 12345 and is_equal_approx(island.radius, 70.0) and is_equal_approx(island.peak_height, 50.0), "Generate applies island parameters")
 	check(generated_vertices != initial_vertices, "different island parameters change the terrain")
+	check(water_material.get_shader_parameter("shore_heightmap") == island.height_texture and water_material.get_shader_parameter("shore_extent") == island.terrain_extent, "regeneration updates the shore height map and extent")
+	await process_frame
+	check(water_material.get_shader_parameter("shore_enabled"), "showing the island re-enables shore effects")
 	island_controls.get_node("Parameters/Generate").pressed.emit()
 	check(island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] == generated_vertices, "the same seed and dimensions regenerate the same island")
 	island_controls.get_node("Parameters/Randomize").pressed.emit()

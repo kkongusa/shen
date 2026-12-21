@@ -13,6 +13,11 @@ global uniform vec4 foam_color : source_color;
 
 uniform float roughness : hint_range(0.0, 1.0) = 0.4;
 uniform float normal_strength : hint_range(0.0, 1.0) = 1.0; // Global normal strength
+uniform bool shore_enabled = false;
+uniform sampler2D shore_heightmap : filter_linear, repeat_disable;
+uniform vec2 shore_extent;
+uniform mat4 shore_world_to_island;
+uniform mat4 shore_island_to_world;
 
 group_uniforms cascade_data;
 uniform vec4 map_scales[MAX_CASCADES];               // Scales for displacement/normal maps. Packed: [uv scale, displacement scale, normal scale]
@@ -23,6 +28,19 @@ global uniform sampler2DArray normals : hint_normal; // Each layer represents on
 varying float wave_height;
 varying float foam_factor;
 varying float fresnel;
+varying vec3 shore_water_position;
+
+float shore_ground(vec3 world_position) {
+	vec3 local_position = (shore_world_to_island * vec4(world_position, 1.0)).xyz;
+	vec2 shore_uv = local_position.xz / (shore_extent * 2.0) + vec2(0.5);
+	if (any(lessThan(shore_uv, vec2(0.0))) || any(greaterThan(shore_uv, vec2(1.0)))) {
+		return -100000.0;
+	}
+	vec2 map_size = vec2(textureSize(shore_heightmap, 0));
+	vec2 sample_uv = (shore_uv * (map_size - 1.0) + 0.5) / map_size;
+	float local_height = texture(shore_heightmap, sample_uv).r;
+	return (shore_island_to_world * vec4(local_position.x, local_height, local_position.z, 1.0)).y;
+}
 
 void vertex() {
 	UV = VERTEX.xz;
@@ -34,7 +52,14 @@ void vertex() {
 		vec4 scales = map_scales[i];
 		displacement += texture(displacements, vec3(UV*scales.xy, float(i))).xyz * scales.z;
 	}
+	if (shore_enabled) {
+		float depth = VERTEX.y - shore_ground(VERTEX);
+		float shallow = 1.0 - smoothstep(2.0, 8.0, depth);
+		float damping = mix(0.25, 1.0, smoothstep(0.0, 3.0, depth));
+		displacement *= damping * (1.0 + 0.2 * shallow);
+	}
 	VERTEX += displacement * distance_factor;
+	shore_water_position = VERTEX;
 	wave_height = displacement.y;
 }
 
@@ -84,6 +109,14 @@ void fragment() {
 	}
 		
 	foam_factor = smoothstep(0.0, 1.0, gradient.z*0.75) * exp(-dist*0.0075);
+	if (shore_enabled) {
+		float water_depth = shore_water_position.y - shore_ground(shore_water_position);
+		if (water_depth < 0.0) {
+			discard;
+		}
+		float shore_foam = (1.0 - smoothstep(0.1, 2.0, water_depth)) * 0.8;
+		foam_factor = max(foam_factor, shore_foam);
+	}
 	ALBEDO = mix(water_color.rgb, foam_color.rgb, foam_factor);
 
 	gradient *= mix(0.015, normal_strength, exp(-dist*0.0175)); // Blend normal with terrain normal as distance increases.
