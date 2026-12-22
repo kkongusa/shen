@@ -77,3 +77,12 @@ previews and deterministic regeneration source. Both huts are integrated into
 island generation through the Huts thumbnail gallery; choose them explicitly
 instead of Original mix. These detailed models need level ground and cost more
 to render than the low-poly Quaternius huts.
+
+## Versilian sampled mallets
+
+[`versilian/vcsl/`](./versilian/vcsl/) contains CC0 xylophone and marimba recordings
+from Versilian Studios / Sam Gossner. Shen's 88-note hail instrument uses their
+recorded dynamics and pitch-mapped stereo samples. The pack documentation covers
+the research/selection tradeoff, actual recorded ranges, pitch extensions,
+provenance, license and reproducible download. The build verifies and stages
+only this mallet subset; it does not download the full VCSL library.

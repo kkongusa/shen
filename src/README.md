@@ -168,18 +168,39 @@ shapes, densities and lights. Older settings/takes without clouds load an empty
 cloud list. Cloud editing is locked during offline take capture so replay has
 the same static objects; real-time recordings include live cloud edits.
 
-### Hail xylophone: phase-1 prototype
+### Hail xylophone: 88-note instrument
 
-Open **Xylophone...** and enable **12-bar prototype (C4-B4)**. It builds a
-chromatic octave above the mean sea level, 18 metres ahead of the camera.
-**View / play in scene** focuses the camera and hides the dialog and main panel
-so you can see the bars and falling ice. **Left-click a bar** to release hail
-above it; **Ctrl+U** restores the main controls. Right mouse still controls flight.
-Cloud move mode takes precedence over clicking bars.
+Open **Xylophone...** and enable **88 bars (A0-C8)**. All MIDI pitches **21-108**
+have individual bars and colliders, arranged as 52 natural notes with 36 raised,
+recessed accidentals in a familiar piano-style layout. It is placed above mean
+sea level, starting 18 metres ahead of the camera.
+**View all** frames the full instrument; choose an **Octave** and **View octave**
+for a closer playing view. Both hide the dialog and main panel.
+**Left-click a bar** to release hail above it; **Ctrl+U** restores the main
+controls. Right mouse still controls flight. Cloud move mode takes precedence
+over clicking bars.
+
+Bar lengths follow a uniform, free-free rectangular wooden-beam model, using a
+nominal Young's modulus of 16 GPa, density of 900 kg/m3, natural-bar width of 54 mm and
+thickness of 18 mm. At real size, C4 is approximately 54.6 cm long and B4 is
+39.7 cm. The entire bar geometry is displayed at **10x scale** for the ocean
+scene, so those lengths appear as 5.46 m and 3.97 m; collision shapes and note
+labels follow the visible dimensions. Length varies with the inverse square
+root of frequency: an octave higher requires about 70.7% of the length, not
+half. These are nominal proportions, not construction specifications: real
+instruments use different woods and often undercut their bars for tuning.
+The raised accidentals are narrower for picking clearance. Support rails follow
+the bars near their fundamental vibration nodes.
 
 The dialog also offers:
 
-- A note dropdown and **Drop hail**, plus **Chord: C E G** for simultaneous drops.
+- **Show note labels**, enabled by default, hides or restores all note names on
+  the bars without affecting play. The choice is kept for the current session,
+  including when the instrument is disabled and re-enabled.
+- An octave/note picker and **Drop hail**, plus **Chord: C4 E4 G4** for simultaneous
+  drops. The partial end octaves expose only A0-B0 and C8; the default is C4.
+- A **Sound** selector for sampled **Xylophone** or **Marimba**, with the selected
+  instrument's recorded range displayed. Marimba offers a warmer bass option.
 - **Drop height** of 0.5-8 metres above the bars; default 4 metres, taking about
   0.9 seconds to reach a bar. Sound does **not** start when the button is clicked.
 - A separate **Instrument volume** slider, independent of WAV and ocean volume.
@@ -195,23 +216,35 @@ bar contact; small rebounds and resting contacts do not add accidental notes.
 Stones do not collide with each other, keeping simultaneous drops reliable.
 A missed bar produces no note.
 
-The original sounds are synthesized locally from damped resonant partials;
-no downloaded samples or matching WAV are needed. This is a pitched-percussion
-approximation, not a physical simulation of a vibrating wooden bar. There are
-24 audio voices (oldest voice replaced if all are busy), a dedicated audio bus
-with limiting, and at most 48 live stones. Stones disappear after 8 seconds or
+Sounds use **VCSL recordings by Versilian Studios / Sam Gossner**, bundled under
+**CC0 1.0**: 16 xylophone WAVs with two recorded dynamics and 30 marimba WAVs
+with three. Collision speed chooses the recorded dynamic and controls gain.
+The sampler preserves stereo attacks/tails, selects the nearest root and
+resamples to concert pitch (A4 = 440 Hz); no matching WAV or network access is
+needed. These subsets have one take per pitch/dynamic, not round robins.
+
+The actual sampled root ranges are **G4-C8 for xylophone** and **F2-C7 for
+marimba**. Other pitches use resampling; notes outside those ranges are creative
+extensions, not recordings of an acoustic 88-key xylophone. In particular,
+extreme bass xylophone notes sound deliberately artificial. Sample filename
+octaves are not concert-pitch labels; the catalog corrects that offset.
+See the [sample pack documentation](../assets/versilian/vcsl/README.md) for
+research comparisons, license, source URLs, checksums and reproduction commands.
+This is sample playback, not a simulation of a vibrating wooden bar. There are
+64 audio voices (oldest voice replaced if all are busy), a dedicated audio bus
+with limiting, and at most 192 live stones. Stones disappear after 8 seconds or
 after falling 5 metres below mean sea level. The ocean/frame are not hail
 colliders. The stand has a fixed height rather than buoyancy or wave-following;
 large waves can still pass through it.
 
 Preview pause freezes hail and pauses ringing; resuming restores its motion.
-Disabling the prototype clears stones and sound. It defaults off and only builds
-geometry and cached tones when first enabled, which may briefly pause the UI.
+Disabling the instrument clears stones and sound. It defaults off and only builds
+geometry and loads sounds when first enabled, which may briefly pause the UI.
 Use **Real time recording** to record the live experiment and collision audio.
 
-This phase is deliberately manual: no MIDI scheduling, cloud emitter, full
-88-key instrument, emergence animation, or settings persistence is included.
-Offline take capture is explicitly rejected while the prototype is enabled,
+This phase is deliberately manual: no MIDI scheduling, cloud emitter,
+emergence animation, or settings persistence is included.
+Offline take capture is explicitly rejected while the instrument is enabled,
 because replay does not yet store its physics events. Disable it before taking
 an ordinary offline take.
 

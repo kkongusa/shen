@@ -12,4 +12,5 @@ The first build compiles the vendored ImGui extension and imports Godot resource
 It requires a graphical Vulkan session. See the prototype README for native
 compiler dependencies, Flatpak usage, and recording requirements.
 
-Downloaded third-party models are cataloged in [assets](assets/README.md).
+Third-party models, textures and CC0 sampled mallet instruments are cataloged
+in [assets](assets/README.md).

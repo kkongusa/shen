@@ -67,12 +67,43 @@ func _run() -> void:
 	controls.pressed.emit()
 	await process_frame
 	check(controls.dialog.visible, "prototype panel is accessible")
+	controls.show_labels.button_pressed = false
 	controls.enabled.button_pressed = true
-	check(instrument.enabled and instrument.bars.size() == 12, "enabling creates twelve playable bars")
+	check(instrument.enabled and instrument.bars.size() == 88, "enabling creates all 88 playable bars from A0 through C8")
+	for label in instrument.note_labels:
+		check(not label.visible, "labels created after opting out start hidden")
+	controls.show_labels.button_pressed = true
+	for label in instrument.note_labels:
+		check(label.visible, "the note-label toggle restores every bar's label")
+	check(controls.notes.get_selected_id() == 39, "note controls start at middle C")
+	controls.octaves.select(0)
+	controls.octaves.item_selected.emit(0)
+	check(controls.notes.item_count == 3 and controls.notes.get_item_text(0) == "A0", "the lowest octave exposes only A0 through B0")
+	controls.octaves.select(8)
+	controls.octaves.item_selected.emit(8)
+	check(controls.notes.item_count == 1 and controls.notes.get_item_text(0) == "C8", "the highest octave exposes only C8")
+	controls.octaves.select(4)
+	controls.octaves.item_selected.emit(4)
+	for index in instrument.bars.size():
+		var bar: StaticBody3D = instrument.bars[index]
+		var mesh: MeshInstance3D = bar.find_children("*", "MeshInstance3D", false, false)[0]
+		var collider: CollisionShape3D = bar.find_children("*", "CollisionShape3D", false, false)[0]
+		var physical_size: Vector3 = mesh.mesh.size / 10.0
+		var predicted_frequency := pow(4.730040745, 2.0) / (TAU * physical_size.z * physical_size.z) * physical_size.y / sqrt(12.0) * sqrt(16.0e9 / 900.0)
+		var note_frequency := 440.0 * pow(2.0, float(21 + index - 69) / 12.0)
+		check(absf(predicted_frequency / note_frequency - 1.0) < 0.0001, "bar %d dimensions match its note under the documented wooden-beam model" % index)
+		check(collider.shape.size.is_equal_approx(mesh.mesh.size), "bar %d visible and collision dimensions agree" % index)
 	instrument.struck.connect(func(index, note, speed): impacts.append({"index": index, "note": note, "speed": speed, "frame": Engine.get_physics_frames()}))
 	controls.view_button.pressed.emit()
 	await ticks(3)
 	check(not controls.dialog.visible and not scene.get_node("Controls/Panel").visible, "view/play exposes the instrument instead of covering it with controls")
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	for bounds in instrument.bar_bounds:
+		for corner in 8:
+			check(camera.is_position_in_frustum(instrument.to_global(bounds.get_endpoint(corner))), "overview fits every bar, including its full length")
+	await save_frame("xylophone-all")
+	controls.octave_button.pressed.emit()
+	await ticks(3)
 	var capture := AudioEffectCapture.new()
 	capture.buffer_length = 4.0
 	var bus := AudioServer.get_bus_index(instrument.audio_bus)
@@ -85,10 +116,10 @@ func _run() -> void:
 	check(impacts.is_empty() and peak(capture.get_buffer(capture.get_frames_available())) < 0.000001, "there is no instrument sound before physical contact")
 	# Redirect a C4 drop onto F4: the collider actually struck, not the requested target, must choose the pitch.
 	var stone: RigidBody3D = instrument.hail[0]
-	stone.global_position = instrument.bars[5].global_position + Vector3(0, 2, 0)
+	stone.global_position = instrument.bars[65 - 21].global_position + Vector3(0, 2, 0)
 	stone.linear_velocity = Vector3.ZERO
 	await wait_hits(1)
-	check(impacts.size() == 1 and impacts[0].index == 5 and impacts[0].note == 65 and impacts[0].speed > 4.0, "actual F4 contact chooses the pitch of a redirected C4 drop")
+	check(impacts.size() == 1 and impacts[0].index == 65 - 21 and impacts[0].note == 65 and impacts[0].speed > 4.0, "actual F4 contact chooses the pitch of a redirected C4 drop")
 	capture.clear_buffer()
 	await ticks(18)
 	var audio := capture.get_buffer(capture.get_frames_available())
@@ -121,9 +152,43 @@ func _run() -> void:
 		var frequency := 440.0 * pow(2.0, float(note - 69) / 12.0)
 		check(power_at(audio, frequency) > power_at(audio, frequency * pow(2.0, 0.5 / 12.0)) * 3.0, "polyphonic mixed audio contains chord note %d" % note)
 	await save_frame("xylophone-chord")
+	controls.sound.select(1)
+	controls.sound.item_selected.emit(1)
+	check(instrument.sound_bank == 1, "the sound picker switches to the sampled marimba")
+	var dynamic_streams: Array[AudioStream] = []
+	for drop_height in [0.5, 1.5, 8.0]:
+		instrument.clear_hail()
+		impacts.clear()
+		instrument.drop_height = drop_height
+		drop(instrument, [65 - 21])
+		await wait_hits(1)
+		if impacts.size() == 1:
+			var voice: AudioStreamPlayer3D = instrument.voices[(instrument.next_voice - 1 + instrument.VOICES) % instrument.VOICES]
+			print("Drop ", drop_height, " m: ", impacts[0].speed, " m/s, ", voice.stream.resource_path.get_file())
+			check(not dynamic_streams.has(voice.stream), "different impact strengths use distinct recorded marimba dynamics")
+			dynamic_streams.append(voice.stream)
+	check(dynamic_streams.size() == 3, "soft, medium and hard drops reach all three marimba layers")
+	instrument.drop_height = 4.0
+	for sound_case in [[1, 21, 72], [1, 108, 12], [0, 21, 96], [0, 108, 12]]:
+		instrument.clear_hail()
+		impacts.clear()
+		instrument.sound_bank = sound_case[0]
+		capture.clear_buffer()
+		drop(instrument, [int(sound_case[1]) - 21])
+		await wait_hits(1)
+		capture.clear_buffer()
+		await ticks(int(sound_case[2]))
+		audio = capture.get_buffer(capture.get_frames_available())
+		var frequency := 440.0 * pow(2.0, float(sound_case[1] - 69) / 12.0)
+		var correct := power_at(audio, frequency)
+		var neighbor := power_at(audio, frequency * pow(2.0, 1.0 / 12.0))
+		print("Sampled edge note ", sound_case[1], " bank ", sound_case[0], ": peak ", peak(audio), ", pitch/neighbor ", correct / maxf(neighbor, 0.000001))
+		check(peak(audio) > 0.0001 and correct > neighbor * 3.0, "collision audio plays the correct extended-range pitch for bank %d MIDI %d" % [sound_case[0], sound_case[1]])
+	instrument.sound_bank = 0
+	controls.sound.select(0)
 	instrument.clear_hail()
 	impacts.clear()
-	var error := drop(instrument, [2])
+	var error := drop(instrument, [62 - 21])
 	check(error.is_empty(), "second drop starts: " + error)
 	await ticks(10)
 	stone = instrument.hail[0]
@@ -141,7 +206,7 @@ func _run() -> void:
 	impacts.clear()
 	drop(instrument, [0])
 	stone = instrument.hail[0]
-	stone.global_position.x += 30.0
+	stone.global_position.x += 100.0
 	await ticks(100)
 	check(impacts.is_empty(), "a stone that misses every bar produces no note")
 	instrument.clear_hail()
@@ -158,18 +223,34 @@ func _run() -> void:
 	check(instrument.hail.is_empty(), "expired hail is removed")
 	instrument.drop_height = 4.0
 	impacts.clear()
+	controls.show_labels.button_pressed = false
+	for label in instrument.note_labels:
+		check(not label.visible, "the note-label toggle hides existing labels without disabling the instrument")
 	await ticks(3)
-	var camera: Camera3D = scene.ocean.get_node("Camera")
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
 	click.pressed = true
-	click.position = camera.unproject_position(instrument.bars[9].global_position)
+	click.position = camera.unproject_position(instrument.bars[69 - 21].global_position)
 	root.push_input(click, true)
 	click.pressed = false
 	root.push_input(click, true)
 	check(instrument.hail.size() == 1, "clicking a bar in the actual viewport creates hail")
 	await wait_hits(1)
 	check(impacts.size() == 1 and impacts[0].note == 69, "viewport drop physically strikes the clicked A4 bar")
+	instrument.clear_hail()
+	impacts.clear()
+	var every_bar: Array[int] = []
+	for index in 88:
+		every_bar.append(index)
+	check(instrument.drop(every_bar).is_empty(), "the hail budget accommodates a full-keyboard collision test")
+	await wait_hits(88)
+	var actual_notes: Array[int] = []
+	for impact in impacts:
+		actual_notes.append(impact.note)
+	actual_notes.sort()
+	check(actual_notes.size() == 88, "every natural and accidental bar is reachable by falling hail")
+	for index in actual_notes.size():
+		check(actual_notes[index] == index + 21, "full-range contact selects MIDI note %d without neighboring-bar interference" % (index + 21))
 	var take_path := "user://xylophone-must-not-capture.json"
 	error = scene.take_capture.start(take_path, scene)
 	check(error.contains("Real time") and not scene.take_capture.active and not FileAccess.file_exists(take_path), "unsupported offline capture is rejected before creating any files")
@@ -193,6 +274,8 @@ func _run() -> void:
 	check(not drop(instrument, [0]).is_empty(), "disabled drops fail explicitly")
 	controls.enabled.button_pressed = true
 	check(instrument.bars.size() == body_count, "re-enabling reuses bars and cached tones")
+	for label in instrument.note_labels:
+		check(not label.visible, "re-enabling the instrument preserves hidden note labels")
 	AudioServer.remove_bus_effect(bus, 1)
 	scene.queue_free()
 	await process_frame

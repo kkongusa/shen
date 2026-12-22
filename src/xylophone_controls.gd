@@ -6,42 +6,74 @@ extends Button
 
 var dialog: AcceptDialog
 var enabled: CheckBox
+var show_labels: CheckBox
+var octaves: OptionButton
 var notes: OptionButton
 var drop_button: Button
 var chord_button: Button
 var place_button: Button
 var view_button: Button
+var octave_button: Button
 var clear_button: Button
 var height: SpinBox
 var volume: HSlider
+var sound: OptionButton
+var sound_info: Label
 var last_hit: Label
 var play_hint: Label
 
 
 func _ready() -> void:
 	dialog = AcceptDialog.new()
-	dialog.title = "Hail xylophone - phase 1"
+	dialog.title = "Hail xylophone - 88 notes"
 	dialog.ok_button_text = "Close"
 	add_child(dialog)
 	var layout := VBoxContainer.new()
 	dialog.add_child(layout)
+	var toggles := HBoxContainer.new()
+	layout.add_child(toggles)
 	enabled = CheckBox.new()
-	enabled.text = "Enable 12-bar prototype (C4-B4)"
-	layout.add_child(enabled)
+	enabled.text = "Enable 88 bars (A0-C8)"
+	toggles.add_child(enabled)
 	enabled.toggled.connect(_enable)
+	show_labels = CheckBox.new()
+	show_labels.text = "Show note labels"
+	show_labels.button_pressed = instrument.note_labels_visible
+	toggles.add_child(show_labels)
+	show_labels.toggled.connect(instrument.set_note_labels_visible)
+	var sound_row := HBoxContainer.new()
+	layout.add_child(sound_row)
+	var sound_label := Label.new()
+	sound_label.text = "Sound"
+	sound_row.add_child(sound_label)
+	sound = OptionButton.new()
+	for name in instrument.MalletSamples.BANK_NAMES:
+		sound.add_item(name)
+	sound.tooltip_text = "CC0 VCSL recordings by Versilian Studios / Sam Gossner. Marimba offers a warmer bass extension."
+	sound.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sound_row.add_child(sound)
+	sound.item_selected.connect(func(index): instrument.sound_bank = index; update_controls())
+	sound_info = Label.new()
+	layout.add_child(sound_info)
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_button = _button(placement, "Place ahead", _place)
-	view_button = _button(placement, "View / play in scene", _view)
+	view_button = _button(placement, "View all", _view)
 	view_button.tooltip_text = "Focus the camera and hide the panels. Left-click bars to drop hail. Ctrl+U restores controls."
 	var actions := HBoxContainer.new()
 	layout.add_child(actions)
+	octaves = OptionButton.new()
+	for octave in 9:
+		octaves.add_item("Octave %d" % octave, octave)
+	octaves.select(4)
+	actions.add_child(octaves)
 	notes = OptionButton.new()
-	for name in instrument.NOTE_NAMES:
-		notes.add_item(name)
 	actions.add_child(notes)
-	drop_button = _button(actions, "Drop hail", func(): _drop([notes.selected]))
-	chord_button = _button(actions, "Chord: C E G", func(): _drop([0, 4, 7]))
+	_fill_notes()
+	octaves.item_selected.connect(func(_index): _fill_notes())
+	drop_button = _button(actions, "Drop hail", func(): _drop([notes.get_selected_id()]))
+	octave_button = _button(actions, "View octave", func(): _view(true))
+	chord_button = _button(placement, "Chord: C4 E4 G4", func(): _drop([60 - instrument.FIRST_NOTE, 64 - instrument.FIRST_NOTE, 67 - instrument.FIRST_NOTE]))
 	clear_button = _button(actions, "Clear hail", func(): instrument.clear_hail())
 	var height_row := HBoxContainer.new()
 	layout.add_child(height_row)
@@ -74,7 +106,7 @@ func _ready() -> void:
 	last_hit.text = "No impacts yet."
 	layout.add_child(last_hit)
 	var explanation := Label.new()
-	explanation.text = "Sound starts on physical impact, not when you click.\nClose this dialog and left-click bars to drop hail.\nOne note per stone; Clear hail also stops ringing.\nManual prototype: not saved in settings or offline takes.\nUse Real time recording; MIDI/cloud rain comes later."
+	explanation.text = "Sound starts on physical impact, not when you click.\nView all for the full instrument; View octave to play up close.\nOne note per stone; Clear hail also stops ringing.\nLive instrument: not saved in settings or offline takes.\nUse Real time recording; MIDI/cloud rain comes later."
 	layout.add_child(explanation)
 	play_hint = Label.new()
 	play_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -82,7 +114,7 @@ func _ready() -> void:
 	play_hint.text = "Xylophone: left-click a bar to drop hail. Ctrl+U restores/hides controls."
 	call_deferred("_attach_play_hint")
 	pressed.connect(func(): dialog.popup_centered())
-	instrument.struck.connect(func(index, note, speed): last_hit.text = "Impact: %s (MIDI %d), %.1f m/s" % [instrument.NOTE_NAMES[index], note, speed])
+	instrument.struck.connect(func(_index, note, speed): last_hit.text = "Impact: %s (MIDI %d), %.1f m/s" % [instrument.note_name(note), note, speed])
 	update_controls()
 
 
@@ -91,6 +123,13 @@ func _attach_play_hint() -> void:
 	play_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	play_hint.offset_top = -44
 	play_hint.offset_bottom = -12
+
+
+func _fill_notes() -> void:
+	notes.clear()
+	var octave := octaves.get_selected_id()
+	for note in range(maxi(instrument.FIRST_NOTE, (octave + 1) * 12), mini(instrument.LAST_NOTE + 1, (octave + 2) * 12)):
+		notes.add_item(instrument.note_name(note), note - instrument.FIRST_NOTE)
 
 
 func _button(parent: Node, title: String, action: Callable) -> Button:
@@ -114,10 +153,10 @@ func _place() -> void:
 	instrument.place_ahead()
 
 
-func _view() -> void:
+func _view(selected_octave: bool = false) -> void:
 	app.auto_flight.stop("Flight stopped: playing the xylophone.")
 	app.cloud_controls._stop_moving()
-	instrument.focus_camera()
+	instrument.focus_camera(notes.get_selected_id() if selected_octave else -1)
 	dialog.hide()
 	app.get_node("Controls/Panel").hide()
 
@@ -132,8 +171,15 @@ func _drop(indices: Array[int]) -> void:
 func update_controls() -> void:
 	var available: bool = instrument.enabled and not take_capture.active
 	enabled.disabled = take_capture.active
+	show_labels.disabled = take_capture.active
+	sound.disabled = not available
+	sound_info.text = "CC0 sampled instruments. Credit: Versilian Studios / Sam Gossner."
+	if available:
+		var recorded: Vector2i = instrument.samples.recorded_range(instrument.sound_bank)
+		sound_info.text = "Recorded range %s-%s; outer notes are pitch-extended." % [instrument.note_name(recorded.x), instrument.note_name(recorded.y)]
+	octaves.disabled = not available
 	notes.disabled = not available
-	for button in [drop_button, chord_button, place_button, view_button]:
+	for button in [drop_button, chord_button, place_button, view_button, octave_button]:
 		button.disabled = not available or instrument.paused
 	clear_button.disabled = not available
 	height.editable = available

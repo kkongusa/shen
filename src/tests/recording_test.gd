@@ -153,14 +153,14 @@ func _run() -> void:
 			check(music_rms > 0.001 and ambient_rms > 0.001 and muted_rms < 0.001, "recording captures independently controlled music and ocean sound")
 	scene.xylophone_controls.enabled.button_pressed = true
 	scene.xylophone.focus_camera()
-	scene.xylophone.drop_height = 0.5
+	scene.xylophone.drop_height = 4.0
 	check(recorder.start(exit_output, scene.ocean.get_node("Camera")).is_empty(), "exit recording starts")
 	deadline = Time.get_ticks_msec() + 15000
 	while recorder.state == recorder.State.PREPARING and Time.get_ticks_msec() < deadline:
 		await process_frame
 	check(recorder.state == recorder.State.RECORDING, "exit recording is active before closing")
 	scene.xylophone_controls.drop_button.pressed.emit()
-	var finish := Time.get_ticks_msec() + 1000
+	var finish := Time.get_ticks_msec() + 2000
 	while Time.get_ticks_msec() < finish:
 		await process_frame
 	scene.queue_free()
@@ -175,7 +175,7 @@ func _run() -> void:
 		check(code == 0, "recorded hail audio decodes")
 		if code == 0:
 			var bytes := FileAccess.get_file_as_bytes(exit_audio_path)
-			var hail_rms := _rms(bytes, 0.2, 0.85)
+			var hail_rms := _rms(bytes, 0.8, 1.8)
 			print("RECORDED HAIL RMS ", hail_rms)
 			check(hail_rms > 0.001, "real-time video captures collision-generated mallet audio with music and ocean muted")
 	for path in [output, frame_path, last_frame_path, audio_path, exit_output, exit_audio_path]:
