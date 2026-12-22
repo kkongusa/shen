@@ -76,6 +76,51 @@ func run() -> void:
 	root.add_child(scene)
 	await process_frame
 	check(scene.notes.size() == 16 and scene.music.stream != null, "scene loads demo assets")
+	await create_timer(0.2).timeout
+	var window_size := DisplayServer.window_get_size()
+	var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+	if usable.size.x >= 1440 and usable.size.y >= 900:
+		check(window_size == Vector2i(1440, 900), "startup window is 1440x900: %s" % window_size)
+	var panel_bounds: Rect2 = scene.get_node("Controls/Panel").get_global_rect()
+	check(panel_bounds.end.y <= root.get_visible_rect().end.y, "full control panel fits the startup viewport")
+	var resize_key := InputEventKey.new()
+	resize_key.pressed = true
+	resize_key.ctrl_pressed = true
+	resize_key.shift_pressed = true
+	resize_key.keycode = KEY_EQUAL
+	root.push_input(resize_key)
+	await create_timer(0.2).timeout
+	if DisplayServer.get_name() == "Wayland":
+		check(is_equal_approx(root.content_scale_factor, 1.1) and scene.status.text.contains("Wayland"), "Ctrl+plus scales the UI and explains the Wayland limitation")
+	else:
+		check(DisplayServer.window_get_size() == window_size + Vector2i(160, 100), "Ctrl+plus enlarges the window")
+	resize_key.keycode = KEY_MINUS
+	resize_key.shift_pressed = false
+	root.push_input(resize_key)
+	await create_timer(0.2).timeout
+	if DisplayServer.get_name() == "Wayland":
+		check(is_equal_approx(root.content_scale_factor, 1.0), "Ctrl+minus shrinks the UI on Wayland")
+	else:
+		check(DisplayServer.window_get_size() == window_size, "Ctrl+minus shrinks the window")
+	var text_input := LineEdit.new()
+	scene.get_node("Controls").add_child(text_input)
+	text_input.grab_focus()
+	await process_frame
+	check(root.gui_get_focus_owner() == text_input, "text input receives focus for shortcut test")
+	root.push_input(resize_key)
+	await create_timer(0.2).timeout
+	check(is_equal_approx(root.content_scale_factor, 1.0) and DisplayServer.window_get_size() == window_size, "resize shortcut does not interfere with text editing")
+	text_input.queue_free()
+	await process_frame
+	if DisplayServer.get_name() == "Wayland":
+		for i in 12:
+			root.push_input(resize_key)
+		check(is_equal_approx(root.content_scale_factor, 0.6), "Wayland UI scaling stops at the minimum")
+		resize_key.keycode = KEY_KP_ADD
+		for i in 12:
+			root.push_input(resize_key)
+		check(is_equal_approx(root.content_scale_factor, 1.4), "keypad plus works and UI scaling stops at the maximum")
+		root.content_scale_factor = 1.0
 	var water = scene.ocean.get_node("Water")
 	var camera = scene.ocean.get_node("Camera")
 	var water_mode: Node.ProcessMode = water.process_mode

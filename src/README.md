@@ -179,6 +179,14 @@ Shift to speed up, mouse wheel to change speed. **Ctrl+U** hides or shows the
 prototype panel; **Ctrl+H** separately toggles the underlying ocean settings.
 **Ctrl+F** toggles fullscreen.
 
+The default window is 1440×900, subject to the available display size.
+**Ctrl++** (or **Ctrl+=**) enlarges the window and **Ctrl+-** shrinks it in
+steps; the normal window-frame resize controls also work. On X11, leave fullscreen
+or maximized mode before using the shortcuts. Godot 4.3 cannot programmatically
+resize native Wayland windows, so there these shortcuts instead enlarge or shrink
+the application UI. On Wayland, drag the window borders to resize the window, or
+launch with `GODOT_DISPLAY_DRIVER=x11 make run` for keyboard window resizing.
+
 Use **Pause preview** to stop drawing the 3D scene and updating its waves, and
 limit the preview's frame rate to 15 fps. Audio continues. Click **Resume preview**
 to restore it. You can pause while an offline export runs; progress and cancellation

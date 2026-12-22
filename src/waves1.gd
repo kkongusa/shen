@@ -9,6 +9,12 @@ const DECAY_SECONDS := 0.75
 const ANALYSIS_INTERVAL := 1.0 / 30.0
 const EXPORT_SIZES := [Vector2i(854, 480), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(3840, 2160), Vector2i(7680, 4320)]
 const EXPORT_RATES := [24, 30, 60]
+const DEFAULT_WINDOW_SIZE := Vector2i(1440, 900)
+const MIN_WINDOW_SIZE := Vector2i(800, 720)
+const WINDOW_SIZE_STEP := Vector2i(160, 100)
+const MIN_UI_SCALE := 0.6
+const MAX_UI_SCALE := 1.4
+const UI_SCALE_STEP := 0.1
 
 enum Mode { MIDI, AUDIO }
 
@@ -71,6 +77,7 @@ var preview_disable_3d := false
 var preview_max_fps := 0
 
 func _ready() -> void:
+	_set_default_window_size()
 	ocean.should_render_imgui = false
 	ambient_bus = _create_audio_bus("WavesAmbient")
 	music_bus = _create_audio_bus("WavesMusic")
@@ -125,12 +132,43 @@ func _ready() -> void:
 	_load_audio(ProjectSettings.globalize_path("res://demo.wav"))
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_U and event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed and not event.shift_pressed:
-		var focus := get_viewport().gui_get_focus_owner()
-		if focus is LineEdit or focus is TextEdit:
-			return
+	if not (event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed):
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit:
+		return
+	if event.keycode == KEY_U and not event.shift_pressed:
 		$Controls/Panel.visible = not $Controls/Panel.visible
 		get_viewport().set_input_as_handled()
+	elif event.keycode in [KEY_PLUS, KEY_EQUAL, KEY_KP_ADD]:
+		_resize_window(1)
+		get_viewport().set_input_as_handled()
+	elif event.keycode in [KEY_MINUS, KEY_KP_SUBTRACT] and not event.shift_pressed:
+		_resize_window(-1)
+		get_viewport().set_input_as_handled()
+
+func _set_default_window_size() -> void:
+	if DisplayServer.get_name() == "Wayland" or DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
+		return
+	var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+	var size := Vector2i(mini(DEFAULT_WINDOW_SIZE.x, usable.size.x), mini(DEFAULT_WINDOW_SIZE.y, usable.size.y))
+	DisplayServer.window_set_size(size)
+	DisplayServer.window_set_position(usable.position + (usable.size - size) / 2)
+
+func _resize_window(direction: int) -> void:
+	if DisplayServer.get_name() == "Wayland":
+		var window := get_window()
+		window.content_scale_factor = clampf(snappedf(window.content_scale_factor + direction * UI_SCALE_STEP, UI_SCALE_STEP), MIN_UI_SCALE, MAX_UI_SCALE)
+		status.text = "Wayland: window resizing is unavailable; UI scale is %d%%." % roundi(window.content_scale_factor * 100.0)
+		return
+	if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
+		status.text = "Exit fullscreen or maximized mode before resizing the window."
+		return
+	var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+	var minimum := Vector2i(mini(MIN_WINDOW_SIZE.x, usable.size.x), mini(MIN_WINDOW_SIZE.y, usable.size.y))
+	var requested := DisplayServer.window_get_size() + direction * WINDOW_SIZE_STEP
+	var size := Vector2i(clampi(requested.x, minimum.x, usable.size.x), clampi(requested.y, minimum.y, usable.size.y))
+	DisplayServer.window_set_size(size)
 
 func _import_settings(path: String) -> void:
 	var error: String = SettingsFile.new().import_settings(self, path)

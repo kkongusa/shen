@@ -69,6 +69,12 @@ func _run() -> void:
 	check(scene.record_start.disabled and not scene.record_stop.disabled and scene.preview_pause.disabled, "recording controls reflect active state and prevent pausing")
 	await create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw
+	if recorder.state != recorder.State.RECORDING:
+		check(false, "recording remains active while capturing preview: " + scene.record_status.text)
+		scene.queue_free()
+		await process_frame
+		quit(1)
+		return
 	var reference: Image = recorder.viewport.get_texture().get_image()
 	var overlay: Image = root.get_texture().get_image()
 	overlay.resize(1280, 720)
@@ -142,9 +148,15 @@ func _run() -> void:
 			print("AUDIO RMS music=", music_rms, " ambient=", ambient_rms, " muted=", muted_rms)
 			check(music_rms > 0.001 and ambient_rms > 0.001 and muted_rms < 0.001, "recording captures independently controlled music and ocean sound")
 	check(recorder.start(exit_output, scene.ocean.get_node("Camera")).is_empty(), "exit recording starts")
+	deadline = Time.get_ticks_msec() + 15000
+	while recorder.state == recorder.State.PREPARING and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(recorder.state == recorder.State.RECORDING, "exit recording is active before closing")
 	await create_timer(0.7).timeout
 	scene.queue_free()
-	await process_frame
+	deadline = Time.get_ticks_msec() + 15000
+	while is_instance_valid(scene) and Time.get_ticks_msec() < deadline:
+		await process_frame
 	check(FileAccess.file_exists(exit_output), "closing the scene finalizes an active recording")
 	check(root.disable_3d == original_3d_disabled and AudioServer.get_bus_effect_count(0) == effect_count, "closing restores viewport and audio effects")
 	for path in [output, frame_path, last_frame_path, audio_path, exit_output]:

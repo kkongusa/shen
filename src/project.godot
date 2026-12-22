@@ -20,8 +20,9 @@ ImGuiRoot="*res://addons/imgui-godot/data/ImGuiRoot.tscn"
 
 [display]
 
-window/stretch/mode="canvas_items"
-window/stretch/aspect="ignore"
+window/size/viewport_width=1440
+window/size/viewport_height=900
+window/stretch/mode="disabled"
 window/vsync/vsync_mode=3
 
 [dotnet]
