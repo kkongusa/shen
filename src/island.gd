@@ -15,6 +15,8 @@ const SHORE_SMOOTHING_RADIUS := 2.25
 const DEFAULT_SAND := Color(0.52, 0.40, 0.25)
 const DEFAULT_GRASS := Color(0.12, 0.30, 0.08)
 const DEFAULT_ROCK := Color(0.25, 0.24, 0.21)
+const DEFAULT_RIDGES := 0.65
+const DEFAULT_EROSION := 0.45
 
 var island_seed := DEFAULT_SEED
 var radius := DEFAULT_RADIUS
@@ -25,6 +27,8 @@ var length_scale := 1.0
 var coastline := 1.0
 var roughness := 1.0
 var fine_detail := 0.0
+var ridges := DEFAULT_RIDGES
+var erosion := DEFAULT_EROSION
 var beach_width := DEFAULT_BEACH_WIDTH
 var beach_height := DEFAULT_BEACH_HEIGHT
 var populate_enabled := true
@@ -114,6 +118,7 @@ func generate(new_seed: int, new_radius: float, new_height: float) -> void:
 				height = lerpf(height, minf(height, sea_level + shelf), beach_blend)
 				heights[index] = height
 				vertices[index].y = height
+	preload("res://island_landforms.gd").apply(heights, vertices, resolution, Vector2(extent_x, extent_z), island_seed, sea_level, peak_height, beach_height if beach_width > 0.0 else 0.0, ridges, erosion)
 	for z in side:
 		for x in side:
 			var index := z * side + x

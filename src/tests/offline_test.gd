@@ -82,6 +82,8 @@ func _run() -> void:
 	check(not scene.offline_debug.button_pressed, "debug logging is disabled by default")
 	scene.island_controls.width_input.value = 1.4
 	scene.island_controls.fine_input.value = 0.8
+	scene.island_controls.ridges_input.value = 0.8
+	scene.island_controls.erosion_input.value = 0.6
 	scene.island_controls.beach_input.value = 20
 	scene.island_controls.beach_height_input.value = 0.7
 	scene.island_controls.surface_input.value = 0.5
@@ -98,10 +100,18 @@ func _run() -> void:
 	var island: Node3D = scene.get_node("Island")
 	camera.global_position = island.global_position + Vector3(0, 60, -85)
 	camera.look_at(island.global_position + Vector3(0, 10, 0), Vector3.UP)
+	scene.cloud_controls._create()
+	scene.get_node("Clouds").move_cloud(0, island.global_position + Vector3(0, 23, -35))
+	scene.cloud_controls._refresh()
+	scene.cloud_controls.brightness.value = 10.0
+	scene.cloud_controls.color.color = Color(1.0, 0.02, 0.7)
+	scene.cloud_controls.color.color_changed.emit(scene.cloud_controls.color.color)
+	var captured_clouds: Array = scene.get_node("Clouds").settings_snapshot()
 	scene._play()
 	scene._start_take(take_path)
 	check(capture.active and scene.record_start.disabled and not scene.record_stop.disabled and scene.preview_pause.disabled, "take starts through application controls and prevents pausing")
 	check(scene.island_controls.get_node("Parameters/Generate").disabled and scene.island_controls.get_node("Parameters/Randomize").disabled, "capturing a take prevents population regeneration")
+	check(scene.cloud_controls.create_button.disabled and not scene.cloud_controls.brightness.editable, "capturing a take locks cloud objects and their lights")
 	if not capture.active:
 		quit(1)
 		return
@@ -122,18 +132,25 @@ func _run() -> void:
 		quit(1)
 		return
 	check(take.data.samples.size() > 2, "take captures multiple camera samples")
+	check(JSON.stringify(take.data.settings.clouds) == JSON.stringify(captured_clouds), "offline take captures cloud position, volume and central light")
+	scene.cloud_controls._delete()
+	check(take.data.settings.clouds.size() == 1, "later cloud deletion does not change the captured take")
 	check(is_equal_approx(take.data.settings.island.width_scale, 1.4) and is_equal_approx(take.data.settings.island.fine_detail, 0.8) and is_equal_approx(take.data.settings.island.surface_detail, 0.5), "take captures island detail and appearance for offline rendering")
 	check(take.data.settings.island.population == scene.island_controls.settings_snapshot().population, "take captures island population settings")
 	check(take.data.settings.island.population.assets.house == "shen_beach_cabin", "offline take captures the selected Shen hut")
 	check(take.data.settings.island.surface_materials == {"mountain": "ambientcg_rock030", "inland": "ambientcg_ground037"}, "offline take captures both terrain material choices")
+	check(is_equal_approx(take.data.settings.island.ridges, 0.8) and is_equal_approx(take.data.settings.island.erosion, 0.6), "offline take captures ridge and erosion strengths")
 	check(is_equal_approx(take.data.settings.island.beach_width, 20.0), "take captures beach width for offline rendering")
 	check(is_equal_approx(take.data.settings.island.beach_height, 0.7), "take captures beach height for offline rendering")
 	check(take.data.settings.island.sand_material_enabled, "take captures the sand material for offline rendering")
 	scene.island_controls.sand_material_input.button_pressed = false
 	check(take.data.settings.island.sand_material_enabled, "later sand material edits do not change the captured take")
 	scene.island_controls.asset_gallery.set_surface_selections({"mountain": "original", "inland": "original"})
+	scene.island_controls.ridges_input.value = 0.0
+	scene.island_controls.erosion_input.value = 0.0
 	scene.island_controls._generate()
 	check(take.data.settings.island.surface_materials.inland == "ambientcg_ground037", "later terrain edits do not change a captured take")
+	check(is_equal_approx(take.data.settings.island.ridges, 0.8), "later landform edits do not change a captured take")
 	check(take.data.settings.island.grass_color == [0.0, 1.0, 0.0], "take captures the island color")
 	take.apply_at(float(take.data.duration) / 2.0, scene)
 	check(camera.global_position.x > origin.x + 5.0, "camera samples interpolate")
@@ -229,6 +246,7 @@ func _run() -> void:
 				var difference := 0.0
 				var count := 0
 				var green_pixels := 0
+				var cloud_pixels := 0
 				for y in range(10, 470, 10):
 					for x in range(10, 844, 10):
 						var a := first.get_pixel(x, y)
@@ -236,10 +254,13 @@ func _run() -> void:
 						difference += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
 						if a.g > 0.3 and a.g > a.r * 1.5 and a.g > a.b * 1.5:
 							green_pixels += 1
+						if a.r > 0.35 and a.b > 0.2 and a.r > a.g * 1.35 and a.b > a.g * 1.35:
+							cloud_pixels += 1
 						count += 3
 				print("OFFLINE FRAME DIFFERENCE ", difference / count)
 				check(difference / count > 0.004, "offline render follows camera movement")
 				check(green_pixels > 5, "offline render includes the captured island appearance")
+				check(cloud_pixels > 5, "offline video visibly includes the captured cloud and its colored core after live deletion")
 			var source_audio := FileAccess.get_file_as_bytes(take.audio_path)
 			var rate := source_audio.decode_u32(24)
 			code = OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffmpeg", "-v", "error", "-n", "-i", output, "-f", "f32le", "-ac", "2", "-ar", str(rate), decoded_audio_path]), ignored, true)

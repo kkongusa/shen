@@ -1,0 +1,129 @@
+extends Node3D
+
+const CLOUD_SHADER = preload("res://cloud.gdshader")
+const MAX_CLOUDS := 16
+const DEFAULT_SIZE := Vector3(22.0, 12.0, 16.0)
+const NUMBER_RANGES := {
+	"density": [0.05, 3.0], "light_energy": [0.0, 16.0],
+	"light_range": [1.0, 120.0], "seed": [0.0, 999999.0],
+}
+
+var configurations: Array[Dictionary] = []
+var objects: Array[Node3D] = []
+
+
+func create_cloud() -> int:
+	if objects.size() >= MAX_CLOUDS:
+		return -1
+	var camera: Camera3D = get_parent().ocean.get_node("Camera")
+	var location := camera.global_position - camera.global_basis.z * 30.0
+	location.y = maxf(location.y, get_parent().ocean.get_node("Water").global_position.y + 8.0)
+	var next_seed := 1
+	for configuration in configurations:
+		next_seed = maxi(next_seed, int(configuration.seed) + 1)
+	return _append({
+		"position": [location.x, location.y, location.z],
+		"size": [DEFAULT_SIZE.x, DEFAULT_SIZE.y, DEFAULT_SIZE.z],
+		"density": 0.6, "seed": next_seed % 1000000,
+		"light_color": [1.0, 0.87, 0.68], "light_energy": 2.0, "light_range": 24.0,
+	})
+
+
+func _append(configuration: Dictionary) -> int:
+	var cloud := Node3D.new()
+	cloud.name = "Cloud"
+	add_child(cloud, true)
+	var volume := MeshInstance3D.new()
+	volume.name = "Volume"
+	volume.mesh = BoxMesh.new()
+	volume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var material := ShaderMaterial.new()
+	material.shader = CLOUD_SHADER
+	volume.material_override = material
+	cloud.add_child(volume)
+	var light := OmniLight3D.new()
+	light.name = "Light"
+	light.omni_attenuation = 1.5
+	cloud.add_child(light)
+	configurations.append(configuration.duplicate(true))
+	objects.append(cloud)
+	update_cloud(objects.size() - 1)
+	return objects.size() - 1
+
+
+func update_cloud(index: int) -> void:
+	var data: Dictionary = configurations[index]
+	var cloud: Node3D = objects[index]
+	cloud.position = Vector3(data.position[0], data.position[1], data.position[2])
+	var volume: MeshInstance3D = cloud.get_node("Volume")
+	volume.mesh.size = Vector3(data.size[0], data.size[1], data.size[2])
+	volume.material_override.set_shader_parameter("cloud_size", volume.mesh.size)
+	var color := Color(data.light_color[0], data.light_color[1], data.light_color[2])
+	for field in ["density", "seed", "light_energy", "light_range"]:
+		volume.material_override.set_shader_parameter(field, data[field])
+	volume.material_override.set_shader_parameter("light_color", color)
+	var light: OmniLight3D = cloud.get_node("Light")
+	light.light_color = color
+	light.light_energy = data.light_energy
+	light.omni_range = data.light_range
+	_update_lighting(volume.material_override)
+
+
+func _update_lighting(material: ShaderMaterial) -> void:
+	var ocean: Node3D = get_parent().ocean
+	var sun: DirectionalLight3D = ocean.get_node("Sun")
+	material.set_shader_parameter("sun_direction", sun.global_basis.z.normalized())
+	material.set_shader_parameter("sun_color", sun.light_color)
+	material.set_shader_parameter("sun_energy", sun.light_energy if sun.visible else 0.0)
+	material.set_shader_parameter("ambient_color", ocean.get_node("Environment").environment.fog_light_color.lightened(0.35))
+
+
+func _process(_delta: float) -> void:
+	for cloud in objects:
+		_update_lighting(cloud.get_node("Volume").material_override)
+
+
+func move_cloud(index: int, location: Vector3) -> void:
+	location = location.clamp(Vector3.ONE * -1000000.0, Vector3.ONE * 1000000.0)
+	configurations[index].position = [location.x, location.y, location.z]
+	update_cloud(index)
+
+
+func delete_cloud(index: int) -> void:
+	var cloud: Node3D = objects[index]
+	remove_child(cloud)
+	cloud.queue_free()
+	objects.remove_at(index)
+	configurations.remove_at(index)
+
+
+func settings_snapshot() -> Array:
+	return configurations.duplicate(true)
+
+
+func apply_settings(data: Array) -> void:
+	while not objects.is_empty():
+		delete_cloud(objects.size() - 1)
+	for configuration in data:
+		_append(configuration)
+
+
+func pick(origin: Vector3, direction: Vector3) -> Dictionary:
+	var closest := INF
+	var result := {}
+	for index in objects.size():
+		var radius: Vector3 = objects[index].get_node("Volume").mesh.size * 0.5
+		var relative := (origin - objects[index].global_position) / radius
+		var ray := direction / radius
+		var a := ray.dot(ray)
+		var b := relative.dot(ray)
+		var c := relative.dot(relative) - 1.0
+		var discriminant := b * b - a * c
+		if discriminant < 0.0:
+			continue
+		var distance := maxf((-b - sqrt(discriminant)) / a, 0.0)
+		if (-b + sqrt(discriminant)) / a < 0.0 or distance >= closest:
+			continue
+		closest = distance
+		result = {"index": index, "position": origin + direction * distance}
+	return result

@@ -186,7 +186,9 @@ func _run() -> void:
 	capture.set_process(false)
 	check(flight.start("beach", 10, 1, 3, true).is_empty(), "smooth dome flight starts during take")
 	flight.set_process(false)
-	await create_timer(0.4).timeout
+	var gap_until := Time.get_ticks_usec() + 400000
+	while Time.get_ticks_usec() < gap_until:
+		await process_frame
 	capture._capture_until(Time.get_ticks_usec())
 	var end_flight_time: float = capture.samples.back().time
 	var expected_time: float = float(flight.started_usec - capture.start_usec) / 1000000.0 + 0.2

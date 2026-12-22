@@ -17,6 +17,8 @@ var asset_gallery: AssetGallery
 @onready var length_input: SpinBox = $Advanced/Layout/Shape/Length
 @onready var coastline_input: SpinBox = $Advanced/Layout/Terrain/Coastline
 @onready var roughness_input: SpinBox = $Advanced/Layout/Terrain/Roughness
+@onready var ridges_input: SpinBox = $Advanced/Layout/Landforms/Ridges
+@onready var erosion_input: SpinBox = $Advanced/Layout/Landforms/Erosion
 @onready var beach_input: SpinBox = $Advanced/Layout/Beach/Width
 @onready var beach_height_input: SpinBox = $Advanced/Layout/Beach/Height
 @onready var fine_input: SpinBox = $Advanced/Layout/Detail/Fine
@@ -43,6 +45,8 @@ func _ready() -> void:
 	length_input.value = island.length_scale
 	coastline_input.value = island.coastline
 	roughness_input.value = island.roughness
+	ridges_input.value = island.ridges
+	erosion_input.value = island.erosion
 	beach_input.value = island.beach_width
 	beach_height_input.value = island.beach_height
 	fine_input.value = island.fine_detail
@@ -80,6 +84,8 @@ func _generate() -> void:
 	island.length_scale = length_input.value
 	island.coastline = coastline_input.value
 	island.roughness = roughness_input.value
+	island.ridges = ridges_input.value
+	island.erosion = erosion_input.value
 	island.beach_width = beach_input.value
 	island.beach_height = beach_height_input.value
 	island.fine_detail = fine_input.value
@@ -110,6 +116,8 @@ func settings_snapshot() -> Dictionary:
 		"length_scale": island.length_scale,
 		"coastline": island.coastline,
 		"roughness": island.roughness,
+		"ridges": island.ridges,
+		"erosion": island.erosion,
 		"beach_width": island.beach_width,
 		"beach_height": island.beach_height,
 		"fine_detail": island.fine_detail,
@@ -139,6 +147,8 @@ func apply_settings(data: Dictionary) -> void:
 	length_input.set_value_no_signal(data.get("length_scale", 1.0))
 	coastline_input.set_value_no_signal(data.get("coastline", 1.0))
 	roughness_input.set_value_no_signal(data.get("roughness", 1.0))
+	ridges_input.set_value_no_signal(data.get("ridges", 0.0))
+	erosion_input.set_value_no_signal(data.get("erosion", 0.0))
 	beach_input.set_value_no_signal(data.get("beach_width", 0.0))
 	beach_height_input.set_value_no_signal(data.get("beach_height", island.LEGACY_BEACH_HEIGHT))
 	fine_input.set_value_no_signal(data.get("fine_detail", 0.0))

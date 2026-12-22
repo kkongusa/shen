@@ -122,6 +122,52 @@ available. Offline replay uses the recorded events; pre-existing ripples are
 not captured. Settings export/import preserves ripple controls and patch
 position; older settings and takes without ripples continue to load.
 
+### Cloud objects
+
+Open **Clouds...** and click **Create** to add a volumetric cloud 30 metres ahead
+of the camera, with its center at least 8 metres above mean sea level. The default
+bounding size is **22 m wide, 12 m high, 16 m deep**, large enough to envelop a
+small hut. Select clouds individually from the dropdown; **Delete** removes the
+selected cloud and its light. Up to 16 clouds are supported; no clouds are added
+until you create them.
+
+- **Position X/Y/Z** moves the cloud in world metres; Y controls altitude.
+  **Place ahead of camera** brings a cloud back into view.
+- **Move in view...** closes the dialog and stops automatic flight. Left-click
+  and drag a cloud to move it in the camera-facing plane; use Y for precise
+  altitude adjustments. Right mouse still controls free flight. Press **Esc**
+  to finish, or reopen **Clouds...**. The pick area is the cloud's approximate
+  ellipsoid, including its soft, wispy edges.
+- **Size X/Y/Z** independently controls width, height and depth (2-80 m).
+  **Cloud density** adjusts opacity (0.05-3).
+- Each cloud has a point light fixed at its center. **Core light brightness**
+  (0-16), **Core light color**, and **Core light range** (1-120 m) apply
+  immediately. Brightness 0 switches off both the light and its soft internal
+  glow without removing the cloud. The point light also illuminates nearby
+  opaque objects; it does not expose a visible bulb.
+
+The clouds are ray-marched 3D density volumes, not billboard images. Their overlapping
+lobes, eroded edges and density detail are deterministic and remain attached as
+you move them. The shader integrates light through each cloud, approximates
+self-shadowing from the scene's sun, and adds attenuated light from the core.
+This is not a full weather or physically accurate multiple-scattering simulation.
+Clouds do not cast shadows onto the island, collide
+with objects, drift with wind, or dissipate. Water's custom shader does not
+necessarily respond to local point lights like opaque models do.
+
+Cloud rendering is independent of the ocean's lower-resolution fog grid and its
+256 m range. It clips against opaque terrain/buildings and works from inside
+the cloud. The bounded 48-step integration can show fine grain at close range.
+As with other transparent meshes, intersecting clouds or other transparent
+objects can have sorting artifacts; avoid heavily interpenetrating clouds.
+Large, overlapping clouds and long-range lights cost GPU time; start with one
+or two. Empty scenes retain the original rendering settings and cost.
+
+Settings export/import and offline takes preserve all cloud positions, sizes,
+shapes, densities and lights. Older settings/takes without clouds load an empty
+cloud list. Cloud editing is locked during offline take capture so replay has
+the same static objects; real-time recordings include live cloud edits.
+
 ### Procedural island
 
 An island appears in front of the starting camera. Use **Show island** to hide or
@@ -144,12 +190,30 @@ Open **Details...** for:
 - **Width and length scale:** stretch the island independently along each axis.
   **Coastline** controls shoreline irregularity; **Roughness** changes broad
   height variation; **Terrain detail** adds smaller elevation features.
+- **Ridges** (0-1, default 0.65) cuts connected, domain-warped valleys into the
+  inland mountain, leaving irregular crests and saddles instead of just a radial
+  peak. **Erosion** (0-1, default 0.45) adds three simplified stream-power passes:
+  rainfall follows the steepest downhill routes, accumulated drainage deepens
+  gullies, and limited downhill soil relaxation softens steep slopes.
+  These change actual geometry and the silhouette, not just surface shading.
+  They apply with **Generate island**. Higher values produce more deeply cut,
+  generally lower mountains; Height remains an approximate envelope, not a
+  guaranteed summit elevation.
+  Low terrain up to `max(3 m, Beach height + 2 m)` above sea level is protected,
+  with a smooth transition inland, so beaches and the shoreline retain their
+  shapes. Inland asset placement and terrain-following flight adapt to the new
+  height map. Both controls at 0 reproduce the previous terrain exactly.
+  Older settings/takes missing these fields use 0, rather than silently changing
+  their islands. New settings and offline takes save both strengths.
+  This is a deterministic terrain approximation, not a full hydraulic simulation:
+  it does not simulate rivers, water flow over time, sediment transport to sea,
+  overhangs or caves.
 - **Beach width** creates a flatter sandy shoreline, approximately 0–30 metres
   deep. Set it to 0 for the original terrain. Wider beaches provide more room
   for assets; huts prefer suitable sites on the beach. The actual width varies
   with island shape, terrain detail and mesh resolution, and is limited on small
   islands to preserve their interior. Shoreline terrain is smoothed near the water
-  before the beach is shaped; the zero-width setting retains the original terrain.
+  before the beach is shaped; the zero-width setting disables the beach shelf.
   Click **Generate island** to apply it.
 - **Height above sea** sets the beach's approximate elevation above the calm,
   mean water level, from 0.1 to 5 metres. The default is 0.3 m; the beach
@@ -214,6 +278,12 @@ visual approximation and does not flatten the terrain; large waves can wash
 over beach objects. More objects can reduce preview and recording performance.
 High resolutions can stall the preview while generating. The generator and
 controls live in the application, not the original ocean checkout.
+Ridge/erosion calculations use a fixed 129 x 129 control field and are
+interpolated onto the chosen mesh. This bounds drainage-simulation work and
+avoids allocating another full-size terrain grid at high resolutions; applying
+the field still takes time proportional to the vertex count. Increasing mesh
+resolution does not add finer erosion channels. Set both strengths to 0 to skip
+this work entirely. Changing the seed changes both the ridges and drainage.
 Population settings are saved with settings and offline takes; older files
 without them retain an unpopulated island. Beach width and height are also saved;
 older files retain their previous width and height defaults. Existing settings and

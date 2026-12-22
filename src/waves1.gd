@@ -37,6 +37,7 @@ enum Mode { MIDI, AUDIO }
 @onready var auto_flight = $AutoFlight
 @onready var ripples = $Ripples
 @onready var ripple_controls = $Controls/Panel/Layout/SettingsButtons/Ripples
+@onready var cloud_controls = $Controls/Panel/Layout/SettingsButtons/Clouds
 @onready var import_settings_dialog: FileDialog = $Controls/ImportSettingsDialog
 @onready var export_settings_dialog: FileDialog = $Controls/ExportSettingsDialog
 @onready var recorder = $Recorder
@@ -275,6 +276,7 @@ func _update_recording_controls() -> void:
 	$Controls/Panel/Layout/SettingsButtons/Import.disabled = take_capture.active
 	island_controls.update_controls(take_capture.active)
 	ripple_controls.update_controls()
+	cloud_controls.update_controls()
 
 func _create_audio_bus(prefix: String) -> String:
 	var bus_name := "%s_%d" % [prefix, get_instance_id()]

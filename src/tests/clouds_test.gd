@@ -1,0 +1,267 @@
+extends SceneTree
+
+var failures := 0
+
+
+func check(condition: bool, message: String) -> void:
+	if not condition:
+		failures += 1
+		printerr("FAIL: " + message)
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func image() -> Image:
+	for index in 16:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	return root.get_texture().get_image()
+
+
+func difference(a: Image, b: Image) -> float:
+	var total := 0.0
+	for y in range(0, a.get_height(), 4):
+		for x in range(0, a.get_width(), 4):
+			var ca := a.get_pixel(x, y)
+			var cb := b.get_pixel(x, y)
+			total += absf(ca.r - cb.r) + absf(ca.g - cb.g) + absf(ca.b - cb.b)
+	return total
+
+
+func save_image(value: Image, title: String) -> void:
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty():
+		check(value.save_png(args[0].path_join(title + ".png")) == OK, "save cloud visual evidence")
+
+
+func _run() -> void:
+	var scene = load("res://waves1.tscn").instantiate()
+	root.add_child(scene)
+	await process_frame
+	var controls = scene.cloud_controls
+	var clouds = scene.get_node("Clouds")
+	var settings = scene.SettingsFile.new()
+	check(clouds.objects.is_empty(), "existing scenes start without added clouds")
+	controls.pressed.emit()
+	await process_frame
+	check(controls.dialog.visible and controls.create_button.is_visible_in_tree(), "cloud editor is accessible")
+	controls.create_button.pressed.emit()
+	check(clouds.objects.size() == 1 and controls.selected == 0, "create selects a new cloud")
+	check(clouds.objects[0].get_node("Volume").mesh.size == Vector3(22, 12, 16), "default cloud spans a small building")
+	controls.position_inputs[0].value = -12.5
+	controls.position_inputs[1].value = 18.0
+	controls.size_inputs[0].value = 28.0
+	controls.brightness.value = 4.0
+	controls.light_range.value = 30.0
+	controls.color.color = Color(0.9, 0.1, 0.2)
+	controls.color.color_changed.emit(controls.color.color)
+	var first: Node3D = clouds.objects[0]
+	check(is_equal_approx(first.position.x, -12.5) and is_equal_approx(first.position.y, 18.0), "position controls move the actual volume")
+	check(first.get_node("Volume").mesh.size.x == 28 and first.get_node("Light").position == Vector3.ZERO, "cloud size changes while the light stays at its center")
+	check(first.get_node("Light").light_energy == 4.0 and first.get_node("Light").omni_range == 30.0 and first.get_node("Light").light_color.is_equal_approx(controls.color.color), "brightness, range and color update the actual point light")
+	controls.create_button.pressed.emit()
+	check(clouds.objects.size() == 2, "multiple independent clouds can be created")
+	controls.brightness.value = 0.0
+	check(first.get_node("Light").light_energy == 4.0, "editing one cloud does not alter another")
+	controls._select(0)
+	controls.delete_button.pressed.emit()
+	check(clouds.objects.size() == 1 and controls.selected == 0 and not is_instance_valid(first.get_parent()), "delete detaches only the selected cloud")
+
+	var path := "user://cloud-settings-%d.json" % scene.get_instance_id()
+	var expected: Array = clouds.settings_snapshot()
+	var error: String = settings.export_settings(scene, path)
+	check(error.is_empty(), "export cloud settings: " + error)
+	controls._delete()
+	error = settings.import_settings(scene, path)
+	check(error.is_empty() and JSON.stringify(clouds.settings_snapshot()) == JSON.stringify(expected), "cloud transforms and lighting round-trip through settings: " + error)
+	var snapshot: Dictionary = settings._snapshot(scene)
+	for invalid in [null, {}, "clouds", [null]]:
+		var data: Dictionary = snapshot.duplicate(true)
+		data.clouds = invalid
+		check(not settings._validate(data, scene).is_empty(), "invalid cloud collections are rejected")
+	for field in ["density", "light_energy", "light_range", "seed", "position", "size", "light_color"]:
+		var data: Dictionary = snapshot.duplicate(true)
+		data.clouds[0][field] = -1.0 if field not in ["position", "size", "light_color"] else [0.0, INF, 0.0]
+		check(not settings._validate(data, scene).is_empty(), "invalid cloud field is rejected: " + field)
+	scene.take_capture.active = true
+	controls.update_controls()
+	var before: Array = clouds.settings_snapshot()
+	controls._create()
+	controls._delete()
+	controls._place()
+	check(controls.create_button.disabled and not controls.brightness.editable and clouds.settings_snapshot() == before, "offline capture locks cloud creation, deletion and editing")
+	scene.take_capture.active = false
+	controls.update_controls()
+	var legacy: Dictionary = snapshot.duplicate(true)
+	legacy.erase("clouds")
+	check(settings._validate(legacy, scene).is_empty(), "older settings without clouds remain valid")
+	error = settings._apply(scene, legacy, {}, {})
+	check(error.is_empty() and clouds.objects.is_empty(), "loading older settings removes current clouds")
+	for index in clouds.MAX_CLOUDS:
+		controls._create()
+	check(controls.create_button.disabled and clouds.create_cloud() == -1, "cloud population has an enforced limit")
+	var too_many: Dictionary = snapshot.duplicate(true)
+	too_many.clouds = []
+	for index in clouds.MAX_CLOUDS + 1:
+		too_many.clouds.append(expected[0].duplicate(true))
+	check(not settings._validate(too_many, scene).is_empty(), "oversized imported cloud populations are rejected")
+	controls.apply_settings([])
+	controls._create()
+	controls._start_moving()
+	scene.get_node("Controls/Panel").hide()
+	await process_frame
+	check(controls.moving and not controls.dialog.visible, "move-in-view mode releases the editor dialog")
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var origin: Vector3 = clouds.objects[0].global_position
+	var screen := camera.unproject_position(origin)
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = screen
+	root.push_input(click, true)
+	check(controls.dragging, "clicking the cloud selects it for dragging")
+	var motion := InputEventMouseMotion.new()
+	motion.position = screen + Vector2(70, 25)
+	root.push_input(motion, true)
+	check(clouds.objects[0].global_position.distance_to(origin) > 1.0, "mouse drag moves the cloud in the camera-facing plane")
+	click.pressed = false
+	root.push_input(click, true)
+	check(not controls.dragging, "releasing the mouse finishes the drag")
+	var escape := InputEventKey.new()
+	escape.pressed = true
+	escape.keycode = KEY_ESCAPE
+	root.push_input(escape, true)
+	check(not controls.moving, "Escape ends move-in-view mode")
+	controls._place()
+	check(clouds.objects[0].global_position.distance_to(origin) < 0.01, "place-ahead brings a moved cloud back into view")
+	clouds.move_cloud(0, Vector3(1.2345, 15.4321, 25.6789))
+	controls._refresh()
+	var precise: Vector3 = clouds.objects[0].position
+	controls.brightness.value = 3.0
+	check(clouds.objects[0].position == precise, "lighting edits do not snap the cloud's dragged position to the coordinate control step")
+
+	# Isolate the volume so pixel differences measure cloud rendering, not ocean animation.
+	var original_environment: Environment = scene.mood.world.environment
+	var original_sun: float = scene.ocean.get_node("Sun").light_energy
+	scene.get_node("Controls").hide()
+	scene.get_node("Island").hide()
+	scene.ocean.get_node("Water").hide()
+	scene.ocean.get_node("Sun").light_energy = 0.0
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var sky_material := ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color(0.025, 0.04, 0.07)
+	sky_material.sky_horizon_color = sky_material.sky_top_color
+	sky_material.ground_bottom_color = sky_material.sky_top_color
+	sky_material.ground_horizon_color = sky_material.sky_top_color
+	sky_material.sky_energy_multiplier = 0.5
+	sky.sky_material = sky_material
+	environment.sky = sky
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color.WHITE
+	environment.ambient_light_energy = 0.25
+	environment.volumetric_fog_enabled = false
+	scene.mood.world.environment = environment
+	camera.global_position = Vector3(0, 15, 0)
+	camera.look_at(Vector3(0, 15, 35), Vector3.UP)
+	controls.apply_settings([])
+	var empty := await image()
+	controls._create()
+	clouds.move_cloud(0, Vector3(0, 15, 35))
+	controls._refresh()
+	controls.brightness.value = 0.0
+	var unlit := await image()
+	save_image(unlit, "cloud-unlit")
+	var shape_delta := difference(empty, unlit)
+	print("Cloud shape pixel difference: ", shape_delta)
+	check(shape_delta > 100.0, "the cloud renders as a visible three-dimensional volume")
+	controls.color.color = Color(1.0, 0.12, 0.03)
+	controls.color.color_changed.emit(controls.color.color)
+	controls.brightness.value = 6.0
+	var red := await image()
+	save_image(red, "cloud-red")
+	controls.color.color = Color(0.03, 0.18, 1.0)
+	controls.color.color_changed.emit(controls.color.color)
+	var blue := await image()
+	save_image(blue, "cloud-blue")
+	print("Cloud light differences: brightness ", difference(unlit, red), ", color ", difference(red, blue))
+	check(difference(unlit, red) > 100.0 and difference(red, blue) > 100.0, "core brightness and color visibly affect the rendered cloud")
+	var center := Vector2i(root.size / 2)
+	check(red.get_pixelv(center).r > red.get_pixelv(center).b and blue.get_pixelv(center).b > blue.get_pixelv(center).r, "core glow follows the selected light color")
+	var occluder := MeshInstance3D.new()
+	occluder.mesh = BoxMesh.new()
+	occluder.mesh.size = Vector3(30, 24, 1)
+	var opaque := StandardMaterial3D.new()
+	opaque.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	opaque.albedo_color = Color(0.03, 0.25, 0.06)
+	occluder.material_override = opaque
+	scene.add_child(occluder)
+	occluder.position = Vector3(0, 15, 20)
+	clouds.objects[0].hide()
+	var solid := await image()
+	clouds.objects[0].show()
+	check(difference(solid, await image()) < 2.0, "opaque objects in front fully occlude the cloud")
+	occluder.position.z = 37
+	occluder.mesh.size = Vector3(10, 10, 1)
+	clouds.objects[0].hide()
+	solid = await image()
+	clouds.objects[0].show()
+	var embedded := await image()
+	var solid_center := solid.get_pixelv(center)
+	var cloud_center := embedded.get_pixelv(center)
+	check(absf(solid_center.g - cloud_center.g) + absf(solid_center.b - cloud_center.b) > 0.1, "cloud remains visible in front of opaque objects embedded inside it")
+	occluder.queue_free()
+	await process_frame
+	camera.global_position.z = 35
+	var inside := await image()
+	save_image(inside, "cloud-inside")
+	check(inside.get_pixelv(center).b > inside.get_pixelv(center).r + 0.1, "cloud rendering works while the camera is inside the volume")
+	camera.global_position.z = 0
+	var sphere := MeshInstance3D.new()
+	sphere.mesh = SphereMesh.new()
+	sphere.mesh.radius = 2.0
+	sphere.mesh.height = 4.0
+	sphere.position = Vector3(0, 10, 39)
+	sphere.material_override = StandardMaterial3D.new()
+	scene.add_child(sphere)
+	clouds.objects[0].get_node("Volume").hide()
+	controls.brightness.value = 0.0
+	var dark_sphere := await image()
+	controls.brightness.value = 6.0
+	var lit_sphere := await image()
+	var illumination_delta := difference(dark_sphere, lit_sphere)
+	print("Cloud point light pixel difference: ", illumination_delta)
+	save_image(dark_sphere, "cloud-sphere-dark")
+	save_image(lit_sphere, "cloud-sphere-lit")
+	check(illumination_delta > 20.0, "the central point light illuminates actual nearby opaque geometry")
+	sphere.queue_free()
+	await process_frame
+	controls._delete()
+	var deleted_delta := difference(empty, await image())
+	print("Cloud deletion pixel difference: ", deleted_delta)
+	check(deleted_delta < 2.0, "deleting the final cloud removes its visible fog and light")
+	scene.mood.world.environment = original_environment
+	scene.ocean.get_node("Sun").light_energy = original_sun
+	scene.get_node("Island").show()
+	scene.ocean.get_node("Water").show()
+	controls._create()
+	var island: Node3D = scene.get_node("Island")
+	var location := island.global_position + Vector3(0, 23, -35)
+	clouds.move_cloud(0, location)
+	camera.global_position = location + Vector3(25, 4, -40)
+	camera.look_at(location, Vector3.UP)
+	save_image(await image(), "cloud-daylight")
+	scene.get_node("Controls").show()
+	controls._refresh()
+	controls.pressed.emit()
+	var editor := await image()
+	check(controls.color.get_global_rect().end.y < controls.dialog.get_visible_rect().end.y, "cloud editor keeps light controls within its window")
+	save_image(editor, "cloud-editor")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	scene.queue_free()
+	await process_frame
+	print("Cloud objects: ", "PASS" if failures == 0 else "%d failures" % failures)
+	quit(int(failures != 0))

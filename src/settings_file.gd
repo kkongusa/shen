@@ -5,6 +5,7 @@ const WavFile = preload("res://wav_file.gd")
 const AudioLevel = preload("res://audio_level.gd")
 const Island = preload("res://island.gd")
 const AssetCatalog = preload("res://island_asset_catalog.gd")
+const Clouds = preload("res://clouds.gd")
 const MAX_FILE_SIZE := 1024 * 1024
 const CASCADE_FIELDS := ["displacement_scale", "normal_scale", "wind_speed", "wind_direction", "fetch_length", "swell", "spread", "detail", "whitecap", "foam_amount"]
 const ISLAND_DETAIL_FIELDS := ["resolution", "width_scale", "length_scale", "coastline", "roughness", "fine_detail", "surface_detail", "sand_color", "grass_color", "rock_color"]
@@ -88,6 +89,7 @@ func _snapshot(app: Node) -> Dictionary:
 		"island": app.island_controls.settings_snapshot(),
 		"flight": app.flight_controls.settings_snapshot(),
 		"ripples": app.ripple_controls.settings_snapshot(),
+		"clouds": app.get_node("Clouds").settings_snapshot(),
 		"ocean": {
 			"map_size": water.map_size, "mesh_quality": water.mesh_quality,
 			"updates_per_second": water.updates_per_second,
@@ -167,6 +169,14 @@ func _validate(data: Dictionary, app: Node) -> String:
 			error = _check_steps(island, {"beach_width": 1.0})
 			if not error.is_empty():
 				return "Island " + error
+		for field in ["ridges", "erosion"]:
+			if island.has(field):
+				error = _check_numbers(island, {field: [0.0, 1.0]})
+				if not error.is_empty():
+					return "Island " + error
+				error = _check_steps(island, {field: 0.05})
+				if not error.is_empty():
+					return "Island " + error
 		if island.has("beach_height"):
 			error = _check_numbers(island, {"beach_height": [0.1, 5.0]})
 			if not error.is_empty():
@@ -249,6 +259,21 @@ func _validate(data: Dictionary, app: Node) -> String:
 			return "Ripples " + error
 		if not ripples.has("center") or not _number_array(ripples.center, 2, -1000000.0, 1000000.0):
 			return "Missing or invalid ripple patch center."
+	if data.has("clouds"):
+		if typeof(data.clouds) != TYPE_ARRAY or data.clouds.size() > Clouds.MAX_CLOUDS:
+			return "Invalid clouds list (maximum %d)." % Clouds.MAX_CLOUDS
+		for cloud in data.clouds:
+			if typeof(cloud) != TYPE_DICTIONARY:
+				return "Invalid cloud object."
+			error = _check_numbers(cloud, Clouds.NUMBER_RANGES)
+			if not error.is_empty():
+				return "Cloud " + error
+			if float(cloud.seed) != floorf(float(cloud.seed)):
+				return "Invalid cloud seed."
+			for field in ["position", "size", "light_color"]:
+				var limits: Array = {"position": [-1000000.0, 1000000.0], "size": [2.0, 80.0], "light_color": [0.0, 1.0]}[field]
+				if not cloud.has(field) or not _number_array(cloud[field], 3, limits[0], limits[1]):
+					return "Missing or invalid cloud " + field
 	var ocean: Dictionary = data.ocean
 	error = _check_numbers(ocean, {"map_size": [128.0, 1024.0], "mesh_quality": [0.0, 1.0], "updates_per_second": [0.0, 60.0]})
 	if not error.is_empty():
@@ -336,6 +361,7 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 			parameter.set(field, values[field])
 		app.baselines.append({"displacement": parameter.displacement_scale, "foam": parameter.foam_amount})
 	app.mood.apply_settings(data.mood)
+	app.cloud_controls.apply_settings(data.get("clouds", []))
 	if data.has("island"):
 		app.island_controls.apply_settings(data.island)
 	else:

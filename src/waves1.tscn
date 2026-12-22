@@ -1,4 +1,4 @@
-[gd_scene load_steps=15 format=3]
+[gd_scene load_steps=17 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -14,6 +14,8 @@
 [ext_resource type="Script" path="res://ripples.gd" id="12"]
 [ext_resource type="Script" path="res://ripple_controls.gd" id="13"]
 [ext_resource type="Script" path="res://island_population.gd" id="14"]
+[ext_resource type="Script" path="res://clouds.gd" id="15"]
+[ext_resource type="Script" path="res://cloud_controls.gd" id="16"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -32,6 +34,9 @@ script = ExtResource("9")
 
 [node name="Ripples" type="Node3D" parent="."]
 script = ExtResource("12")
+
+[node name="Clouds" type="Node3D" parent="."]
+script = ExtResource("15")
 
 [node name="AutoFlight" type="Node" parent="."]
 script = ExtResource("10")
@@ -99,6 +104,11 @@ script = ExtResource("13")
 title = "Object impact ripples"
 size = Vector2i(430, 300)
 ok_button_text = "Close"
+
+[node name="Clouds" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
+layout_mode = 2
+text = "Clouds..."
+script = ExtResource("16")
 
 [node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options"]
 offset_left = 8.0
@@ -593,6 +603,33 @@ max_value = 2.0
 step = 0.05
 value = 1.0
 tooltip_text = "Controls large-scale variation in terrain height."
+
+[node name="Landforms" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+
+[node name="RidgesLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Landforms"]
+layout_mode = 2
+text = "Ridges"
+
+[node name="Ridges" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Landforms"]
+custom_minimum_size = Vector2(85, 0)
+layout_mode = 2
+max_value = 1.0
+step = 0.05
+value = 0.65
+tooltip_text = "Adds warped mountain ridges and saddles inland. Apply with Generate island. Set both Ridges and Erosion to 0 for the previous terrain."
+
+[node name="ErosionLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Landforms"]
+layout_mode = 2
+text = "Erosion"
+
+[node name="Erosion" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Landforms"]
+custom_minimum_size = Vector2(85, 0)
+layout_mode = 2
+max_value = 1.0
+step = 0.05
+value = 0.45
+tooltip_text = "Carves drainage gullies and relaxes steep slopes. Protects low beaches. Apply with Generate island."
 
 [node name="Beach" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
 layout_mode = 2
