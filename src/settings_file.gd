@@ -61,8 +61,7 @@ func import_settings(app: Node, path: String) -> String:
 		audio = WavFile.new().load_file(data.playback.audio_path)
 		if audio.has("error"):
 			return "WAV file: " + str(audio.error)
-	_apply(app, data, midi, audio)
-	return ""
+	return _apply(app, data, midi, audio)
 
 func _snapshot(app: Node) -> Dictionary:
 	var water = app.ocean.get_node("Water")
@@ -87,6 +86,7 @@ func _snapshot(app: Node) -> Dictionary:
 		"mood": app.mood.settings_snapshot(),
 		"island": app.island_controls.settings_snapshot(),
 		"flight": app.flight_controls.settings_snapshot(),
+		"ripples": app.ripple_controls.settings_snapshot(),
 		"ocean": {
 			"map_size": water.map_size, "mesh_quality": water.mesh_quality,
 			"updates_per_second": water.updates_per_second,
@@ -191,6 +191,23 @@ func _validate(data: Dictionary, app: Node) -> String:
 		error = _check_steps(flight, {"duration": 1.0, "speed": 0.25, "clearance": 1.0})
 		if not error.is_empty():
 			return "Flight " + error
+	if data.has("ripples"):
+		if typeof(data.ripples) != TYPE_DICTIONARY:
+			return "Missing or invalid section: ripples"
+		var ripples: Dictionary = data.ripples
+		for field in ["enabled", "auto_drop"]:
+			if not ripples.has(field) or typeof(ripples[field]) != TYPE_BOOL:
+				return "Missing or invalid ripples " + field
+		error = _check_numbers(ripples, {
+			"strength": [0.05, 2.0], "radius": [0.25, 3.0], "normal_strength": [0.0, 4.0],
+		})
+		if not error.is_empty():
+			return "Ripples " + error
+		error = _check_steps(ripples, {"strength": 0.05, "radius": 0.05, "normal_strength": 0.1})
+		if not error.is_empty():
+			return "Ripples " + error
+		if not ripples.has("center") or not _number_array(ripples.center, 2, -1000000.0, 1000000.0):
+			return "Missing or invalid ripple patch center."
 	var ocean: Dictionary = data.ocean
 	error = _check_numbers(ocean, {"map_size": [128.0, 1024.0], "mesh_quality": [0.0, 1.0], "updates_per_second": [0.0, 60.0]})
 	if not error.is_empty():
@@ -243,7 +260,7 @@ func _number_array(value: Variant, length: int, minimum: float, maximum: float) 
 			return false
 	return true
 
-func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) -> void:
+func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) -> String:
 	app.auto_flight.stop("Flight stopped: settings imported.")
 	app._stop()
 	var playback: Dictionary = data.playback
@@ -285,6 +302,9 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 		app.island_controls.island.visible = false
 	if data.has("flight"):
 		app.flight_controls.apply_settings(data.flight)
+	var ripple_error: String = app.ripple_controls.apply_settings(data.get("ripples", {}))
+	if not ripple_error.is_empty():
+		return ripple_error
 	app.ocean._water_color = [water.water_color.r, water.water_color.g, water.water_color.b]
 	app.ocean._foam_color = [water.foam_color.r, water.foam_color.g, water.foam_color.b]
 	var camera = app.ocean.get_node("Camera")
@@ -293,3 +313,4 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	camera.fov = data.camera.fov
 	camera._velocity = data.camera.velocity
 	app.ocean._camera_fov[0] = camera.fov
+	return ""

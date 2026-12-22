@@ -1,7 +1,6 @@
 extends Node3D
 
 const RippleSim = preload("res://ripple_prototype/ripple_sim.gd")
-const OCEAN_SHADER = preload("res://assets/shaders/spatial/water.gdshader")
 const OCEAN_MATERIAL = preload("res://assets/water/mat_water.tres")
 
 var ocean
@@ -37,54 +36,18 @@ func _ready() -> void:
 
 	simulation = RippleSim.new()
 	add_child(simulation)
-	if simulation.context == null or not _install_shader():
-		push_error("Ripple prototype could not initialize.")
+	if not simulation.initialization_error.is_empty():
+		push_error("Ripple prototype could not initialize: " + simulation.initialization_error)
 		get_tree().quit(1)
 		return
+	_install_shader()
 	_make_ball()
 	_make_controls()
 
 
 func _install_shader() -> bool:
-	var source := OCEAN_SHADER.code
-	var uniform_anchor := "varying float wave_height;"
-	var vertex_anchor := "\tUV = VERTEX.xz;"
-	var displacement_anchor := "\tVERTEX += displacement * distance_factor;"
-	var gradient_anchor := "\tNORMAL = (VIEW_MATRIX * vec4(normalize(vec3(-gradient.x, 1.0, -gradient.y)), 0.0)).xyz;"
-	for anchor in [uniform_anchor, vertex_anchor, displacement_anchor, gradient_anchor]:
-		if source.count(anchor) != 1:
-			push_error("Ocean shader changed; cannot install ripple prototype: " + anchor)
-			return false
-	source = source.replace(uniform_anchor, """
-uniform sampler2D ripple_height : filter_linear, repeat_disable;
-uniform vec2 ripple_origin;
-uniform float ripple_size = 32.0;
-uniform float ripple_normal_strength = 1.0;
-varying vec2 ripple_world_xz;
-
-float ripple_at(vec2 world_xz) {
-	vec2 uv = (world_xz - ripple_origin) / ripple_size;
-	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
-		return 0.0;
-	}
-	return texture(ripple_height, uv).r;
-}
-
-""" + uniform_anchor)
-	source = source.replace(vertex_anchor, vertex_anchor + "\n\tripple_world_xz = VERTEX.xz;")
-	source = source.replace(displacement_anchor, displacement_anchor + "\n\tVERTEX.y += ripple_at(ripple_world_xz);")
-	source = source.replace(gradient_anchor, """
-	float ripple_step = ripple_size / float(textureSize(ripple_height, 0).x);
-	vec2 ripple_gradient = vec2(
-		ripple_at(ripple_world_xz + vec2(ripple_step, 0.0)) - ripple_at(ripple_world_xz - vec2(ripple_step, 0.0)),
-		ripple_at(ripple_world_xz + vec2(0.0, ripple_step)) - ripple_at(ripple_world_xz - vec2(0.0, ripple_step))
-	) / (2.0 * ripple_step);
-	gradient.xy += ripple_gradient * ripple_normal_strength;
-""" + gradient_anchor)
-	var shader := Shader.new()
-	shader.code = source
 	ripple_material = OCEAN_MATERIAL.duplicate()
-	ripple_material.shader = shader
+	ripple_material.set_shader_parameter("ripple_enabled", true)
 	ripple_material.set_shader_parameter("ripple_height", simulation.output)
 	ripple_material.set_shader_parameter("ripple_origin", simulation.origin)
 	ripple_material.set_shader_parameter("ripple_size", simulation.PATCH_SIZE)

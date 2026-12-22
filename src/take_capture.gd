@@ -23,6 +23,7 @@ var last_status_second := -1
 var settings: Dictionary
 var wave_phase: Array = []
 var samples: Array = []
+var ripple_events: Array = []
 
 
 func start(path: String, scene: Node) -> String:
@@ -55,6 +56,9 @@ func start(path: String, scene: Node) -> String:
 	for cascade in scene.ocean.get_node("Water").parameters:
 		wave_phase.append(cascade.time)
 	samples.clear()
+	ripple_events.clear()
+	if scene.ripples.enabled:
+		scene.ripples.clear()
 	audio_frames = 0
 	last_status_second = -1
 	sample_rate = int(AudioServer.get_mix_rate())
@@ -64,10 +68,11 @@ func start(path: String, scene: Node) -> String:
 	effect.clear_buffer()
 	start_usec = Time.get_ticks_usec()
 	active = true
+	scene.ripples.event_occurred.connect(_ripple_event)
 	flight.about_to_start.connect(_flight_transition)
 	flight.about_to_stop.connect(_flight_transition)
 	_capture_until(start_usec)
-	status_changed.emit("Capturing take 00:00")
+	status_changed.emit("Capturing take 00:00" + (" (ripples cleared)" if scene.ripples.enabled else ""))
 	return ""
 
 
@@ -106,6 +111,7 @@ func stop() -> void:
 	audio = null
 	active = false
 	_disconnect_flight()
+	_disconnect_ripples()
 	if error.is_empty():
 		var data := {
 			"version": 1,
@@ -114,6 +120,7 @@ func stop() -> void:
 			"settings": settings,
 			"wave_phase": wave_phase,
 			"samples": samples,
+			"ripple_events": ripple_events,
 		}
 		var content := JSON.stringify(data, "\t") + "\n"
 		if content.to_utf8_buffer().size() > TakeFile.MAX_FILE_SIZE:
@@ -201,6 +208,18 @@ func _flight_transition() -> void:
 	if active:
 		_capture_until(Time.get_ticks_usec())
 
+func _ripple_event(kind: String, position: Vector2, strength: float, radius: float) -> void:
+	if active:
+		ripple_events.append({
+			"time": float(Time.get_ticks_usec() - start_usec) / 1000000.0,
+			"kind": kind, "position": [position.x, position.y], "strength": strength, "radius": radius,
+		})
+
+
+func _disconnect_ripples() -> void:
+	if is_instance_valid(app) and app.ripples.event_occurred.is_connected(_ripple_event):
+		app.ripples.event_occurred.disconnect(_ripple_event)
+
 
 func _disconnect_flight() -> void:
 	if is_instance_valid(flight):
@@ -236,6 +255,7 @@ func _abort(message: String) -> void:
 	_remove_effect()
 	active = false
 	_disconnect_flight()
+	_disconnect_ripples()
 	audio.close()
 	audio = null
 	status_changed.emit("Take failed: " + message + _cleanup())

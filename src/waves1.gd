@@ -35,6 +35,8 @@ enum Mode { MIDI, AUDIO }
 @onready var island_controls = $Controls/Panel/Layout/IslandControls
 @onready var flight_controls = $Controls/Panel/Layout/FlightControls
 @onready var auto_flight = $AutoFlight
+@onready var ripples = $Ripples
+@onready var ripple_controls = $Controls/Panel/Layout/SettingsButtons/Ripples
 @onready var import_settings_dialog: FileDialog = $Controls/ImportSettingsDialog
 @onready var export_settings_dialog: FileDialog = $Controls/ExportSettingsDialog
 @onready var recorder = $Recorder
@@ -73,6 +75,7 @@ var selected_take := ""
 var preview_paused := false
 var preview_water_process_mode: Node.ProcessMode
 var preview_camera_process_mode: Node.ProcessMode
+var preview_ripple_process_mode: Node.ProcessMode
 var preview_disable_3d := false
 var preview_max_fps := 0
 
@@ -171,6 +174,9 @@ func _resize_window(direction: int) -> void:
 	DisplayServer.window_set_size(size)
 
 func _import_settings(path: String) -> void:
+	if take_capture.active:
+		status.text = "Stop capturing the take before importing settings."
+		return
 	var error: String = SettingsFile.new().import_settings(self, path)
 	status.text = "Settings import failed: " + error if not error.is_empty() else "Settings imported: " + path.get_file()
 
@@ -234,10 +240,12 @@ func _toggle_preview_pause() -> void:
 		auto_flight.pause()
 		preview_water_process_mode = water.process_mode
 		preview_camera_process_mode = camera.process_mode
+		preview_ripple_process_mode = ripples.process_mode
 		preview_disable_3d = viewport.disable_3d
 		preview_max_fps = Engine.max_fps
 		water.process_mode = Node.PROCESS_MODE_DISABLED
 		camera.process_mode = Node.PROCESS_MODE_DISABLED
+		ripples.process_mode = Node.PROCESS_MODE_DISABLED
 		viewport.disable_3d = true
 		if Engine.max_fps == 0 or Engine.max_fps > 15:
 			Engine.max_fps = 15
@@ -245,6 +253,7 @@ func _toggle_preview_pause() -> void:
 	else:
 		water.process_mode = preview_water_process_mode
 		camera.process_mode = preview_camera_process_mode
+		ripples.process_mode = preview_ripple_process_mode
 		viewport.disable_3d = preview_disable_3d
 		Engine.max_fps = preview_max_fps
 		preview_paused = false
@@ -263,6 +272,8 @@ func _update_recording_controls() -> void:
 	record_stop.disabled = not (recorder.state == recorder.State.RECORDING or take_capture.active or (offline_export.active and not offline_export.cancelling))
 	render_take.visible = offline
 	render_take.disabled = busy
+	$Controls/Panel/Layout/SettingsButtons/Import.disabled = take_capture.active
+	ripple_controls.update_controls()
 
 func _create_audio_bus(prefix: String) -> String:
 	var bus_name := "%s_%d" % [prefix, get_instance_id()]
