@@ -40,6 +40,17 @@ resamples by `2^((target_midi - root_midi)/12)`. Velocity splits are integration
 choices: xylophone 1-63 / 64-127, marimba 1-42 / 43-84 / 85-127. Impact speed
 also controls gain. There is no randomized pitch detuning.
 
+Marimba playback adds gain compensation calibrated against xylophone's attack
+and early-decay energy over C4-C7 at matching MIDI velocities: **+18 dB** for
+1-42, **+8 dB** for 43-63, **+22 dB** for 64-84, and **+12 dB** for 85-127.
+The extra boundary at 64 follows xylophone's pp/ff split; marimba still selects
+its original three recorded timbres. Velocity gain remains active, and no
+source WAV is rewritten or individually peak-normalized. Spatial gain ceilings
+include this compensation, while the shared instrument limiter remains in
+place. The integration test compares mixed collision audio across a seven-note
+C4-C7 phrase at four velocities, requiring bank levels within 3 dB; individual
+notes can still differ because these are distinct acoustic instruments.
+
 All 88 keys A0-C8 are playable, but this is **not an 88-key acoustic instrument
 recorded note-by-note**. Sparse roots require pitch shifting even between
 recorded pitches; extreme notes outside the source range are creative

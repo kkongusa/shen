@@ -219,6 +219,10 @@ A missed bar produces no note.
 Sounds use **VCSL recordings by Versilian Studios / Sam Gossner**, bundled under
 **CC0 1.0**: 16 xylophone WAVs with two recorded dynamics and 30 marimba WAVs
 with three. Collision speed chooses the recorded dynamic and controls gain.
+Marimba playback is gain-balanced against xylophone at matching MIDI velocities
+so changing **Sound** does not require changing **Instrument volume**. This
+compensation leaves the source WAVs unchanged and keeps velocity-controlled
+gain and recorded timbres; the shared limiter still protects the output.
 The sampler preserves stereo attacks/tails, selects the nearest root and
 resamples to concert pitch (A4 = 440 Hz); no matching WAV or network access is
 needed. These subsets have one take per pitch/dynamic, not round robins.

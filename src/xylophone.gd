@@ -293,7 +293,9 @@ func _contact(body: Node, stone: RigidBody3D) -> void:
 	voice.pitch_scale = sample.pitch_scale
 	voice.global_position = bars[index].global_position
 	var strength := float(velocity) / 127.0 if stone.has_meta("midi_velocity") else clampf(speed / 9.0, 0.15, 1.0)
-	voice.volume_db = -12.0 + linear_to_db(strength)
+	voice.volume_db = -12.0 + linear_to_db(strength) + sample.gain_db
+	# Apply the same compensation to the spatial ceiling so it cannot undo the gain.
+	voice.max_db = 3.0 + sample.gain_db
 	voice.play()
 	flashes[index] = 0.22
 	struck.emit(index, FIRST_NOTE + index, speed)

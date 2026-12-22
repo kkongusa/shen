@@ -73,7 +73,18 @@ func select(bank: int, note: int, velocity: int) -> Dictionary:
 	var streams: Array[AudioStreamWAV] = best.streams
 	var stream := streams[int(best.next)]
 	best.next = (int(best.next) + 1) % streams.size()
-	return {"stream": stream, "pitch_scale": pow(2.0, float(note - int(best.root)) / 12.0), "root": int(best.root), "lovel": int(best.lovel), "hivel": int(best.hivel)}
+	var gain_db := 0.0
+	if BANK_IDS[bank] == "marimba":
+		# Match both banks' different velocity splits without changing their recordings.
+		if velocity <= 42:
+			gain_db = 18.0
+		elif velocity <= 63:
+			gain_db = 8.0
+		elif velocity <= 84:
+			gain_db = 22.0
+		else:
+			gain_db = 12.0
+	return {"stream": stream, "pitch_scale": pow(2.0, float(note - int(best.root)) / 12.0), "root": int(best.root), "lovel": int(best.lovel), "hivel": int(best.hivel), "gain_db": gain_db}
 
 
 func recorded_range(bank: int) -> Vector2i:

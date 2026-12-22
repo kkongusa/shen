@@ -49,6 +49,36 @@ func power_at(samples: PackedVector2Array, frequency: float) -> float:
 	return real_part * real_part + imaginary * imaginary
 
 
+func check_bank_loudness(instrument: Node, capture: AudioEffectCapture) -> void:
+	var energies: Array[float] = []
+	var previous_marimba_energy := 0.0
+	for velocity in [40, 60, 80, 110]:
+		energies.clear()
+		for bank in 2:
+			instrument.sound_bank = bank
+			var energy := 0.0
+			for note in [60, 67, 72, 79, 84, 91, 96]:
+				instrument.clear_hail()
+				impacts.clear()
+				capture.clear_buffer()
+				instrument._spawn_hail(note - instrument.FIRST_NOTE, 0.5, velocity)
+				await wait_hits(1)
+				check(impacts.size() == 1, "loudness measurement follows a real collision")
+				await ticks(30)
+				for sample in capture.get_buffer(capture.get_frames_available()):
+					energy += sample.length_squared()
+			energies.append(energy)
+		check(energies[0] > 0.000001 and energies[1] > 0.000001, "both banks produce measurable audio at MIDI velocity %d" % velocity)
+		if energies[0] > 0 and energies[1] > 0:
+			var difference := linear_to_db(sqrt(energies[1] / energies[0]))
+			print("Marimba/xylophone phrase level at velocity ", velocity, ": ", difference, " dB")
+			check(absf(difference) < 3.0, "marimba and xylophone phrase loudness is within 3 dB at MIDI velocity %d" % velocity)
+		check(energies[1] > previous_marimba_energy, "higher MIDI velocities still make marimba louder")
+		previous_marimba_energy = energies[1]
+	instrument.clear_hail()
+	impacts.clear()
+
+
 func save_frame(title: String) -> void:
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty():
@@ -184,6 +214,7 @@ func _run() -> void:
 		var neighbor := power_at(audio, frequency * pow(2.0, 1.0 / 12.0))
 		print("Sampled edge note ", sound_case[1], " bank ", sound_case[0], ": peak ", peak(audio), ", pitch/neighbor ", correct / maxf(neighbor, 0.000001))
 		check(peak(audio) > 0.0001 and correct > neighbor * 3.0, "collision audio plays the correct extended-range pitch for bank %d MIDI %d" % [sound_case[0], sound_case[1]])
+	await check_bank_loudness(instrument, capture)
 	instrument.sound_bank = 0
 	controls.sound.select(0)
 	instrument.clear_hail()
