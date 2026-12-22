@@ -48,6 +48,17 @@ rsync -a "$ocean/assets" "$runtime/"
 rsync -a "$imgui/addons/imgui-godot/" "$runtime/addons/imgui-godot/"
 rsync -a "$app/"*.gd "$app/"*.gdshader "$app/"*.glsl "$app/"*.tscn "$app/project.godot" "$runtime/"
 rsync -a "$app/tests/" "$runtime/tests/"
+mkdir -p "$runtime/island_assets/pirate" "$runtime/island_assets/village"
+for model in Environment_PalmTree_1 Environment_PalmTree_2 Environment_PalmTree_3 \
+    Environment_House1 Environment_House2 Environment_House3 \
+    Environment_Rock_1 Environment_Rock_2 Environment_Rock_3; do
+    rsync -a "$root/assets/quaternius/pirate-kit/models/$model.gltf" "$runtime/island_assets/pirate/"
+done
+for model in Prop_Vine1 Prop_Vine2 Prop_Vine4; do
+    rsync -a "$root/assets/quaternius/medieval-village-megakit/glTF/$model.gltf" \
+        "$root/assets/quaternius/medieval-village-megakit/glTF/$model.bin" "$runtime/island_assets/village/"
+done
+rsync -a "$root/assets/quaternius/medieval-village-megakit/glTF/T_VineLeaf_png.png" "$runtime/island_assets/village/"
 cp "$ocean/main.gd" "$runtime/main.gd"
 cp "$ocean/main.tscn" "$runtime/ocean_demo.tscn"
 cp "$ocean/LICENSE" "$runtime/OCEAN-LICENSE.txt"

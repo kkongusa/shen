@@ -273,6 +273,7 @@ func _update_recording_controls() -> void:
 	render_take.visible = offline
 	render_take.disabled = busy
 	$Controls/Panel/Layout/SettingsButtons/Import.disabled = take_capture.active
+	island_controls.update_controls(take_capture.active)
 	ripple_controls.update_controls()
 
 func _create_audio_bus(prefix: String) -> String:

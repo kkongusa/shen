@@ -175,6 +175,18 @@ func _validate(data: Dictionary, app: Node) -> String:
 			for field in ["sand_color", "grass_color", "rock_color"]:
 				if not island.has(field) or not _number_array(island[field], 3, 0.0, 1.0):
 					return "Missing or invalid island " + field
+		if island.has("population"):
+			if typeof(island.population) != TYPE_DICTIONARY:
+				return "Invalid island population."
+			var population: Dictionary = island.population
+			if not population.has("enabled") or typeof(population.enabled) != TYPE_BOOL:
+				return "Missing or invalid island population enabled."
+			error = _check_numbers(population, {"trees": [0.0, 200.0], "plants": [0.0, 200.0], "buildings": [0.0, 200.0]})
+			if not error.is_empty():
+				return "Island population " + error
+			error = _check_steps(population, {"trees": 10.0, "plants": 10.0, "buildings": 10.0})
+			if not error.is_empty():
+				return "Island population " + error
 	elif float(data.version) == 2.0:
 		return "Missing or invalid section: island"
 	if data.has("flight"):

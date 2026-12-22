@@ -1,8 +1,9 @@
 # Asset library
 
-Third-party assets are organized by creator and pack. These are source assets:
-they are not yet copied into the generated Godot project or placed in the scene.
-When using a model, include its referenced buffers and textures.
+Third-party assets are organized by creator and pack. The build copies the
+selected palms, huts, rocks and vines used by island generation into the
+generated Godot project. When using another model, include its referenced
+buffers and textures as well.
 
 ## Quaternius
 

@@ -94,6 +94,7 @@ func _run() -> void:
 	scene._play()
 	scene._start_take(take_path)
 	check(capture.active and scene.record_start.disabled and not scene.record_stop.disabled and scene.preview_pause.disabled, "take starts through application controls and prevents pausing")
+	check(scene.island_controls.get_node("Parameters/Generate").disabled and scene.island_controls.get_node("Parameters/Randomize").disabled, "capturing a take prevents population regeneration")
 	if not capture.active:
 		quit(1)
 		return
@@ -115,6 +116,7 @@ func _run() -> void:
 		return
 	check(take.data.samples.size() > 2, "take captures multiple camera samples")
 	check(is_equal_approx(take.data.settings.island.width_scale, 1.4) and is_equal_approx(take.data.settings.island.fine_detail, 0.8) and is_equal_approx(take.data.settings.island.surface_detail, 0.5), "take captures island detail and appearance for offline rendering")
+	check(take.data.settings.island.population == scene.island_controls.settings_snapshot().population, "take captures island population settings")
 	check(take.data.settings.island.grass_color == [0.0, 1.0, 0.0], "take captures the island color")
 	take.apply_at(float(take.data.duration) / 2.0, scene)
 	check(camera.global_position.x > origin.x + 5.0, "camera samples interpolate")

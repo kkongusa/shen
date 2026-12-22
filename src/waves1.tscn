@@ -1,4 +1,4 @@
-[gd_scene load_steps=14 format=3]
+[gd_scene load_steps=15 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -13,6 +13,7 @@
 [ext_resource type="Script" path="res://flight_controls.gd" id="11"]
 [ext_resource type="Script" path="res://ripples.gd" id="12"]
 [ext_resource type="Script" path="res://ripple_controls.gd" id="13"]
+[ext_resource type="Script" path="res://island_population.gd" id="14"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -22,6 +23,9 @@ script = ExtResource("2")
 [node name="Island" type="MeshInstance3D" parent="."]
 position = Vector3(-35, 0, 120)
 script = ExtResource("4")
+
+[node name="Population" type="Node3D" parent="Island"]
+script = ExtResource("14")
 
 [node name="Shoreline" type="Node" parent="."]
 script = ExtResource("9")
@@ -514,14 +518,14 @@ value = 38.0
 
 [node name="Advanced" type="AcceptDialog" parent="Controls/Panel/Layout/IslandControls"]
 title = "Island detail and appearance"
-size = Vector2i(440, 260)
+size = Vector2i(500, 360)
 ok_button_text = "Close"
 
 [node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced"]
 offset_left = 8.0
 offset_top = 8.0
-offset_right = 432.0
-offset_bottom = 210.0
+offset_right = 492.0
+offset_bottom = 310.0
 
 [node name="Resolution" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
 layout_mode = 2
@@ -646,6 +650,49 @@ text = "Rock"
 custom_minimum_size = Vector2(50, 28)
 layout_mode = 2
 edit_alpha = false
+
+[node name="Populate" type="CheckBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+button_pressed = true
+text = "Populate island with assets"
+tooltip_text = "Apply population changes with Generate island."
+
+[node name="Population" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+
+[node name="TreesLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Population"]
+layout_mode = 2
+text = "Palms %"
+
+[node name="Trees" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Population"]
+custom_minimum_size = Vector2(75, 0)
+layout_mode = 2
+max_value = 200.0
+step = 10.0
+value = 100.0
+
+[node name="PlantsLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Population"]
+layout_mode = 2
+text = "Plants %"
+
+[node name="Plants" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Population"]
+custom_minimum_size = Vector2(75, 0)
+layout_mode = 2
+max_value = 200.0
+step = 10.0
+value = 100.0
+tooltip_text = "Controls ground foliage and rocks."
+
+[node name="BuildingsLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Population"]
+layout_mode = 2
+text = "Huts %"
+
+[node name="Buildings" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Population"]
+custom_minimum_size = Vector2(75, 0)
+layout_mode = 2
+max_value = 200.0
+step = 10.0
+value = 100.0
 
 [node name="Generate" type="Button" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
 layout_mode = 2

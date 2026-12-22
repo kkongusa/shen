@@ -21,6 +21,10 @@ var length_scale := 1.0
 var coastline := 1.0
 var roughness := 1.0
 var fine_detail := 0.0
+var populate_enabled := true
+var tree_density := 100.0
+var plant_density := 100.0
+var building_density := 100.0
 var height_texture: ImageTexture
 var terrain_extent := Vector2.ZERO
 
@@ -104,4 +108,5 @@ func generate(new_seed: int, new_radius: float, new_height: float) -> void:
 	terrain_extent = Vector2(extent_x, extent_z)
 	var height_image := Image.create_from_data(side, side, false, Image.FORMAT_RF, heights.to_byte_array())
 	height_texture = ImageTexture.create_from_image(height_image)
+	$Population.rebuild(self, heights)
 	terrain_changed.emit()

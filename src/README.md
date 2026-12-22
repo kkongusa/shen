@@ -145,14 +145,26 @@ Open **Details...** for:
   rock colors can be edited independently. These appearance changes update
   immediately; mesh and shape changes apply when you click **Generate island**
   or the main **Generate** button. Changes affect the preview.
+- **Populate island with assets** adds stylized palms, ground foliage, rocks and
+  huts. Adjust the **Palms**, **Plants**, and **Huts** percentages independently
+  from 0 to 200, then generate the island. Plants also controls rocks. Population
+  scales with island area and is capped at 500 palms, 800 foliage objects, 160
+  rocks and 30 huts. Placement is deterministic for the same seed and settings.
+  Objects avoid water and steep ground; huts also need sufficiently level space,
+  so actual counts can be lower on small or steep islands. Disable population
+  and generate to remove the objects.
 
 The shoreline uses a terrain height map to reduce wave displacement in shallow
 water, hide water below the ground, add foam, and darken wet sand. These are
 visual approximations; waves do not yet refract or wrap around the island.
-The camera does not collide with the island. Surface detail is procedural
-color variation, not individual rocks, trees, or other objects. High resolutions
-can stall the preview while generating. The generator and controls live in the
-application, not the original ocean checkout.
+The camera does not collide with the island or its objects. Placement is a
+visual approximation and does not flatten the terrain; large waves can wash
+over beach objects. More objects can reduce preview and recording performance.
+High resolutions can stall the preview while generating. The generator and
+controls live in the application, not the original ocean checkout.
+Population settings are saved with settings and offline takes; older files
+without them retain an unpopulated island. Island regeneration is disabled
+while an offline take is being captured.
 
 ### Automatic island flight
 
