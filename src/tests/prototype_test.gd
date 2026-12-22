@@ -272,6 +272,10 @@ func run() -> void:
 	scene._apply_energy()
 	check(is_equal_approx(scene.ocean.get_node("Water").parameters[0].displacement_scale, baseline * 6.0), "strength controls peak wave height")
 	check(scene.ocean.get_node("Water").parameters[0].foam_amount <= 10.0, "foam remains within its supported range")
+	scene.strength_slider.value = 20.0
+	scene._apply_energy()
+	check(is_equal_approx(scene.strength_slider.value, 20.0) and is_equal_approx(scene.ocean.get_node("Water").parameters[0].displacement_scale, baseline * 21.0), "maximum strength applies a 21x musical boost")
+	check(is_equal_approx(scene.ocean.get_node("Water").parameters[0].foam_amount, 10.0), "foam remains capped at maximum strength")
 	scene.strength_slider.value = 0.8
 	scene._reset()
 	scene._play()
@@ -407,7 +411,7 @@ func run() -> void:
 	scene.mode_selector.select(scene.Mode.AUDIO)
 	scene._set_mode(scene.Mode.AUDIO)
 	scene.smoothing_slider.value = 3.2
-	scene.strength_slider.value = 1.7
+	scene.strength_slider.value = 20.0
 	scene.ambient_volume_slider.value = 0.33
 	scene.music_volume_slider.value = 0.62
 	mood.blend_slider.value = 0.37
@@ -443,6 +447,9 @@ func run() -> void:
 	scene._export_settings(settings_path)
 	check(scene.status.text.begins_with("Settings exported:"), "settings export succeeds")
 	var settings_data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(settings_path))
+	var excessive_strength: Dictionary = settings_data.duplicate(true)
+	excessive_strength.playback.strength = 20.1
+	check(not scene.SettingsFile.new()._validate(excessive_strength, scene).is_empty(), "wave strength above 20 is rejected")
 	var large_settings := settings_data.duplicate(true)
 	for resolution in island.RESOLUTIONS:
 		for value in [resolution, float(resolution)]:
@@ -455,6 +462,7 @@ func run() -> void:
 	check(is_equal_approx(settings_data.ocean.cascades[0].displacement_scale, 0.7) and is_equal_approx(settings_data.ocean.cascades[0].foam_amount, 2.3), "export during playback saves baselines, not transient wave values")
 	scene._stop()
 	scene.smoothing_slider.value = 1.0
+	scene.strength_slider.value = 0.8
 	scene.ambient_volume_slider.value = 0.0
 	mood.blend_slider.value = 0.0
 	island_controls.enabled.button_pressed = true
@@ -473,7 +481,7 @@ func run() -> void:
 	check(scene.status.text.begins_with("Settings imported:"), "settings import succeeds")
 	check(not scene.music.playing and scene.mode == scene.Mode.AUDIO and scene.mode_selector.selected == scene.Mode.AUDIO, "import stops playback and restores the mode")
 	check(scene.midi_path == settings_data.playback.midi_path and scene.audio_path == settings_data.playback.audio_path and scene.music.stream != null, "import reloads selected MIDI and WAV")
-	check(is_equal_approx(scene.smoothing_slider.value, 3.2) and is_equal_approx(scene.strength_slider.value, 1.7), "import restores music response controls")
+	check(is_equal_approx(scene.smoothing_slider.value, 3.2) and is_equal_approx(scene.strength_slider.value, 20.0), "import restores music response controls at maximum strength")
 	check(is_equal_approx(db_to_linear(AudioServer.get_bus_volume_db(ambient_index)), 0.33) and is_equal_approx(db_to_linear(AudioServer.get_bus_volume_db(music_index)), 0.62), "import restores independent audio levels")
 	check(mood.world.environment == mood.blend_environment and is_equal_approx(mood.blend_slider.value, 0.37) and mood.blend_value.text == "Custom" and mood.sun.light_color.is_equal_approx(custom_sun), "import restores a blend with custom sunlight")
 	check(not island.visible and not island_controls.enabled.button_pressed and island.island_seed == 731 and is_equal_approx(island.radius, 65.0) and is_equal_approx(island.peak_height, 44.0), "import restores island settings and visibility")

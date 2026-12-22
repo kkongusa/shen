@@ -64,8 +64,9 @@ Zero follows notes or loudness immediately. This is a time constant: after a con
 change, the response covers about 63% of the difference in the selected time.
 
 **Wave strength** controls the maximum extra wave height: 0 disables the musical
-effect, 0.8 allows up to 1.8 times the baseline displacement, and 5 allows up to
-6 times. Strong settings are artistic exaggeration, not a physical tsunami model.
+effect, 0.8 allows up to 1.8 times the baseline displacement, and the maximum of
+20 allows up to 21 times. Strong settings are artistic exaggeration, not a physical
+tsunami model.
 Foam is capped at 10. Adjust both controls during playback; long smoothing can make
 the waves lag behind fast passages. WAV mode reacts to recorded loudness, so a heavily
 compressed recording may show less contrast between mellow and loud sections.

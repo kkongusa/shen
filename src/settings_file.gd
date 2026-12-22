@@ -108,7 +108,7 @@ func _validate(data: Dictionary, app: Node) -> String:
 			return "Missing or invalid section: " + section
 	var playback: Dictionary = data.playback
 	var error := _check_numbers(playback, {
-		"mode": [0.0, 1.0], "smoothing": [0.0, 15.0], "strength": [0.0, 5.0],
+		"mode": [0.0, 1.0], "smoothing": [0.0, 15.0], "strength": [0.0, 20.0],
 		"ambient_volume": [0.0, 1.0], "music_volume": [0.0, 1.0],
 	})
 	if not error.is_empty():
