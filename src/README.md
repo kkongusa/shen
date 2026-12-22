@@ -105,9 +105,13 @@ and generates it. Fly the camera closer to explore.
 
 Open **Details...** for:
 
-- **Mesh resolution:** 128, 256, 512, or 1024 cells per side. Higher resolutions
-  reveal smaller terrain features but take substantially more CPU time and memory:
-  1024 uses over one million vertices and two million triangles.
+- **Mesh resolution:** 128 through 8192 cells per side, in powers of two. Higher
+  resolutions reveal smaller terrain features but use substantially more time and
+  memory. On the development machine, 8192 generated 134 million triangles, took
+  about 57 seconds to generate, reached about 11 GiB of Godot-tracked peak memory,
+  and previewed at about 6 fps at 1152×648. Use 8192 primarily for offline work;
+  start with 1024 or 2048 for an interactive preview. Actual results vary by machine
+  and scene, and offline rendering runs in a separate process with additional memory.
 - **Width and length scale:** stretch the island independently along each axis.
   **Coastline** controls shoreline irregularity; **Roughness** changes broad
   height variation; **Terrain detail** adds smaller elevation features.
@@ -220,15 +224,16 @@ encoder finish. An existing output is replaced only after a successful export.
 #### Diagnosing offline exports
 
 Enable **Debug logging** in the offline rendering options before choosing the MP4
-destination. A uniquely named `.jsonl` log is written beside that destination; its
-filename also appears in the recording status. It remains available after success,
-failure, or cancellation. Debugging applies to new exports only; restart an already
-running export to enable it.
+destination. Two uniquely named `.jsonl` logs are written beside that destination;
+their filenames also appear in the recording status. They remain available after
+success, failure, or cancellation. Debugging applies to new exports only; restart
+an already running export to enable it.
 
 The log records the selected settings, GPU and FFmpeg information, and a timestamped
 `begin`/`end` pair for each frame stage, including wave updates, waiting for the
-draw, GPU readback, image conversion and writing to FFmpeg. Frame numbers start at
-zero, and end records include elapsed time in milliseconds. If a render stops
+draw, GPU readback, image conversion and writing to FFmpeg. Draw-wait records also
+include window and viewport state, frame count and GPU memory counters. Frame numbers
+start at zero, and end records include elapsed time in milliseconds. If a render stops
 progressing, the final `begin`
 without a matching `end` identifies the stage that was in progress; it does not
 by itself prove which component caused the delay. For example:
@@ -237,8 +242,16 @@ by itself prove which component caused the delay. For example:
 tail -f /path/to/your-output.mp4.debug-*.jsonl
 ```
 
+The separate `.watchdog.jsonl` log is written by a headless monitor, independently
+of the renderer and preview. It records the last worker event and time without
+trace changes every five seconds. During a prolonged stall it also records Linux
+process and thread states, CPU times, memory and wait channels using `ps`; failures
+to obtain those details are recorded. The monitor exits when the job finishes or
+the application exits. If it cannot start or stops unexpectedly, the status reports
+that diagnostic failure.
+
 Debug logs add per-frame disk writes and may slow rendering. They include local
-file paths and FFmpeg arguments; review them before sharing.
+file paths, FFmpeg arguments and process information; review them before sharing.
 
 On Linux, if Godot crashes with an X11/XCB assertion, a Wayland session may avoid
 that display path. For example, with the Flatpak build:

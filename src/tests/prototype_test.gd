@@ -96,6 +96,8 @@ func run() -> void:
 	check(water.time > paused_time, "wave simulation advances again after resuming")
 	var island = scene.get_node("Island")
 	var island_controls = scene.island_controls
+	for resolution in [2048, 4096, 8192]:
+		check(island_controls.resolution_input.get_item_index(resolution) >= 0, "island resolution %d is selectable" % resolution)
 	var initial_vertices: PackedVector3Array = island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	check(island.visible and initial_vertices.size() > 0, "a generated island is visible at startup")
 	check(initial_vertices[0].y < 0.0 and island.mesh.get_aabb().end.y > 0.0, "island extends above and below sea level")
@@ -396,6 +398,15 @@ func run() -> void:
 	scene._export_settings(settings_path)
 	check(scene.status.text.begins_with("Settings exported:"), "settings export succeeds")
 	var settings_data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(settings_path))
+	var large_settings := settings_data.duplicate(true)
+	for resolution in island.RESOLUTIONS:
+		for value in [resolution, float(resolution)]:
+			large_settings.island.resolution = value
+			check(scene.SettingsFile.new()._validate(large_settings, scene).is_empty(), "island resolution %s is accepted in settings" % value)
+	large_settings.island.resolution = 2048.5
+	check(not scene.SettingsFile.new()._validate(large_settings, scene).is_empty(), "fractional island resolution is rejected")
+	large_settings.island.resolution = 16384
+	check(not scene.SettingsFile.new()._validate(large_settings, scene).is_empty(), "island resolution above the maximum is rejected")
 	check(is_equal_approx(settings_data.ocean.cascades[0].displacement_scale, 0.7) and is_equal_approx(settings_data.ocean.cascades[0].foam_amount, 2.3), "export during playback saves baselines, not transient wave values")
 	scene._stop()
 	scene.smoothing_slider.value = 1.0

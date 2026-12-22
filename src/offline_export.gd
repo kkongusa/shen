@@ -11,6 +11,8 @@ var job: Dictionary
 var job_path := ""
 var last_progress := ""
 var last_check_usec := 0
+var watchdog_pid := -1
+var watchdog_error := ""
 
 
 func start(take_path: String, output: String, width: int, height: int, fps: int, scene: Node, debug_enabled: bool = false) -> String:
@@ -67,8 +69,9 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 		"result": prefix + ".result",
 		"cancel": prefix + ".cancel",
 		"debug_log": output.get_base_dir().path_join("%s.debug-%s.jsonl" % [output.get_file(), token]) if debug_enabled else "",
+		"watchdog_log": output.get_base_dir().path_join("%s.debug-%s.watchdog.jsonl" % [output.get_file(), token]) if debug_enabled else "",
 	}
-	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.debug_log]:
+	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.debug_log, job.watchdog_log]:
 		if not path.is_empty() and FileAccess.file_exists(path):
 			return "Temporary export file already exists; try again."
 	var probe := FileAccess.open(job.temporary_output, FileAccess.WRITE)
@@ -93,6 +96,10 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 			log.close()
 			return "Cannot write debug log: " + job.debug_log
 		log.close()
+		var watchdog_log := FileAccess.open(job.watchdog_log, FileAccess.WRITE)
+		if watchdog_log == null:
+			return "Cannot create watchdog log: " + error_string(FileAccess.get_open_error()) + _debug_suffix()
+		watchdog_log.close()
 	var file := FileAccess.open(job_path, FileAccess.WRITE)
 	if file == null:
 		return "Cannot create export job: " + error_string(FileAccess.get_open_error()) + _debug_suffix()
@@ -113,11 +120,22 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 	pid = OS.create_process(OS.get_executable_path(), worker_arguments)
 	if pid < 0:
 		return "Cannot start offline renderer." + _cleanup() + _debug_suffix()
+	watchdog_pid = -1
+	watchdog_error = ""
+	if debug_enabled:
+		var watchdog_arguments := PackedStringArray([
+			"--headless", "--path", ProjectSettings.globalize_path("res://"),
+			"--script", "res://offline_watchdog.gd", "--",
+			job.watchdog_log, job.debug_log, job_path, str(pid), str(OS.get_process_id()),
+		])
+		watchdog_pid = OS.create_process(OS.get_executable_path(), watchdog_arguments)
+		if watchdog_pid < 0:
+			watchdog_error = "Debug watchdog could not start."
 	active = true
 	cancelling = false
 	last_progress = ""
 	last_check_usec = 0
-	_emit_status("Starting offline export...")
+	_emit_status("Starting offline export..." + (" " + watchdog_error if not watchdog_error.is_empty() else ""))
 	return ""
 
 
@@ -131,6 +149,11 @@ func _process(_delta: float) -> void:
 	if not OS.is_process_running(pid):
 		_complete()
 		return
+	if watchdog_pid > 0 and not OS.is_process_running(watchdog_pid):
+		var code := OS.get_process_exit_code(watchdog_pid)
+		watchdog_pid = -1
+		watchdog_error = "Debug watchdog stopped unexpectedly (%d)." % code
+		_emit_status(watchdog_error)
 	if not cancelling and FileAccess.file_exists(job.progress):
 		var text := FileAccess.get_file_as_string(job.progress)
 		if not text.is_empty() and text != last_progress:
@@ -175,14 +198,15 @@ func _complete() -> void:
 	cancelling = false
 	pid = -1
 	if error.is_empty():
-		_emit_status("Saved %s" % job.output.get_file())
+		_emit_status("Saved %s%s" % [job.output.get_file(), " " + watchdog_error if not watchdog_error.is_empty() else ""])
 	else:
-		_emit_status("Offline export failed: " + error)
+		_emit_status("Offline export failed: " + error + (" " + watchdog_error if not watchdog_error.is_empty() else ""))
 
 
 func _debug_suffix() -> String:
 	var path: String = job.get("debug_log", "")
-	return " (debug log: %s)" % path.get_file() if not path.is_empty() else ""
+	var watchdog: String = job.get("watchdog_log", "")
+	return " (debug logs: %s, %s)" % [path.get_file(), watchdog.get_file()] if not path.is_empty() else ""
 
 
 func _emit_status(message: String) -> void:

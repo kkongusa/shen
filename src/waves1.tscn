@@ -351,7 +351,7 @@ text = "Mesh resolution"
 
 [node name="Value" type="OptionButton" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Resolution"]
 layout_mode = 2
-tooltip_text = "Higher resolutions add vertices and can take considerably more time and memory."
+tooltip_text = "High resolutions can take substantial time and memory. 8192 × 8192 is intended for offline work and can make the preview very slow."
 
 [node name="Shape" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
 layout_mode = 2

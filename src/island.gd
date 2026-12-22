@@ -3,6 +3,7 @@ extends MeshInstance3D
 signal terrain_changed
 
 const DEFAULT_RESOLUTION := 128
+const RESOLUTIONS := [128, 256, 512, 1024, 2048, 4096, 8192]
 const EDGE_DEPTH := 8.0
 const DEFAULT_SEED := 42
 const DEFAULT_RADIUS := 55.0

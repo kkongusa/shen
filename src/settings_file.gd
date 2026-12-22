@@ -3,6 +3,7 @@ extends RefCounted
 const MidiFile = preload("res://midi_file.gd")
 const WavFile = preload("res://wav_file.gd")
 const AudioLevel = preload("res://audio_level.gd")
+const Island = preload("res://island.gd")
 const MAX_FILE_SIZE := 1024 * 1024
 const CASCADE_FIELDS := ["displacement_scale", "normal_scale", "wind_speed", "wind_direction", "fetch_length", "swell", "spread", "detail", "whitecap", "foam_amount"]
 const ISLAND_DETAIL_FIELDS := ["resolution", "width_scale", "length_scale", "coastline", "roughness", "fine_detail", "surface_detail", "sand_color", "grass_color", "rock_color"]
@@ -156,13 +157,13 @@ func _validate(data: Dictionary, app: Node) -> String:
 				break
 		if has_detail:
 			error = _check_numbers(island, {
-				"resolution": [128.0, 1024.0], "width_scale": [0.5, 2.0], "length_scale": [0.5, 2.0],
+				"resolution": [float(Island.RESOLUTIONS.front()), float(Island.RESOLUTIONS.back())], "width_scale": [0.5, 2.0], "length_scale": [0.5, 2.0],
 				"coastline": [0.0, 2.0], "roughness": [0.0, 2.0], "fine_detail": [0.0, 2.0],
 				"surface_detail": [0.0, 1.0],
 			})
 			if not error.is_empty():
 				return "Island " + error
-			if float(island.resolution) not in [128.0, 256.0, 512.0, 1024.0]:
+			if float(island.resolution) != float(int(island.resolution)) or int(island.resolution) not in Island.RESOLUTIONS:
 				return "Invalid island resolution."
 			error = _check_steps(island, {
 				"width_scale": 0.05, "length_scale": 0.05, "coastline": 0.05,

@@ -23,7 +23,7 @@ func _ready() -> void:
 	seed_input.value = island.island_seed
 	radius_input.value = island.radius
 	height_input.value = island.peak_height
-	for value in [128, 256, 512, 1024]:
+	for value in island.RESOLUTIONS:
 		resolution_input.add_item("%d × %d" % [value, value], value)
 	resolution_input.select(resolution_input.get_item_index(island.resolution))
 	width_input.value = island.width_scale

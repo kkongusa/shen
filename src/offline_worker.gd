@@ -45,6 +45,9 @@ func _run() -> void:
 		if not _trace("worker_start", "", -1, {
 			"runtime_pid": OS.get_process_id(), "godot": Engine.get_version_info().string,
 			"gpu": RenderingServer.get_video_adapter_name(), "display_driver": DisplayServer.get_name(),
+			"gpu_vendor": RenderingServer.get_video_adapter_vendor(),
+			"gpu_api": RenderingServer.get_video_adapter_api_version(),
+			"gpu_driver": Array(OS.get_video_adapter_driver_info()),
 		}):
 			_finish()
 			return
@@ -68,10 +71,16 @@ func _run() -> void:
 	if not failure.is_empty():
 		_finish()
 		return
-	if not _begin("setup_scene"):
+	if not _begin("apply_settings"):
 		_finish()
 		return
 	SettingsFile.new()._apply(scene, take.data.settings, {}, {})
+	if not _end("apply_settings", -1, {"island_resolution": scene.get_node("Island").resolution}):
+		_finish()
+		return
+	if not _begin("setup_scene"):
+		_finish()
+		return
 	var water = scene.ocean.get_node("Water")
 	water.set_process(false)
 	water.wave_generator.set_process(false)
@@ -92,7 +101,9 @@ func _run() -> void:
 	root.disable_3d = true
 	if not _end("setup_scene", -1, {
 		"wave_resolution": water.map_size, "mesh_quality": water.mesh_quality,
-		"cascades": water.parameters.size(),
+		"cascades": water.parameters.size(), "root_3d_disabled": root.disable_3d,
+		"viewport_width": viewport.size.x, "viewport_height": viewport.size.y,
+		"viewport_update_mode": viewport.render_target_update_mode,
 	}):
 		_finish()
 		return
@@ -171,7 +182,28 @@ func _run() -> void:
 		camera.v_offset = source.v_offset
 		if not _end("update_camera", index):
 			break
-		if not _begin("wait_frame_draw", index):
+		var draw_state := {}
+		if trace_file != null:
+			if not _begin("draw_diagnostics", index):
+				break
+			draw_state = {
+				"frames_drawn": Engine.get_frames_drawn(),
+				"window_mode": DisplayServer.window_get_mode(),
+				"window_focused": DisplayServer.window_is_focused(),
+				"window_can_draw": DisplayServer.window_can_draw(),
+				"vsync_mode": DisplayServer.window_get_vsync_mode(),
+				"root_width": root.size.x, "root_height": root.size.y,
+				"viewport_width": viewport.size.x, "viewport_height": viewport.size.y,
+				"viewport_update_mode": viewport.render_target_update_mode,
+				"previous_frame_primitives": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
+				"previous_frame_draw_calls": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+				"gpu_texture_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED),
+				"gpu_buffer_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED),
+				"gpu_total_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
+			}
+			if not _end("draw_diagnostics", index, draw_state):
+				break
+		if not _begin("wait_frame_draw", index, draw_state):
 			break
 		await RenderingServer.frame_post_draw
 		if not _end("wait_frame_draw", index):
@@ -194,7 +226,7 @@ func _run() -> void:
 		var frame_data := image.get_data()
 		if not _end("copy_frame_bytes", index, {"bytes": frame_data.size()}):
 			break
-		if not _begin("write_ffmpeg_pipe", index):
+		if not _begin("write_ffmpeg_pipe", index, {"bytes": frame_data.size()}):
 			break
 		process.stdio.store_buffer(frame_data)
 		if not _end("write_ffmpeg_pipe", index):
@@ -263,6 +295,8 @@ func _trace(event: String, phase: String, frame: int, details: Dictionary = {}) 
 		entry["phase"] = phase
 	if frame >= 0:
 		entry["frame"] = frame
+	if not process.is_empty():
+		entry["encoder_pid"] = process.get("pid", -1)
 	entry.merge(details, true)
 	var line := JSON.stringify(entry) + "\n"
 	var position := trace_file.get_position()
@@ -278,10 +312,10 @@ func _trace(event: String, phase: String, frame: int, details: Dictionary = {}) 
 	return true
 
 
-func _begin(phase: String, frame: int = -1) -> bool:
+func _begin(phase: String, frame: int = -1, details: Dictionary = {}) -> bool:
 	if trace_file != null:
 		stage_start_usec = Time.get_ticks_usec()
-	return _trace("begin", phase, frame)
+	return _trace("begin", phase, frame, details)
 
 
 func _end(phase: String, frame: int = -1, details: Dictionary = {}) -> bool:

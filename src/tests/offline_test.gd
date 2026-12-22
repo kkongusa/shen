@@ -37,6 +37,44 @@ func _run() -> void:
 	var short_take_path := prefix + "-short.json"
 	var normal_output := prefix + "-normal.mp4"
 	var cancelled_debug_path := ""
+	var cancelled_watchdog_path := ""
+	var fake_trace_path := prefix + "-watchdog-trace.jsonl"
+	var fake_job_path := prefix + "-watchdog-job.json"
+	var fake_watchdog_path := prefix + "-watchdog.jsonl"
+	var fake_trace := FileAccess.open(fake_trace_path, FileAccess.WRITE)
+	fake_trace.store_line(JSON.stringify({"event": "begin", "phase": "wait_frame_draw", "frame": 69, "encoder_pid": OS.get_process_id()}))
+	fake_trace.close()
+	var fake_job := FileAccess.open(fake_job_path, FileAccess.WRITE)
+	fake_job.store_string("{}")
+	fake_job.close()
+	var fake_watchdog := FileAccess.open(fake_watchdog_path, FileAccess.WRITE)
+	fake_watchdog.close()
+	var watchdog_args := PackedStringArray([
+		"--headless", "--path", ProjectSettings.globalize_path("res://"),
+		"--script", "res://offline_watchdog.gd", "--", fake_watchdog_path,
+		fake_trace_path, fake_job_path, str(OS.get_process_id()), str(OS.get_process_id()),
+	])
+	var watchdog_pid := OS.create_process(OS.get_executable_path(), watchdog_args)
+	check(watchdog_pid > 0, "independent watchdog starts")
+	if watchdog_pid > 0:
+		await create_timer(16.0).timeout
+		DirAccess.remove_absolute(fake_job_path)
+		var watchdog_deadline := Time.get_ticks_msec() + 10000
+		while OS.is_process_running(watchdog_pid) and Time.get_ticks_msec() < watchdog_deadline:
+			await process_frame
+		check(not OS.is_process_running(watchdog_pid), "watchdog exits after the job is removed")
+		var saw_stall := false
+		var saw_finish := false
+		for line in FileAccess.get_file_as_string(fake_watchdog_path).split("\n", false):
+			var entry: Variant = JSON.parse_string(line)
+			if typeof(entry) == TYPE_DICTIONARY:
+				if entry.get("event") == "heartbeat" and entry.get("trace_idle_ms", 0.0) >= 10000.0:
+					var last: Dictionary = entry.get("last_worker_event", {})
+					if last.get("phase") == "wait_frame_draw" and last.get("frame") == 69 and entry.get("encoder_pid") == OS.get_process_id() and entry.get("process_snapshot_exit_code", -1) == 0 and not str(entry.get("process_snapshot", "")).is_empty():
+						saw_stall = true
+				if entry.get("event") == "watchdog_finish":
+					saw_finish = true
+		check(saw_stall and saw_finish, "watchdog records an unchanged draw wait, thread snapshot and shutdown")
 	var effect_count := AudioServer.get_bus_effect_count(0)
 	scene.record_mode.select(1)
 	scene.record_mode.item_selected.emit(1)
@@ -98,20 +136,30 @@ func _run() -> void:
 	scene._start_offline_export(output)
 	check(exporter.active and scene.record_mode.disabled and not scene.record_stop.disabled and not scene.preview_pause.disabled, "offline render and controls work with the preview paused")
 	var debug_path: String = exporter.job.get("debug_log", "")
+	var watchdog_path: String = exporter.job.get("watchdog_log", "")
 	check(not debug_path.is_empty() and FileAccess.file_exists(debug_path), "debug log is created before rendering")
+	check(not watchdog_path.is_empty() and FileAccess.file_exists(watchdog_path), "independent watchdog log is created before rendering")
+	var actual_watchdog_pid: int = exporter.watchdog_pid
 	if exporter.active:
 		var deadline := Time.get_ticks_msec() + 180000
 		while exporter.active and Time.get_ticks_msec() < deadline:
 			await process_frame
 		check(not exporter.active, "offline export finishes")
-		check(last_status[0].begins_with("Saved "), "offline export succeeds: " + last_status[0])
+		check(last_status[0].begins_with("Saved ") and not last_status[0].contains("watchdog stopped"), "offline export succeeds with a working watchdog: " + last_status[0])
 		check(FileAccess.file_exists(output), "offline MP4 exists")
 		check(last_status[0].contains(debug_path.get_file()), "export status identifies the retained debug log")
+		var watchdog_deadline := Time.get_ticks_msec() + 10000
+		while actual_watchdog_pid > 0 and OS.is_process_running(actual_watchdog_pid) and Time.get_ticks_msec() < watchdog_deadline:
+			await process_frame
+		check(actual_watchdog_pid > 0 and not OS.is_process_running(actual_watchdog_pid), "export watchdog exits after completion")
+		var watchdog_content := FileAccess.get_file_as_string(watchdog_path)
+		check(watchdog_content.contains("watchdog_start") and watchdog_content.contains("heartbeat") and watchdog_content.contains("watchdog_finish"), "export retains watchdog lifecycle and heartbeat")
 		var stages := {}
 		var start_seen := false
 		var finish_seen := false
 		var entries_valid := true
 		var worker_display := ""
+		var draw_details := false
 		for line in FileAccess.get_file_as_string(debug_path).split("\n", false):
 			var entry: Variant = JSON.parse_string(line)
 			if typeof(entry) != TYPE_DICTIONARY:
@@ -129,7 +177,10 @@ func _run() -> void:
 				stages[key] = true
 				if entry.event == "end" and (not entry.has("duration_ms") or float(entry.duration_ms) < 0.0):
 					entries_valid = false
+				if entry.event == "begin" and phase == "wait_frame_draw":
+					draw_details = entry.has("frames_drawn") and entry.has("window_mode") and entry.has("window_can_draw") and entry.has("viewport_update_mode") and entry.has("gpu_buffer_bytes") and entry.has("encoder_pid")
 		check(entries_valid and start_seen and finish_seen, "debug log is valid JSONL with export metadata and outcome")
+		check(draw_details, "draw wait includes window, viewport and GPU memory diagnostics")
 		if DisplayServer.get_name().to_lower() == "wayland":
 			check(worker_display == "wayland", "offline worker uses the preview's Wayland display driver")
 		for phase in ["apply_take", "schedule_waves", "update_cascades", "update_camera", "wait_frame_draw", "gpu_readback", "convert_image", "copy_frame_bytes", "write_ffmpeg_pipe", "wait_process_frame"]:
@@ -204,6 +255,7 @@ func _run() -> void:
 		check(error.is_empty(), "cancellation test starts: " + error)
 		if error.is_empty():
 			cancelled_debug_path = exporter.job.debug_log
+			cancelled_watchdog_path = exporter.job.watchdog_log
 			exporter.cancel()
 			deadline = Time.get_ticks_msec() + 180000
 			while exporter.active and Time.get_ticks_msec() < deadline:
@@ -222,7 +274,7 @@ func _run() -> void:
 		error = exporter.start(short_take_path, normal_output, 320, 180, 10, scene)
 		check(error.is_empty(), "non-debug export starts: " + error)
 		if error.is_empty():
-			check(exporter.job.debug_log.is_empty(), "non-debug export does not create a debug log")
+			check(exporter.job.debug_log.is_empty() and exporter.job.watchdog_log.is_empty(), "non-debug export does not create debug logs")
 			deadline = Time.get_ticks_msec() + 180000
 			while exporter.active and Time.get_ticks_msec() < deadline:
 				await process_frame
@@ -230,7 +282,7 @@ func _run() -> void:
 	scene.preview_pause.pressed.emit()
 	check(not scene.preview_paused and not root.disable_3d, "preview can resume after offline exports")
 	if failures == 0:
-		for path in [take_path, take.audio_path, output, first_path, last_path, decoded_audio_path, invalid_path, cancelled_output, debug_path, cancelled_debug_path, short_take_path, normal_output]:
+		for path in [take_path, take.audio_path, output, first_path, last_path, decoded_audio_path, invalid_path, cancelled_output, debug_path, watchdog_path, cancelled_debug_path, cancelled_watchdog_path, fake_trace_path, fake_job_path, fake_watchdog_path, short_take_path, normal_output]:
 			if not path.is_empty() and FileAccess.file_exists(path):
 				DirAccess.remove_absolute(path)
 	else:
