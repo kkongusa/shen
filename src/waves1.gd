@@ -352,12 +352,16 @@ func _play() -> void:
 	if mode == Mode.MIDI and midi_path.is_empty():
 		status.text = "Choose a MIDI file and its matching WAV."
 		return
+	if xylophone.score.active:
+		xylophone.score.stop()
 	if not music.playing:
 		_capture_baselines()
 	_reset()
 	music.play()
 
 func _stop() -> void:
+	if xylophone.score.active:
+		xylophone.score.stop()
 	if not music.playing and is_zero_approx(energy):
 		_capture_baselines()
 	music.stop()

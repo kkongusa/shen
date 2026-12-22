@@ -231,7 +231,7 @@ octaves are not concert-pitch labels; the catalog corrects that offset.
 See the [sample pack documentation](../assets/versilian/vcsl/README.md) for
 research comparisons, license, source URLs, checksums and reproduction commands.
 This is sample playback, not a simulation of a vibrating wooden bar. There are
-64 audio voices (oldest voice replaced if all are busy), a dedicated audio bus
+128 audio voices (oldest voice replaced if all are busy), a dedicated audio bus
 with limiting, and at most 192 live stones. Stones disappear after 8 seconds or
 after falling 5 metres below mean sea level. The ocean/frame are not hail
 colliders. The stand has a fixed height rather than buoyancy or wave-following;
@@ -242,11 +242,65 @@ Disabling the instrument clears stones and sound. It defaults off and only build
 geometry and loads sounds when first enabled, which may briefly pause the UI.
 Use **Real time recording** to record the live experiment and collision audio.
 
-This phase is deliberately manual: no MIDI scheduling, cloud emitter,
-emergence animation, or settings persistence is included.
+Manual drops and MIDI file choreography are supported; cloud emission,
+emergence animation and instrument/settings persistence are not yet included.
 Offline take capture is explicitly rejected while the instrument is enabled,
 because replay does not yet store its physics events. Disable it before taking
 an ordinary offline take.
+
+#### MIDI-choreographed impacts
+
+The **Choose MIDI...** button inside **Xylophone...** opens a filesystem picker
+for arbitrary local `.mid` / `.midi` scores, including files outside the Shen
+project. **No matching WAV is required.** This is separate from the main panel's
+older **MIDI notes + matching WAV** ocean-reactivity mode.
+
+1. Enable the instrument, choose **Xylophone** or **Marimba**, then **Choose MIDI...**.
+   The selected filename, playable-note count and skipped-note counts are shown.
+2. Set **Drop height** before playback. **Play MIDI** adds a brief pre-roll so
+   notes at time zero have time to fall. The supported height range gives
+   approximately 0.35-1.3 seconds of pre-roll.
+3. Use **View all** or **View octave** to watch the performance. MIDI continues
+   while its dialog is closed; **Ctrl+U** restores the main controls.
+4. **Pause/Resume** freezes the score clock, airborne hail and ringing without
+   pausing the ocean. Preview pause also freezes the score, but resuming preview
+   does not override an independently paused score.
+5. **Stop**, **Clear hail**, or disabling/repositioning the instrument cancels
+   future launches and stops ringing. The main **Stop** also stops an active
+   score. Main-panel WAV **Play** takes over from MIDI instead of layering two
+   musical transports. Stop and Play MIDI restarts from the beginning with pre-roll.
+
+The parser merges Standard MIDI format **0/1** tracks, preserving tempo changes,
+running status, note-on velocity and initial/trailing rests. PPQ and SMPTE timing
+(including 29.97 drop frame) are supported. Format 2 independent sequences,
+malformed files and files over 64 MiB report explicit errors.
+
+All in-range note-ons become mallet strikes; General MIDI program changes,
+pedals and note-offs do not change the selected timbre or truncate natural
+decays. Notes outside MIDI 21-108 are skipped and counted, never clamped.
+Channel 10 percussion is skipped by default; enable **Drums** to interpret its
+notes as pitched mallet strikes. Filtering and trajectory height are locked
+while playing. Sound, volume and label visibility can still be changed.
+
+The scheduler releases real rigid bodies early, using fixed-step gravity with
+no score-hail air damping. Chords fall together, including raised accidental
+bars. Sound still starts only on actual bar contact, not on a MIDI timer.
+File velocity selects recorded dynamics/gain and scales hail mass; uniform
+flight geometry keeps chord timing aligned. A missed impact stops with an error
+rather than substituting a fake note. Timing is quantized to the physics step
+(about 16.7 ms at 60 Hz), with normal audio-device buffering in addition; this
+is not sample-accurate DAW synchronization.
+
+Spent score hail is removed 0.15 seconds after impact to keep longer scores
+bounded; manual hail keeps its existing lifetime. Before playback, a density
+check enforces the 192-live-stone budget. If a score is too dense, reduce Drop
+height or use a lighter arrangement. Oversized scores are rejected explicitly,
+not silently thinned. Polyphony remains capped at 128 voices.
+
+For video, start **Real time recording** before **Play MIDI** to include the
+pre-roll and impact audio. MIDI paths/events are not stored in settings or
+offline takes yet. Live MIDI devices, seeking/looping, cloud emitters and ocean
+emergence remain later work.
 
 ### Procedural island
 

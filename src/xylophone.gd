@@ -3,6 +3,7 @@ extends Node3D
 signal struck(index: int, note: int, speed: float)
 
 const MalletSamples = preload("res://mallet_samples.gd")
+const MidiHail = preload("res://midi_hail.gd")
 const PITCH_CLASSES := ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 const FIRST_NOTE := 21
 const LAST_NOTE := 108
@@ -11,7 +12,7 @@ const BAR_LAYER := 1 << 8
 const HAIL_LAYER := 1 << 9
 const HAIL_RADIUS := 0.09
 const MAX_HAIL := 192
-const VOICES := 64
+const VOICES := 128
 const HAIL_LIFETIME := 8.0
 const DISPLAY_SCALE := 10.0
 const BAR_WIDTH := 0.054
@@ -26,6 +27,7 @@ const FREE_BAR_MODE := 4.730040744862704
 
 var enabled := false
 var paused := false
+var preview_paused := false
 var drop_height := 4.0
 var volume := 0.7
 var audio_bus := ""
@@ -40,6 +42,12 @@ var sound_bank := 0
 var voices: Array[AudioStreamPlayer3D] = []
 var hail: Array[RigidBody3D] = []
 var next_voice := 0
+var score := MidiHail.new()
+
+
+func _ready() -> void:
+	score.instrument = self
+	add_child(score)
 
 
 static func note_name(note: int) -> String:
@@ -213,6 +221,8 @@ func drop(indices: Array[int]) -> String:
 		return "Resume the preview before dropping hail."
 	if take_capture.active:
 		return "Hail is unavailable during offline take capture."
+	if score.active:
+		return "Stop MIDI playback before dropping manual hail."
 	if indices.is_empty():
 		return "Choose at least one bar."
 	if hail.size() + indices.size() > MAX_HAIL:
@@ -221,38 +231,49 @@ func drop(indices: Array[int]) -> String:
 		if index < 0 or index >= bars.size():
 			return "Invalid xylophone bar."
 	for index in indices:
-		var stone := RigidBody3D.new()
-		stone.mass = 2.8
-		stone.collision_layer = HAIL_LAYER
-		stone.collision_mask = BAR_LAYER
-		stone.continuous_cd = true
-		stone.contact_monitor = true
-		stone.max_contacts_reported = 4
-		stone.physics_material_override = PhysicsMaterial.new()
-		stone.physics_material_override.bounce = 0.08
-		stone.physics_material_override.friction = 0.6
-		var collision := CollisionShape3D.new()
-		collision.shape = SphereShape3D.new()
-		collision.shape.radius = HAIL_RADIUS
-		stone.add_child(collision)
-		var ice := MeshInstance3D.new()
-		ice.mesh = SphereMesh.new()
-		ice.mesh.radius = HAIL_RADIUS
-		ice.mesh.height = HAIL_RADIUS * 2.0
-		var material := StandardMaterial3D.new()
-		material.albedo_color = Color(0.8, 0.93, 1.0)
-		material.roughness = 0.18
-		material.metallic = 0.15
-		ice.material_override = material
-		stone.add_child(ice)
-		stone.set_meta("age", 0.0)
-		stone.set_meta("incoming_speed", 0.0)
-		stone.set_meta("sounded", false)
-		stone.body_entered.connect(_contact.bind(stone))
-		add_child(stone)
-		stone.global_position = bars[index].global_position + Vector3(0, drop_height + HAIL_RADIUS + 0.09, 0)
-		hail.append(stone)
+		_spawn_hail(index, drop_height)
 	return ""
+
+
+func _spawn_hail(index: int, height: float, midi_velocity: int = 0, target_time: float = 0.0) -> RigidBody3D:
+	var stone := RigidBody3D.new()
+	stone.mass = 2.8
+	if midi_velocity > 0:
+		stone.mass *= float(midi_velocity) / 127.0
+		stone.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+		stone.linear_damp = 0.0
+		stone.set_meta("midi_velocity", midi_velocity)
+		stone.set_meta("score_time", target_time)
+	stone.collision_layer = HAIL_LAYER
+	stone.collision_mask = BAR_LAYER
+	stone.continuous_cd = true
+	stone.contact_monitor = true
+	stone.max_contacts_reported = 4
+	stone.physics_material_override = PhysicsMaterial.new()
+	stone.physics_material_override.bounce = 0.08
+	stone.physics_material_override.friction = 0.6
+	var collision := CollisionShape3D.new()
+	collision.shape = SphereShape3D.new()
+	collision.shape.radius = HAIL_RADIUS
+	stone.add_child(collision)
+	var ice := MeshInstance3D.new()
+	ice.mesh = SphereMesh.new()
+	ice.mesh.radius = HAIL_RADIUS
+	ice.mesh.height = HAIL_RADIUS * 2.0
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.8, 0.93, 1.0)
+	material.roughness = 0.18
+	material.metallic = 0.15
+	ice.material_override = material
+	stone.add_child(ice)
+	stone.set_meta("age", 0.0)
+	stone.set_meta("incoming_speed", 0.0)
+	stone.set_meta("sounded", false)
+	stone.body_entered.connect(_contact.bind(stone))
+	add_child(stone)
+	stone.global_position = bars[index].global_position + Vector3(0, height + HAIL_RADIUS + 0.09, 0)
+	hail.append(stone)
+	return stone
 
 
 func _contact(body: Node, stone: RigidBody3D) -> void:
@@ -266,15 +287,19 @@ func _contact(body: Node, stone: RigidBody3D) -> void:
 	var voice := voices[next_voice]
 	next_voice = (next_voice + 1) % voices.size()
 	# The UI's 8 m drop limit gives an incoming speed of approximately 12 m/s.
-	var velocity := clampi(roundi(speed / 12.0 * 127.0), 1, 127)
+	var velocity: int = stone.get_meta("midi_velocity", clampi(roundi(speed / 12.0 * 127.0), 1, 127))
 	var sample := samples.select(sound_bank, FIRST_NOTE + index, velocity)
 	voice.stream = sample.stream
 	voice.pitch_scale = sample.pitch_scale
 	voice.global_position = bars[index].global_position
-	voice.volume_db = -12.0 + linear_to_db(clampf(speed / 9.0, 0.15, 1.0))
+	var strength := float(velocity) / 127.0 if stone.has_meta("midi_velocity") else clampf(speed / 9.0, 0.15, 1.0)
+	voice.volume_db = -12.0 + linear_to_db(strength)
 	voice.play()
 	flashes[index] = 0.22
 	struck.emit(index, FIRST_NOTE + index, speed)
+	if stone.has_meta("score_time"):
+		stone.set_meta("hit_age", stone.get_meta("age"))
+		score.on_impact(stone, FIRST_NOTE + index, velocity)
 
 
 func _physics_process(delta: float) -> void:
@@ -290,12 +315,19 @@ func _physics_process(delta: float) -> void:
 		# Contact signals can arrive after the solver has already reduced the velocity.
 		if not stone.get_meta("sounded"):
 			stone.set_meta("incoming_speed", maxf(stone.get_meta("incoming_speed"), stone.linear_velocity.length()))
-		if age >= HAIL_LIFETIME or stone.global_position.y < water.global_position.y - 5.0:
+		var spent := stone.has_meta("hit_age") and age >= float(stone.get_meta("hit_age")) + MidiHail.HIT_LINGER
+		if spent or age >= HAIL_LIFETIME or stone.global_position.y < water.global_position.y - 5.0:
 			stone.queue_free()
 			hail.remove_at(index)
 
 
 func set_paused(value: bool) -> void:
+	preview_paused = value
+	refresh_pause()
+
+
+func refresh_pause() -> void:
+	var value := preview_paused or score.paused
 	if value == paused:
 		return
 	paused = value
@@ -322,6 +354,10 @@ func set_volume(value: float) -> void:
 
 
 func clear_hail() -> void:
+	score.stop()
+
+
+func _clear_hail() -> void:
 	for stone in hail:
 		remove_child(stone)
 		stone.queue_free()

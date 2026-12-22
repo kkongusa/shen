@@ -45,7 +45,15 @@ func load_file(path: String) -> Dictionary:
 	error = ""
 	if not FileAccess.file_exists(path):
 		return {"error": "MIDI file not found: " + path}
-	bytes = FileAccess.get_file_as_bytes(path)
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {"error": "Cannot read MIDI file: " + error_string(FileAccess.get_open_error())}
+	if file.get_length() > 64 * 1024 * 1024:
+		return {"error": "MIDI files larger than 64 MiB are not supported."}
+	bytes = file.get_buffer(file.get_length())
+	if bytes.size() != file.get_length():
+		return {"error": "Could not read the complete MIDI file."}
+	file.close()
 	position = 0
 	end = bytes.size()
 	if _tag() != "MThd":
@@ -58,8 +66,16 @@ func load_file(path: String) -> Dictionary:
 	var division := _read_int(2)
 	if format > 1 or track_count == 0 or (format == 0 and track_count != 1):
 		return {"error": "Only MIDI format 0 and 1 files are supported."}
-	if division == 0 or (division & 0x8000) != 0:
-		return {"error": "SMPTE-timed MIDI files are not supported."}
+	var seconds_per_tick := 0.0
+	if (division & 0x8000) != 0:
+		var rate := 256 - (division >> 8)
+		var ticks_per_frame := division & 0xff
+		if rate not in [24, 25, 29, 30] or ticks_per_frame == 0:
+			return {"error": "Invalid SMPTE MIDI time division."}
+		var fps := 30000.0 / 1001.0 if rate == 29 else float(rate)
+		seconds_per_tick = 1.0 / (fps * ticks_per_frame)
+	elif division == 0:
+		return {"error": "Invalid zero MIDI ticks per quarter note."}
 	position = 8 + header_length
 	var events: Array = []
 	for track_index in track_count:
@@ -80,13 +96,13 @@ func load_file(path: String) -> Dictionary:
 	var seconds := 0.0
 	var notes: Array = []
 	for event in events:
-		seconds += float(event.tick - last_tick) * float(tempo) / (float(division) * 1000000.0)
+		seconds += float(event.tick - last_tick) * (seconds_per_tick if seconds_per_tick > 0 else float(tempo) / (float(division) * 1000000.0))
 		last_tick = event.tick
 		if event.kind == "tempo":
 			tempo = event.value
-		else:
-			notes.append({"time": seconds, "note": event.note, "velocity": event.velocity, "channel": event.channel})
-	return {"notes": notes}
+		elif event.kind == "note":
+			notes.append({"time": seconds, "note": event.note, "velocity": event.velocity, "channel": event.channel, "track": event.track})
+	return {"notes": notes, "duration": seconds}
 
 func _read_track(events: Array, track_index: int) -> void:
 	var tick := 0
@@ -114,7 +130,15 @@ func _read_track(events: Array, track_index: int) -> void:
 			if length > end - position:
 				_fail("Invalid MIDI meta event length.")
 				return
-			if meta == 0x51 and length == 3:
+			if meta == 0x2f:
+				if length != 0:
+					_fail("Invalid MIDI end-of-track event.")
+					return
+				break
+			if meta == 0x51:
+				if length != 3:
+					_fail("Invalid MIDI tempo event length.")
+					return
 				var value := _read_int(3)
 				if value == 0:
 					_fail("Invalid zero MIDI tempo.")
@@ -138,7 +162,8 @@ func _read_track(events: Array, track_index: int) -> void:
 				_fail("Invalid MIDI channel event.")
 				return
 			if kind == 0x90 and second_data > 0:
-				events.append({"tick": tick, "order": track_index * 100000000 + sequence, "kind": "note", "note": first_data, "velocity": second_data, "channel": status & 0x0f})
+				events.append({"tick": tick, "order": track_index * 100000000 + sequence, "kind": "note", "note": first_data, "velocity": second_data, "channel": status & 0x0f, "track": track_index})
 		else:
 			_fail("Unsupported MIDI system event.")
 		sequence += 1
+	events.append({"tick": tick, "order": track_index * 100000000 + sequence, "kind": "end"})

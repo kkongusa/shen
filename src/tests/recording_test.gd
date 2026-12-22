@@ -154,12 +154,13 @@ func _run() -> void:
 	scene.xylophone_controls.enabled.button_pressed = true
 	scene.xylophone.focus_camera()
 	scene.xylophone.drop_height = 4.0
+	check(scene.xylophone.score.load_file(ProjectSettings.globalize_path("res://demo.mid")).is_empty(), "a standalone MIDI score loads for real-time recording")
 	check(recorder.start(exit_output, scene.ocean.get_node("Camera")).is_empty(), "exit recording starts")
 	deadline = Time.get_ticks_msec() + 15000
 	while recorder.state == recorder.State.PREPARING and Time.get_ticks_msec() < deadline:
 		await process_frame
 	check(recorder.state == recorder.State.RECORDING, "exit recording is active before closing")
-	scene.xylophone_controls.drop_button.pressed.emit()
+	scene.xylophone_controls.midi_play.pressed.emit()
 	var finish := Time.get_ticks_msec() + 2000
 	while Time.get_ticks_msec() < finish:
 		await process_frame
@@ -177,7 +178,7 @@ func _run() -> void:
 			var bytes := FileAccess.get_file_as_bytes(exit_audio_path)
 			var hail_rms := _rms(bytes, 0.8, 1.8)
 			print("RECORDED HAIL RMS ", hail_rms)
-			check(hail_rms > 0.001, "real-time video captures collision-generated mallet audio with music and ocean muted")
+			check(hail_rms > 0.001, "real-time video captures MIDI-choreographed collision audio with music and ocean muted")
 	for path in [output, frame_path, last_frame_path, audio_path, exit_output, exit_audio_path]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)

@@ -21,6 +21,13 @@ var sound: OptionButton
 var sound_info: Label
 var last_hit: Label
 var play_hint: Label
+var midi_dialog: FileDialog
+var midi_choose: Button
+var midi_play: Button
+var midi_pause: Button
+var midi_stop: Button
+var midi_drums: CheckBox
+var midi_status: Label
 
 
 func _ready() -> void:
@@ -55,6 +62,30 @@ func _ready() -> void:
 	sound.item_selected.connect(func(index): instrument.sound_bank = index; update_controls())
 	sound_info = Label.new()
 	layout.add_child(sound_info)
+	var midi_row := HBoxContainer.new()
+	layout.add_child(midi_row)
+	midi_choose = _button(midi_row, "Choose MIDI...", func(): midi_dialog.popup_centered_ratio(0.8))
+	midi_play = _button(midi_row, "Play MIDI", _play_midi)
+	midi_pause = _button(midi_row, "Pause", func(): instrument.score.set_paused(not instrument.score.paused))
+	midi_stop = _button(midi_row, "Stop", func(): instrument.score.stop())
+	midi_drums = CheckBox.new()
+	midi_drums.text = "Drums"
+	midi_drums.tooltip_text = "Include MIDI channel 10 as pitched mallet notes. Other tracks/channels are always merged."
+	midi_row.add_child(midi_drums)
+	midi_drums.toggled.connect(_set_percussion)
+	midi_status = Label.new()
+	midi_status.custom_minimum_size.x = 480
+	midi_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layout.add_child(midi_status)
+	midi_dialog = FileDialog.new()
+	midi_dialog.mode_overrides_title = false
+	midi_dialog.title = "Choose a MIDI score (no WAV needed)"
+	midi_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	midi_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	midi_dialog.filters = PackedStringArray(["*.mid, *.midi ; Standard MIDI files"])
+	dialog.add_child(midi_dialog)
+	midi_dialog.file_selected.connect(_load_midi)
+	instrument.score.status_changed.connect(update_controls)
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_button = _button(placement, "Place ahead", _place)
@@ -106,7 +137,7 @@ func _ready() -> void:
 	last_hit.text = "No impacts yet."
 	layout.add_child(last_hit)
 	var explanation := Label.new()
-	explanation.text = "Sound starts on physical impact, not when you click.\nView all for the full instrument; View octave to play up close.\nOne note per stone; Clear hail also stops ringing.\nLive instrument: not saved in settings or offline takes.\nUse Real time recording; MIDI/cloud rain comes later."
+	explanation.text = "Sound starts on physical impact, not when you click.\nMIDI uses pre-roll so even the first notes arrive on time.\nView all or View octave; Clear hail also stops MIDI/ringing.\nUse Real time recording; offline takes omit this instrument.\nCloud rain and ocean emergence come later."
 	layout.add_child(explanation)
 	play_hint = Label.new()
 	play_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -168,8 +199,43 @@ func _drop(indices: Array[int]) -> void:
 		last_hit.text = error
 
 
+func _load_midi(path: String) -> void:
+	var error: String = instrument.score.load_file(path)
+	if not error.is_empty():
+		app.status.text = "MIDI score: " + error
+	update_controls()
+
+
+func _play_midi() -> void:
+	app._stop()
+	var error: String = instrument.score.play()
+	if not error.is_empty():
+		app.status.text = "MIDI score: " + error
+	update_controls()
+	if not error.is_empty():
+		midi_status.text = error
+
+
+func _set_percussion(value: bool) -> void:
+	var error: String = instrument.score.set_percussion(value)
+	if not error.is_empty():
+		midi_drums.set_pressed_no_signal(instrument.score.include_percussion)
+		app.status.text = error
+
+
+func _midi_text() -> String:
+	var progress: String = instrument.score.progress_text()
+	return instrument.score.path.get_file() + "\n" + progress if not instrument.score.path.is_empty() else progress
+
+
+func _process(_delta: float) -> void:
+	if instrument.score.active:
+		midi_status.text = _midi_text()
+
+
 func update_controls() -> void:
 	var available: bool = instrument.enabled and not take_capture.active
+	var playing: bool = instrument.score.active
 	enabled.disabled = take_capture.active
 	show_labels.disabled = take_capture.active
 	sound.disabled = not available
@@ -179,16 +245,26 @@ func update_controls() -> void:
 		sound_info.text = "Recorded range %s-%s; outer notes are pitch-extended." % [instrument.note_name(recorded.x), instrument.note_name(recorded.y)]
 	octaves.disabled = not available
 	notes.disabled = not available
-	for button in [drop_button, chord_button, place_button, view_button, octave_button]:
+	for button in [view_button, octave_button]:
 		button.disabled = not available or instrument.paused
+	for button in [drop_button, chord_button, place_button]:
+		button.disabled = not available or instrument.paused or playing
 	clear_button.disabled = not available
-	height.editable = available
+	height.editable = available and not playing
 	volume.editable = available
 	play_hint.visible = instrument.enabled
+	midi_choose.disabled = take_capture.active or playing
+	midi_play.disabled = not available or instrument.paused or playing or instrument.score.notes.is_empty()
+	midi_pause.disabled = not playing or instrument.preview_paused
+	midi_pause.text = "Resume" if instrument.score.paused else "Pause"
+	midi_stop.disabled = not available or instrument.score.path.is_empty()
+	midi_drums.disabled = take_capture.active or playing
+	midi_status.text = _midi_text()
+	midi_choose.tooltip_text = instrument.score.path if not instrument.score.path.is_empty() else "Open any local .mid or .midi file; no matching WAV is required."
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not instrument.enabled or instrument.paused or take_capture.active or app.cloud_controls.moving:
+	if not instrument.enabled or instrument.paused or instrument.score.active or take_capture.active or app.cloud_controls.moving:
 		return
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		return
