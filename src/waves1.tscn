@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -9,6 +9,8 @@
 [ext_resource type="Script" path="res://take_capture.gd" id="7"]
 [ext_resource type="Script" path="res://offline_export.gd" id="8"]
 [ext_resource type="Script" path="res://shoreline.gd" id="9"]
+[ext_resource type="Script" path="res://auto_flight.gd" id="10"]
+[ext_resource type="Script" path="res://flight_controls.gd" id="11"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -21,6 +23,9 @@ script = ExtResource("4")
 
 [node name="Shoreline" type="Node" parent="."]
 script = ExtResource("9")
+
+[node name="AutoFlight" type="Node" parent="."]
+script = ExtResource("10")
 
 [node name="Music" type="AudioStreamPlayer" parent="."]
 
@@ -271,6 +276,86 @@ value = 1.0
 custom_minimum_size = Vector2(48, 0)
 layout_mode = 2
 text = "1.00"
+
+[node name="FlightControls" type="VBoxContainer" parent="Controls/Panel/Layout"]
+layout_mode = 2
+script = ExtResource("11")
+
+[node name="Actions" type="HBoxContainer" parent="Controls/Panel/Layout/FlightControls"]
+layout_mode = 2
+
+[node name="Preset" type="OptionButton" parent="Controls/Panel/Layout/FlightControls/Actions"]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Choose an automatic island camera shot."
+
+[node name="Start" type="Button" parent="Controls/Panel/Layout/FlightControls/Actions"]
+layout_mode = 2
+text = "Fly"
+
+[node name="Stop" type="Button" parent="Controls/Panel/Layout/FlightControls/Actions"]
+layout_mode = 2
+text = "Stop flight"
+
+[node name="Options" type="Button" parent="Controls/Panel/Layout/FlightControls/Actions"]
+layout_mode = 2
+text = "Flight settings..."
+
+[node name="Options" type="AcceptDialog" parent="Controls/Panel/Layout/FlightControls"]
+title = "Automatic flight"
+size = Vector2i(340, 170)
+ok_button_text = "Close"
+
+[node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/FlightControls/Options"]
+offset_left = 8.0
+offset_top = 8.0
+offset_right = 332.0
+offset_bottom = 120.0
+
+[node name="Duration" type="HBoxContainer" parent="Controls/Panel/Layout/FlightControls/Options/Layout"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Controls/Panel/Layout/FlightControls/Options/Layout/Duration"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Base duration (seconds)"
+
+[node name="Value" type="SpinBox" parent="Controls/Panel/Layout/FlightControls/Options/Layout/Duration"]
+layout_mode = 2
+min_value = 10.0
+max_value = 600.0
+step = 1.0
+value = 60.0
+
+[node name="Speed" type="HBoxContainer" parent="Controls/Panel/Layout/FlightControls/Options/Layout"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Controls/Panel/Layout/FlightControls/Options/Layout/Speed"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Speed multiplier"
+
+[node name="Value" type="SpinBox" parent="Controls/Panel/Layout/FlightControls/Options/Layout/Speed"]
+layout_mode = 2
+min_value = 0.25
+max_value = 3.0
+step = 0.25
+value = 1.0
+
+[node name="Clearance" type="HBoxContainer" parent="Controls/Panel/Layout/FlightControls/Options/Layout"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Controls/Panel/Layout/FlightControls/Options/Layout/Clearance"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Minimum clearance"
+
+[node name="Value" type="SpinBox" parent="Controls/Panel/Layout/FlightControls/Options/Layout/Clearance"]
+layout_mode = 2
+min_value = 2.0
+max_value = 40.0
+step = 1.0
+value = 3.0
 
 [node name="IslandControls" type="VBoxContainer" parent="Controls/Panel/Layout"]
 layout_mode = 2

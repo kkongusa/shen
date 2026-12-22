@@ -5,10 +5,12 @@ signal status_changed(message: String)
 const SettingsFile = preload("res://settings_file.gd")
 const TakeFile = preload("res://take_file.gd")
 const MAX_AUDIO_BYTES := 4294967259
+const FLIGHT_SAMPLE_INTERVAL := 1.0 / 60.0
 
 var active := false
 var app: Node
 var camera: Camera3D
+var flight: Node
 var effect: AudioEffectCapture
 var audio: FileAccess
 var audio_path := ""
@@ -46,6 +48,7 @@ func start(path: String, scene: Node) -> String:
 	audio.store_buffer(header)
 	app = scene
 	camera = scene.ocean.get_node("Camera")
+	flight = scene.auto_flight
 	destination = path
 	settings = snapshot
 	wave_phase.clear()
@@ -61,7 +64,9 @@ func start(path: String, scene: Node) -> String:
 	effect.clear_buffer()
 	start_usec = Time.get_ticks_usec()
 	active = true
-	_add_sample(0.0)
+	flight.about_to_start.connect(_flight_transition)
+	flight.about_to_stop.connect(_flight_transition)
+	_capture_until(start_usec)
 	status_changed.emit("Capturing take 00:00")
 	return ""
 
@@ -73,8 +78,9 @@ func _process(_delta: float) -> void:
 	if not error.is_empty():
 		_abort(error)
 		return
-	var elapsed := float(Time.get_ticks_usec() - start_usec) / 1000000.0
-	_add_sample(elapsed)
+	var now := Time.get_ticks_usec()
+	var elapsed := float(now - start_usec) / 1000000.0
+	_capture_until(now)
 	var seconds := int(elapsed)
 	if seconds != last_status_second:
 		last_status_second = seconds
@@ -84,20 +90,22 @@ func _process(_delta: float) -> void:
 func stop() -> void:
 	if not active:
 		return
-	var duration := float(Time.get_ticks_usec() - start_usec) / 1000000.0
+	var now := Time.get_ticks_usec()
+	var duration := float(now - start_usec) / 1000000.0
 	var error := _capture_audio()
 	_remove_effect()
-	active = false
 	if error.is_empty() and audio_frames == 0:
 		error = "No audio was captured."
 	if error.is_empty():
-		_add_sample(duration)
+		_capture_until(now)
 		_write_wav_header()
 		audio.flush()
 		if audio.get_error() != OK or audio.get_length() != 44 + audio_frames * 8:
 			error = "Could not finish take audio."
 	audio.close()
 	audio = null
+	active = false
+	_disconnect_flight()
 	if error.is_empty():
 		var data := {
 			"version": 1,
@@ -153,21 +161,51 @@ func _capture_audio() -> String:
 	return ""
 
 
-func _add_sample(time: float) -> void:
-	if not samples.is_empty() and time <= samples.back().time:
-		return
-	var transform := camera.global_transform
+func _sample(time: float, transform: Transform3D, waves: Array) -> Dictionary:
 	var rotation := transform.basis.get_rotation_quaternion()
-	var waves := []
-	for cascade in app.ocean.get_node("Water").parameters:
-		waves.append([cascade.displacement_scale, cascade.foam_amount])
-	samples.append({
+	return {
 		"time": time,
 		"position": [transform.origin.x, transform.origin.y, transform.origin.z],
 		"rotation": [rotation.x, rotation.y, rotation.z, rotation.w],
 		"fov": camera.fov,
 		"waves": waves,
-	})
+	}
+
+
+func _capture_until(timestamp: int) -> void:
+	var time := float(timestamp - start_usec) / 1000000.0
+	if not samples.is_empty() and time <= float(samples.back().time):
+		return
+	var waves := []
+	for cascade in app.ocean.get_node("Water").parameters:
+		waves.append([cascade.displacement_scale, cascade.foam_amount])
+	var transform: Transform3D = flight.pose_at_usec(timestamp) if flight.active else camera.global_transform
+	if flight.active and not samples.is_empty():
+		var previous: Dictionary = samples.back()
+		var sample_time: float = previous.time + FLIGHT_SAMPLE_INTERVAL
+		while sample_time < time:
+			var weight: float = (sample_time - previous.time) / (time - previous.time)
+			var interpolated := []
+			for i in waves.size():
+				interpolated.append([
+					lerpf(previous.waves[i][0], waves[i][0], weight),
+					lerpf(previous.waves[i][1], waves[i][1], weight),
+				])
+			var sample_usec := start_usec + roundi(sample_time * 1000000.0)
+			samples.append(_sample(sample_time, flight.pose_at_usec(sample_usec), interpolated))
+			sample_time += FLIGHT_SAMPLE_INTERVAL
+	samples.append(_sample(time, transform, waves))
+
+
+func _flight_transition() -> void:
+	if active:
+		_capture_until(Time.get_ticks_usec())
+
+
+func _disconnect_flight() -> void:
+	if is_instance_valid(flight):
+		flight.about_to_start.disconnect(_flight_transition)
+		flight.about_to_stop.disconnect(_flight_transition)
 
 
 func _write_wav_header() -> void:
@@ -197,6 +235,7 @@ func _remove_effect() -> void:
 func _abort(message: String) -> void:
 	_remove_effect()
 	active = false
+	_disconnect_flight()
 	audio.close()
 	audio = null
 	status_changed.emit("Take failed: " + message + _cleanup())

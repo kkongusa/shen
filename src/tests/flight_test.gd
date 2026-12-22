@@ -1,0 +1,154 @@
+extends SceneTree
+
+var failures := 0
+
+
+func check(condition: bool, message: String) -> void:
+	if not condition:
+		failures += 1
+		printerr("FAIL: " + message)
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var scene = load("res://waves1.tscn").instantiate()
+	root.add_child(scene)
+	await process_frame
+	var island = scene.get_node("Island")
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var flight = scene.auto_flight
+	var water: Node3D = scene.ocean.get_node("Water")
+	island.visible = true
+	camera.global_position = island.global_position + Vector3(0, 60, -85)
+	camera.look_at(island.global_position + Vector3(0, 10, 0), Vector3.UP)
+	var initial := camera.global_transform
+	var FlightPath = load("res://flight_path.gd")
+	for seed in [42, 789]:
+		island.width_scale = 1.5 if seed == 789 else 1.0
+		island.length_scale = 0.6 if seed == 789 else 1.0
+		island.generate(seed, 55.0, 38.0)
+		var image: Image = island.height_texture.get_image()
+		for preset in FlightPath.PRESETS:
+			var path = FlightPath.new()
+			var error: String = path.build(island, water.global_position.y, initial, preset, 60.0, 1.0, 3.0)
+			check(error.is_empty(), "%s path builds: %s" % [preset, error])
+			if not error.is_empty():
+				continue
+			check(path.pose_at(0.0).basis.get_rotation_quaternion().is_equal_approx(initial.basis.get_rotation_quaternion()), "%s preserves starting view" % preset)
+			var safe := true
+			var continuous := true
+			var previous: Vector3 = path.pose_at(0.0).origin
+			for i in range(1, 1025):
+				var point: Vector3 = path.pose_at(60.0 * i / 1024.0).origin
+				var ground: float = path._ground_world(image, island, point)
+				if point.y < maxf(water.global_position.y, ground) + 2.99:
+					safe = false
+				if point.distance_to(previous) > 10.0:
+					continuous = false
+				previous = point
+			check(safe, "%s sampled path clears terrain and sea, seed %d" % [preset, seed])
+			check(continuous, "%s path moves continuously, seed %d" % [preset, seed])
+
+	var controls = scene.flight_controls
+	var control_rect: Rect2 = controls.get_global_rect()
+	check(control_rect.end.y <= root.get_visible_rect().size.y, "flight controls are visible in the preview: %s vs %s" % [control_rect, root.get_visible_rect()])
+	var island_rect: Rect2 = scene.island_controls.get_global_rect()
+	check(island_rect.end.y <= root.get_visible_rect().size.y, "island controls remain visible: %s vs %s" % [island_rect, root.get_visible_rect()])
+	var settings = scene.SettingsFile.new()
+	controls.preset.select(2)
+	controls.duration.value = 80
+	controls.speed.value = 1.5
+	controls.clearance.value = 5
+	var snapshot: Dictionary = settings._snapshot(scene)
+	check(settings._validate(snapshot, scene).is_empty(), "flight settings validate")
+	var invalid: Dictionary = snapshot.duplicate(true)
+	invalid.flight.speed = 1.1
+	check(not settings._validate(invalid, scene).is_empty(), "invalid flight increments are rejected")
+	var legacy: Dictionary = snapshot.duplicate(true)
+	legacy.erase("flight")
+	check(settings._validate(legacy, scene).is_empty(), "old settings remain valid")
+	controls.duration.value = 60
+	settings._apply(scene, snapshot, {}, {})
+	check(controls.duration.value == 80 and not flight.active, "settings restore configuration without starting flight")
+
+	var previous_processing := camera.is_processing()
+	var previous_input := camera.is_processing_input()
+	controls.start_button.pressed.emit()
+	check(flight.active and not camera.is_processing() and not camera.is_processing_input(), "flight starts and takes camera control")
+	await create_timer(0.15).timeout
+	scene._toggle_preview_pause()
+	var paused_pose: Transform3D = flight.pose_at_usec(flight.paused_usec)
+	await create_timer(0.2).timeout
+	check(camera.global_transform.origin.distance_to(paused_pose.origin) < 1.0, "flight remains paused")
+	scene._toggle_preview_pause()
+	check(flight.pose_at_usec(Time.get_ticks_usec()).origin.distance_to(paused_pose.origin) < 1.0, "resume excludes paused time")
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.keycode = KEY_W
+	flight._unhandled_input(key)
+	check(not flight.active and camera.is_processing() == previous_processing and camera.is_processing_input() == previous_input, "manual input restores camera processing")
+	controls.start_button.pressed.emit()
+	island.visible = false
+	check(not flight.active, "hiding island stops flight")
+	check(not flight.start("orbit", 60, 1, 3).is_empty(), "hidden island cannot start flight")
+	island.visible = true
+	check(flight.start("orbit", 60, 1, 3).is_empty(), "flight restarts")
+	island.generate(1, 55.0, 38.0)
+	check(not flight.active, "regenerating island stops flight")
+
+	var capture = scene.take_capture
+	var token := "%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var take_path := ProjectSettings.globalize_path("user://flight-test-" + token + ".json")
+	check(capture.start(take_path, scene).is_empty(), "take starts")
+	capture.set_process(false)
+	check(flight.start("beach", 10, 1, 3).is_empty(), "flight starts during take")
+	flight.set_process(false)
+	await create_timer(0.4).timeout
+	capture._capture_until(Time.get_ticks_usec())
+	var end_flight_time: float = capture.samples.back().time
+	var expected_time: float = float(flight.started_usec - capture.start_usec) / 1000000.0 + 0.2
+	var expected: Transform3D = flight.pose_at_usec(flight.started_usec + 200000)
+	flight.stop()
+	var flight_samples: Array = capture.samples.duplicate(true)
+	camera.global_position += Vector3(4, 0, 0)
+	await create_timer(0.15).timeout
+	capture._capture_until(Time.get_ticks_usec())
+	capture.stop()
+	capture.set_process(true)
+	flight.set_process(true)
+	check(flight_samples.size() >= 20, "low-preview-rate flight synthesizes 60 Hz samples")
+	check(FileAccess.file_exists(take_path), "flight take saved")
+	var take = load("res://take_file.gd").new()
+	var load_error: String = take.load_take(take_path, scene)
+	check(load_error.is_empty(), "flight take loads: " + load_error)
+	if load_error.is_empty():
+		take.apply_at(expected_time, scene)
+		check(camera.global_position.distance_to(expected.origin) < 0.1, "offline interpolation follows the flight path")
+		take.apply_at(float(take.data.duration), scene)
+		check(camera.global_position.x > float(flight_samples.back().position[0]) + 3.0, "manual motion after flight is retained")
+		check(end_flight_time > 0.3, "test covers a preview gap")
+		var output_path := take_path.get_basename() + ".mp4"
+		var export_status := [""]
+		scene.offline_export.status_changed.connect(func(message): export_status[0] = message)
+		var export_error: String = scene.offline_export.start(take_path, output_path, 854, 480, 24, scene)
+		check(export_error.is_empty(), "flight take export starts: " + export_error)
+		if export_error.is_empty():
+			var deadline := Time.get_ticks_msec() + 180000
+			while scene.offline_export.active and Time.get_ticks_msec() < deadline:
+				await process_frame
+			if scene.offline_export.active:
+				scene.offline_export.cancel()
+				check(false, "flight take export timed out")
+			else:
+				check(export_status[0].begins_with("Saved ") and FileAccess.file_exists(output_path), "flight take renders to MP4: " + export_status[0])
+		if FileAccess.file_exists(output_path):
+			DirAccess.remove_absolute(output_path)
+		DirAccess.remove_absolute(take.audio_path)
+	DirAccess.remove_absolute(take_path)
+	scene.queue_free()
+	await process_frame
+	print("Flight tests: %d failure(s)" % failures)
+	quit(1 if failures else 0)

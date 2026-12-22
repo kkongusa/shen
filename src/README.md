@@ -128,6 +128,27 @@ color variation, not individual rocks, trees, or other objects. High resolutions
 can stall the preview while generating. The generator and controls live in the
 application, not the original ocean checkout.
 
+### Automatic island flight
+
+Choose **Cinematic sequence**, **Coastal flyby**, **Low beach pass**, **Island orbit**,
+or **Overhead reveal**, then click **Fly**. The sequence combines several viewpoints.
+Flights start from the current camera position and finish automatically after one
+pass; **Stop flight** ends one early. In **Flight settings...**, set the base duration
+(10–600 seconds), speed multiplier (0.25–3), and minimum clearance (2–40 world
+units). Actual duration is the base duration divided by the speed multiplier.
+
+The path follows the generated island's coastline and samples its height map to
+stay above the terrain and still-water level. Clearance is an approximation, not
+collision detection: terrain between samples and moving waves can be higher.
+The camera can move upward at the start if its current position is too low. Preparing
+a flight reads the height map; at 8192 cells per side this may briefly stall the
+preview and use about 256 MiB of additional image memory.
+
+Use W/A/S/D, Q/E, or right-click the scene to take manual control. Pausing the
+preview pauses the flight; resuming continues it. Hiding or regenerating the island,
+or importing settings, stops the flight. Flight configuration is saved in settings,
+but importing settings never starts a flight.
+
 ### Saving settings
 
 Use **Export settings** to save a JSON file and **Import settings** to restore it.
@@ -208,7 +229,9 @@ and wave values are interpolated between recorded samples. The ocean is simulate
 again at export, so individual wave and spray details may differ from the live view.
 The camera cannot be steered live during the offline export: record a new take to
 change its path. Very low live frame rates can still limit the fidelity of captured
-camera movements.
+manual camera movements. Automatic flight is sampled at roughly 60 Hz or more even
+when the preview runs more slowly; wave values between preview updates are interpolated.
+You can start or stop a flight, or take manual control, during capture.
 
 Offline output presets range from SD (854×480) through 8K (7680×4320), at 24, 30,
 or 60 fps; the default is 1080p at 60 fps. Every output frame advances the simulation

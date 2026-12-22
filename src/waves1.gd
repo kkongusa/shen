@@ -27,6 +27,8 @@ enum Mode { MIDI, AUDIO }
 @onready var audio_dialog: FileDialog = $Controls/AudioDialog
 @onready var mood = $Controls/Panel/Layout/Mood
 @onready var island_controls = $Controls/Panel/Layout/IslandControls
+@onready var flight_controls = $Controls/Panel/Layout/FlightControls
+@onready var auto_flight = $AutoFlight
 @onready var import_settings_dialog: FileDialog = $Controls/ImportSettingsDialog
 @onready var export_settings_dialog: FileDialog = $Controls/ExportSettingsDialog
 @onready var recorder = $Recorder
@@ -191,6 +193,7 @@ func _toggle_preview_pause() -> void:
 	var camera: Node = ocean.get_node("Camera")
 	var viewport := get_viewport()
 	if not preview_paused:
+		auto_flight.pause()
 		preview_water_process_mode = water.process_mode
 		preview_camera_process_mode = camera.process_mode
 		preview_disable_3d = viewport.disable_3d
@@ -207,6 +210,7 @@ func _toggle_preview_pause() -> void:
 		viewport.disable_3d = preview_disable_3d
 		Engine.max_fps = preview_max_fps
 		preview_paused = false
+		auto_flight.resume()
 	preview_pause.text = "Resume preview" if preview_paused else "Pause preview"
 	_update_recording_controls()
 

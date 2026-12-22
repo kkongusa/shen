@@ -86,6 +86,7 @@ func _snapshot(app: Node) -> Dictionary:
 		},
 		"mood": app.mood.settings_snapshot(),
 		"island": app.island_controls.settings_snapshot(),
+		"flight": app.flight_controls.settings_snapshot(),
 		"ocean": {
 			"map_size": water.map_size, "mesh_quality": water.mesh_quality,
 			"updates_per_second": water.updates_per_second,
@@ -176,6 +177,18 @@ func _validate(data: Dictionary, app: Node) -> String:
 					return "Missing or invalid island " + field
 	elif float(data.version) == 2.0:
 		return "Missing or invalid section: island"
+	if data.has("flight"):
+		if typeof(data.flight) != TYPE_DICTIONARY:
+			return "Missing or invalid section: flight"
+		var flight: Dictionary = data.flight
+		if not flight.has("preset") or typeof(flight.preset) != TYPE_STRING or flight.preset not in ["sequence", "coast", "beach", "orbit", "reveal"]:
+			return "Invalid flight preset."
+		error = _check_numbers(flight, {"duration": [10.0, 600.0], "speed": [0.25, 3.0], "clearance": [2.0, 40.0]})
+		if not error.is_empty():
+			return "Flight " + error
+		error = _check_steps(flight, {"duration": 1.0, "speed": 0.25, "clearance": 1.0})
+		if not error.is_empty():
+			return "Flight " + error
 	var ocean: Dictionary = data.ocean
 	error = _check_numbers(ocean, {"map_size": [128.0, 1024.0], "mesh_quality": [0.0, 1.0], "updates_per_second": [0.0, 60.0]})
 	if not error.is_empty():
@@ -229,6 +242,7 @@ func _number_array(value: Variant, length: int, minimum: float, maximum: float) 
 	return true
 
 func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) -> void:
+	app.auto_flight.stop("Flight stopped: settings imported.")
 	app._stop()
 	var playback: Dictionary = data.playback
 	app.midi_path = playback.midi_path
@@ -267,6 +281,8 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	else:
 		app.island_controls.enabled.set_pressed_no_signal(false)
 		app.island_controls.island.visible = false
+	if data.has("flight"):
+		app.flight_controls.apply_settings(data.flight)
 	app.ocean._water_color = [water.water_color.r, water.water_color.g, water.water_color.b]
 	app.ocean._foam_color = [water.foam_color.r, water.foam_color.g, water.foam_color.b]
 	var camera = app.ocean.get_node("Camera")
