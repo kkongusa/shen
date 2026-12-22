@@ -64,9 +64,9 @@ func _run() -> void:
 	for item in population.placements:
 		var origin: Vector3 = item.transform.origin
 		var sample: Vector2 = population._sample(Vector2(origin.x, origin.z))
-		var adjustment: float = -0.3 if item.kind == "house" else (0.12 if item.kind == "foliage" else 0.0)
+		var adjustment: float = -minf(0.3, maxf(0.0, sample.x - population.sea_level - 0.05)) if item.kind == "house" else (0.12 if item.kind == "foliage" else 0.0)
 		check(absf(origin.y - sample.x - adjustment) < 0.001, "asset follows terrain mesh")
-		check(sample.x >= 1.5, "asset is above mean sea level")
+		check(sample.x >= population.sea_level + population.minimum_clearance, "asset is above mean sea level")
 	population.heights = PackedFloat32Array()
 
 	controls.tree_input.value = 200

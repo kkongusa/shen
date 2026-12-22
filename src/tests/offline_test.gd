@@ -82,6 +82,8 @@ func _run() -> void:
 	check(not scene.offline_debug.button_pressed, "debug logging is disabled by default")
 	scene.island_controls.width_input.value = 1.4
 	scene.island_controls.fine_input.value = 0.8
+	scene.island_controls.beach_input.value = 20
+	scene.island_controls.beach_height_input.value = 0.7
 	scene.island_controls.surface_input.value = 0.5
 	scene.island_controls.get_node("Advanced/Layout/Generate").pressed.emit()
 	for picker in [scene.island_controls.sand_picker, scene.island_controls.grass_picker, scene.island_controls.rock_picker]:
@@ -117,6 +119,8 @@ func _run() -> void:
 	check(take.data.samples.size() > 2, "take captures multiple camera samples")
 	check(is_equal_approx(take.data.settings.island.width_scale, 1.4) and is_equal_approx(take.data.settings.island.fine_detail, 0.8) and is_equal_approx(take.data.settings.island.surface_detail, 0.5), "take captures island detail and appearance for offline rendering")
 	check(take.data.settings.island.population == scene.island_controls.settings_snapshot().population, "take captures island population settings")
+	check(is_equal_approx(take.data.settings.island.beach_width, 20.0), "take captures beach width for offline rendering")
+	check(is_equal_approx(take.data.settings.island.beach_height, 0.7), "take captures beach height for offline rendering")
 	check(take.data.settings.island.grass_color == [0.0, 1.0, 0.0], "take captures the island color")
 	take.apply_at(float(take.data.duration) / 2.0, scene)
 	check(camera.global_position.x > origin.x + 5.0, "camera samples interpolate")

@@ -151,6 +151,20 @@ func _validate(data: Dictionary, app: Node) -> String:
 		error = _check_steps(island, {"seed": 1.0, "radius": 1.0, "height": 1.0})
 		if not error.is_empty():
 			return "Island " + error
+		if island.has("beach_width"):
+			error = _check_numbers(island, {"beach_width": [0.0, 30.0]})
+			if not error.is_empty():
+				return "Island " + error
+			error = _check_steps(island, {"beach_width": 1.0})
+			if not error.is_empty():
+				return "Island " + error
+		if island.has("beach_height"):
+			error = _check_numbers(island, {"beach_height": [0.1, 5.0]})
+			if not error.is_empty():
+				return "Island " + error
+			error = _check_steps(island, {"beach_height": 0.1})
+			if not error.is_empty():
+				return "Island " + error
 		var has_detail := false
 		for field in ISLAND_DETAIL_FIELDS:
 			if island.has(field):

@@ -518,14 +518,14 @@ value = 38.0
 
 [node name="Advanced" type="AcceptDialog" parent="Controls/Panel/Layout/IslandControls"]
 title = "Island detail and appearance"
-size = Vector2i(500, 360)
+size = Vector2i(500, 410)
 ok_button_text = "Close"
 
 [node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced"]
 offset_left = 8.0
 offset_top = 8.0
 offset_right = 492.0
-offset_bottom = 310.0
+offset_bottom = 360.0
 
 [node name="Resolution" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
 layout_mode = 2
@@ -593,6 +593,33 @@ max_value = 2.0
 step = 0.05
 value = 1.0
 tooltip_text = "Controls large-scale variation in terrain height."
+
+[node name="Beach" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Beach"]
+layout_mode = 2
+text = "Beach width (m)"
+
+[node name="Width" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Beach"]
+custom_minimum_size = Vector2(85, 0)
+layout_mode = 2
+max_value = 30.0
+value = 15.0
+tooltip_text = "Approximate width of the flatter sandy shoreline. Set to 0 for the original terrain."
+
+[node name="HeightLabel" type="Label" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Beach"]
+layout_mode = 2
+text = "Height above sea (m)"
+
+[node name="Height" type="SpinBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout/Beach"]
+custom_minimum_size = Vector2(85, 0)
+layout_mode = 2
+min_value = 0.1
+max_value = 5.0
+step = 0.1
+value = 0.3
+tooltip_text = "Approximate beach elevation above calm sea level; waves can cover it."
 
 [node name="Detail" type="HBoxContainer" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
 layout_mode = 2

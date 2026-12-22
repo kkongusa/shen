@@ -27,6 +27,10 @@ var heights: PackedFloat32Array
 var resolution := 0
 var extent := Vector2.ZERO
 var sea_level := 0.0
+var prefer_beach := false
+var beach_height := 0.0
+var minimum_clearance := 1.5
+var house_clearance := 1.0
 var occupied: Array[Dictionary] = []
 
 
@@ -41,6 +45,10 @@ func rebuild(island, terrain: PackedFloat32Array) -> void:
 	resolution = island.resolution
 	extent = island.terrain_extent
 	sea_level = island.to_local(Vector3(island.global_position.x, island.get_node("../Ocean/Water").global_position.y, island.global_position.z)).y
+	prefer_beach = island.beach_width > 0.0
+	beach_height = island.beach_height
+	minimum_clearance = minf(1.5, beach_height * 0.7) if prefer_beach else 1.5
+	house_clearance = minf(1.0, beach_height * 0.5) if prefer_beach else 1.0
 	var area_scale: float = PI * island.radius * island.radius * island.width_scale * island.length_scale / 10000.0
 	_scatter(island.island_seed + 101, "house", HOUSES, mini(roundi(4.0 * area_scale * island.building_density / 100.0), 30))
 	_scatter(island.island_seed + 202, "palm", PALMS, mini(roundi(70.0 * area_scale * island.tree_density / 100.0), 500))
@@ -60,7 +68,7 @@ func _scatter(seed_value: int, kind: String, models: Array, target: int) -> void
 		var ground := _sample(point)
 		var height: float = ground.x
 		var slope: float = ground.y
-		if height < sea_level + 1.5:
+		if height < sea_level + minimum_clearance:
 			continue
 		var model_index := rng.randi_range(0, models.size() - 1)
 		if kind == "house" and rng.randf() < 0.7:
@@ -70,6 +78,8 @@ func _scatter(seed_value: int, kind: String, models: Array, target: int) -> void
 		if kind == "house":
 			var half_extents: Vector2 = HOUSE_HALF_EXTENTS[model_index]
 			clearance = half_extents.length()
+			if prefer_beach and height > sea_level + beach_height + 1.3 and attempt < target * 3000:
+				continue
 			if height > sea_level + 15.0 or slope > 0.65 or not _house_fits(point, angle, half_extents):
 				continue
 		elif kind == "palm":
@@ -94,7 +104,7 @@ func _scatter(seed_value: int, kind: String, models: Array, target: int) -> void
 			instance.position.y += 0.12
 			scale_factor = rng.randf_range(0.6, 1.2)
 		elif kind == "house":
-			instance.position.y -= 0.3
+			instance.position.y -= minf(0.3, maxf(0.0, height - sea_level - 0.05))
 			scale_factor = 0.75
 		instance.scale = Vector3.ONE * scale_factor
 		placements.append({"kind": kind, "transform": instance.transform})
@@ -108,7 +118,7 @@ func _house_fits(point: Vector2, angle: float, half_extents: Vector2) -> bool:
 	var high := -INF
 	for signs in [Vector2(-1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2(1, 1)]:
 		var sample := _sample(point + (half_extents * signs).rotated(-angle))
-		if sample.x < sea_level + 1.0:
+		if sample.x < sea_level + house_clearance:
 			return false
 		low = minf(low, sample.x)
 		high = maxf(high, sample.x)

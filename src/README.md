@@ -133,14 +133,28 @@ Open **Details...** for:
 
 - **Mesh resolution:** 128 through 8192 cells per side, in powers of two. Higher
   resolutions reveal smaller terrain features but use substantially more time and
-  memory. On the development machine, 8192 generated 134 million triangles, took
-  about 57 seconds to generate, reached about 11 GiB of Godot-tracked peak memory,
+  memory. Before shoreline smoothing was added, 8192 on the development machine
+  generated 134 million triangles, took about 57 seconds to generate, reached about
+  11 GiB of Godot-tracked peak memory,
   and previewed at about 6 fps at 1152×648. Use 8192 primarily for offline work;
   start with 1024 or 2048 for an interactive preview. Actual results vary by machine
   and scene, and offline rendering runs in a separate process with additional memory.
+  Beach smoothing requires additional generation time and temporary memory (about
+  256 MiB at 8192).
 - **Width and length scale:** stretch the island independently along each axis.
   **Coastline** controls shoreline irregularity; **Roughness** changes broad
   height variation; **Terrain detail** adds smaller elevation features.
+- **Beach width** creates a flatter sandy shoreline, approximately 0–30 metres
+  deep. Set it to 0 for the original terrain. Wider beaches provide more room
+  for assets; huts prefer suitable sites on the beach. The actual width varies
+  with island shape, terrain detail and mesh resolution, and is limited on small
+  islands to preserve their interior. Shoreline terrain is smoothed near the water
+  before the beach is shaped; the zero-width setting retains the original terrain.
+  Click **Generate island** to apply it.
+- **Height above sea** sets the beach's approximate elevation above the calm,
+  mean water level, from 0.1 to 5 metres. The default is 0.3 m; the beach
+  slopes gently and meets the water at the shoreline. Waves can cover it.
+  Adjust this value and click **Generate island** to apply it.
 - **Surface detail** adds procedural color variation. The sand, vegetation, and
   rock colors can be edited independently. These appearance changes update
   immediately; mesh and shape changes apply when you click **Generate island**
@@ -163,8 +177,11 @@ over beach objects. More objects can reduce preview and recording performance.
 High resolutions can stall the preview while generating. The generator and
 controls live in the application, not the original ocean checkout.
 Population settings are saved with settings and offline takes; older files
-without them retain an unpopulated island. Island regeneration is disabled
-while an offline take is being captured.
+without them retain an unpopulated island. Beach width and height are also saved;
+older files retain their previous width and height defaults. Existing settings and
+takes with beaches may produce a different shoreline and object placement after
+the smoothing update. Island regeneration is disabled while an offline take is
+being captured.
 
 ### Automatic island flight
 
