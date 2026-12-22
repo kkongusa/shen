@@ -1,8 +1,8 @@
 # Ocean ripple prototype
 
-This separate experiment combines Shen's FFT ocean with an independently
-implemented GPU height-field ripple simulation. It does not modify the main
-application or use code from the unlicensed ripple demo.
+This separate experiment combines Shen's FFT ocean with the independently
+implemented GPU height-field ripple simulation now shared with the main
+application. It does not use code from the unlicensed ripple demo.
 
 From the Shen repository root, run:
 

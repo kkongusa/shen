@@ -52,6 +52,7 @@ func _run() -> void:
 	check(FileAccess.get_file_as_string(output) == "existing output", "mux failure preserves existing output")
 	check(root.disable_3d == original_3d_disabled and AudioServer.get_bus_effect_count(0) == effect_count, "mux failure restores viewport and audio effects")
 	scene.ocean.should_render_imgui = true
+	scene.ripple_controls.enabled.button_pressed = true
 	scene.ambient_volume_slider.value = 0.0
 	scene.music_volume_slider.value = 0.8
 	scene._play()
@@ -67,6 +68,7 @@ func _run() -> void:
 		quit(1)
 		return
 	check(scene.record_start.disabled and not scene.record_stop.disabled and scene.preview_pause.disabled, "recording controls reflect active state and prevent pausing")
+	scene.ripples.drop()
 	await create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw
 	if recorder.state != recorder.State.RECORDING:
@@ -93,6 +95,7 @@ func _run() -> void:
 	check(recorder.state == recorder.State.IDLE, "recording finalizes")
 	check(root.disable_3d == original_3d_disabled and AudioServer.get_bus_effect_count(0) == effect_count, "stop restores viewport and audio effects")
 	check(scene.record_status.text.begins_with("Saved "), "recording reports success: " + scene.record_status.text)
+	check(scene.ripples.enabled and not scene.ripples.falling, "real-time recording supports an impact")
 	check(FileAccess.file_exists(output), "MP4 is created")
 	if FileAccess.file_exists(output):
 		var probe := []

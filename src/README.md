@@ -97,6 +97,31 @@ restore the original sky, fog, sunlight, water and foam. Changes apply immediate
 including during music playback.
 These controls are application code; they do not modify the GodotOceanWaves checkout.
 
+### Object impact ripples
+
+Open **Ripples...** and select **Enable ripples** to add a local ripple layer to
+the FFT ocean. Ripples are off by default. Enabling places a 32 × 32 metre patch
+12 metres ahead of the camera; **Place patch ahead** moves it to the current
+view and clears old ripples. The patch remains fixed in world coordinates as
+the camera moves. Click **Drop object** or enable automatic drops, and adjust
+impact strength, radius and ripple normal strength. **Clear** removes the
+current waves. Preview pause also pauses the object and ripple simulation.
+
+This is the sandbox experiment integrated into the app: the test object strikes
+the *mean* sea level, not the animated wave surface. It does not simulate
+buoyancy, splash particles, arbitrary object collisions, or shoreline
+reflections. Large waves, distant views and coarse ocean mesh detail can hide
+small ripples. The GPU simulation uses fixed steps and can slow under sustained
+low frame rates.
+
+Real-time recording includes ripples. Starting an offline take clears existing
+ripples and cancels any falling test object so replay has a known initial state;
+subsequent drops and impacts are recorded. Ripple settings, patch placement and
+clear are locked until that take stops, but manual and automatic drops remain
+available. Offline replay uses the recorded events; pre-existing ripples are
+not captured. Settings export/import preserves ripple controls and patch
+position; older settings and takes without ripples continue to load.
+
 ### Procedural island
 
 An island appears in front of the starting camera. Use **Show island** to hide or

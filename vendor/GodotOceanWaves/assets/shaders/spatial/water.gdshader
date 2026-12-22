@@ -18,6 +18,11 @@ uniform sampler2D shore_heightmap : filter_linear, repeat_disable;
 uniform vec2 shore_extent;
 uniform mat4 shore_world_to_island;
 uniform mat4 shore_island_to_world;
+uniform bool ripple_enabled = false;
+uniform sampler2D ripple_height : filter_linear, repeat_disable;
+uniform vec2 ripple_origin;
+uniform float ripple_size = 32.0;
+uniform float ripple_normal_strength = 1.5;
 
 group_uniforms cascade_data;
 uniform vec4 map_scales[MAX_CASCADES];               // Scales for displacement/normal maps. Packed: [uv scale, displacement scale, normal scale]
@@ -29,6 +34,15 @@ varying float wave_height;
 varying float foam_factor;
 varying float fresnel;
 varying vec3 shore_water_position;
+varying vec2 ripple_world_xz;
+
+float ripple_at(vec2 world_xz) {
+	vec2 uv = (world_xz - ripple_origin) / ripple_size;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+		return 0.0;
+	}
+	return texture(ripple_height, uv).r;
+}
 
 float shore_ground(vec3 world_position) {
 	vec3 local_position = (shore_world_to_island * vec4(world_position, 1.0)).xyz;
@@ -44,6 +58,7 @@ float shore_ground(vec3 world_position) {
 
 void vertex() {
 	UV = VERTEX.xz;
+	ripple_world_xz = VERTEX.xz;
 	float distance_factor = min(exp(-(length(VERTEX.xz - CAMERA_POSITION_WORLD.xz) - 150.0)*0.007), 1.0); // Displacement amonut falls off after 150m.
 
 	// Read displacements from displacement maps.
@@ -59,6 +74,9 @@ void vertex() {
 		displacement *= damping * (1.0 + 0.2 * shallow);
 	}
 	VERTEX += displacement * distance_factor;
+	if (ripple_enabled) {
+		VERTEX.y += ripple_at(ripple_world_xz);
+	}
 	shore_water_position = VERTEX;
 	wave_height = displacement.y;
 }
@@ -120,6 +138,14 @@ void fragment() {
 	ALBEDO = mix(water_color.rgb, foam_color.rgb, foam_factor);
 
 	gradient *= mix(0.015, normal_strength, exp(-dist*0.0175)); // Blend normal with terrain normal as distance increases.
+	if (ripple_enabled) {
+		float step_size = ripple_size / float(textureSize(ripple_height, 0).x);
+		vec2 ripple_gradient = vec2(
+			ripple_at(ripple_world_xz + vec2(step_size, 0.0)) - ripple_at(ripple_world_xz - vec2(step_size, 0.0)),
+			ripple_at(ripple_world_xz + vec2(0.0, step_size)) - ripple_at(ripple_world_xz - vec2(0.0, step_size))
+		) / (2.0 * step_size);
+		gradient.xy += ripple_gradient * ripple_normal_strength;
+	}
 	NORMAL = (VIEW_MATRIX * vec4(normalize(vec3(-gradient.x, 1.0, -gradient.y)), 0.0)).xyz;
 
 	fresnel = mix(pow(1.0 - dot(VIEW, NORMAL), 5.0*exp(-2.69*roughness)) / (1.0 + 22.7*pow(roughness, 1.5)), 1.0, REFLECTANCE);

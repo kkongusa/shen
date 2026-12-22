@@ -1,4 +1,4 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -11,6 +11,8 @@
 [ext_resource type="Script" path="res://shoreline.gd" id="9"]
 [ext_resource type="Script" path="res://auto_flight.gd" id="10"]
 [ext_resource type="Script" path="res://flight_controls.gd" id="11"]
+[ext_resource type="Script" path="res://ripples.gd" id="12"]
+[ext_resource type="Script" path="res://ripple_controls.gd" id="13"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -23,6 +25,9 @@ script = ExtResource("4")
 
 [node name="Shoreline" type="Node" parent="."]
 script = ExtResource("9")
+
+[node name="Ripples" type="Node3D" parent="."]
+script = ExtResource("12")
 
 [node name="AutoFlight" type="Node" parent="."]
 script = ExtResource("10")
@@ -80,6 +85,92 @@ text = "Import settings"
 [node name="Export" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
 layout_mode = 2
 text = "Export settings"
+
+[node name="Ripples" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
+layout_mode = 2
+text = "Ripples..."
+script = ExtResource("13")
+
+[node name="Options" type="AcceptDialog" parent="Controls/Panel/Layout/SettingsButtons/Ripples"]
+title = "Object impact ripples"
+size = Vector2i(430, 300)
+ok_button_text = "Close"
+
+[node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options"]
+offset_left = 8.0
+offset_top = 8.0
+offset_right = 422.0
+offset_bottom = 250.0
+
+[node name="Enabled" type="CheckBox" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
+layout_mode = 2
+text = "Enable ripples"
+
+[node name="Automatic" type="CheckBox" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
+layout_mode = 2
+text = "Drop automatically every 4 seconds"
+
+[node name="Location" type="Label" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
+layout_mode = 2
+
+[node name="Actions" type="HBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
+layout_mode = 2
+
+[node name="Drop" type="Button" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Actions"]
+layout_mode = 2
+text = "Drop object"
+
+[node name="Place" type="Button" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Actions"]
+layout_mode = 2
+text = "Place patch ahead"
+
+[node name="Clear" type="Button" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Actions"]
+layout_mode = 2
+text = "Clear"
+
+[node name="Strength" type="HBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Strength"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Impact strength"
+
+[node name="Value" type="SpinBox" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Strength"]
+layout_mode = 2
+min_value = 0.05
+max_value = 2.0
+step = 0.05
+value = 0.4
+
+[node name="Radius" type="HBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Radius"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Impact radius (m)"
+
+[node name="Value" type="SpinBox" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Radius"]
+layout_mode = 2
+min_value = 0.25
+max_value = 3.0
+step = 0.05
+value = 1.0
+
+[node name="Normal" type="HBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Normal"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Ripple normal strength"
+
+[node name="Value" type="SpinBox" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Normal"]
+layout_mode = 2
+max_value = 4.0
+step = 0.1
+value = 1.5
 
 [node name="Recording" type="HBoxContainer" parent="Controls/Panel/Layout"]
 layout_mode = 2

@@ -46,7 +46,7 @@ fi
 mkdir -p "$runtime/addons/imgui-godot/bin" "$runtime/tests"
 rsync -a "$ocean/assets" "$runtime/"
 rsync -a "$imgui/addons/imgui-godot/" "$runtime/addons/imgui-godot/"
-rsync -a "$app/"*.gd "$app/"*.gdshader "$app/"*.tscn "$app/project.godot" "$runtime/"
+rsync -a "$app/"*.gd "$app/"*.gdshader "$app/"*.glsl "$app/"*.tscn "$app/project.godot" "$runtime/"
 rsync -a "$app/tests/" "$runtime/tests/"
 cp "$ocean/main.gd" "$runtime/main.gd"
 cp "$ocean/main.tscn" "$runtime/ocean_demo.tscn"

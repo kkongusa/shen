@@ -74,8 +74,11 @@ func _run() -> void:
 	if not _begin("apply_settings"):
 		_finish()
 		return
-	SettingsFile.new()._apply(scene, take.data.settings, {}, {})
+	failure = SettingsFile.new()._apply(scene, take.data.settings, {}, {})
 	if not _end("apply_settings", -1, {"island_resolution": scene.get_node("Island").resolution}):
+		_finish()
+		return
+	if not failure.is_empty():
 		_finish()
 		return
 	if not _begin("setup_scene"):
@@ -84,6 +87,7 @@ func _run() -> void:
 	var water = scene.ocean.get_node("Water")
 	water.set_process(false)
 	water.wave_generator.set_process(false)
+	scene.ripples.begin_replay(take.data.get("ripple_events", []))
 	scene.ocean.should_render_imgui = false
 	scene.get_node("Controls").visible = false
 	AudioServer.set_bus_mute(0, true)
@@ -154,6 +158,7 @@ func _run() -> void:
 		if not _begin("apply_take", index):
 			break
 		take.apply_at(float(index) / int(job.fps), scene)
+		scene.ripples.replay_to(float(index) / int(job.fps))
 		if not _end("apply_take", index):
 			break
 		if not _begin("schedule_waves", index):

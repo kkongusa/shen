@@ -53,6 +53,23 @@ func load_take(path: String, scene: Node) -> String:
 		previous_time = float(sample.time)
 	if float(take.samples[0].time) != 0.0 or absf(previous_time - float(take.duration)) > 0.001:
 		return "Take samples do not span its duration."
+	if take.has("ripple_events"):
+		if typeof(take.ripple_events) != TYPE_ARRAY:
+			return "Invalid ripple events."
+		if not take.ripple_events.is_empty() and not take.settings.get("ripples", {}).get("enabled", false):
+			return "Ripple events require enabled ripples."
+		previous_time = -1.0
+		for event in take.ripple_events:
+			if typeof(event) != TYPE_DICTIONARY or not _number(event.get("time"), 0.0, float(take.duration)) or float(event.time) < previous_time:
+				return "Invalid or unordered ripple event time."
+			if event.get("kind") not in ["drop", "impact"] or not _array(event.get("position"), 2, -1000000.0, 1000000.0):
+				return "Invalid ripple event."
+			if not _number(event.get("strength"), 0.05, 2.0) or not _number(event.get("radius"), 0.25, 3.0):
+				return "Invalid ripple impact parameters."
+			var center: Array = take.settings.ripples.center
+			if absf(float(event.position[0]) - float(center[0])) >= 16.0 or absf(float(event.position[1]) - float(center[1])) >= 16.0:
+				return "Ripple event lies outside the patch."
+			previous_time = float(event.time)
 	data = take
 	audio_path = selected_audio
 	cursor = 0
