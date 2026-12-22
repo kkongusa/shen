@@ -1,0 +1,28 @@
+{
+  "sources": {
+    "pirate": {"directory": "assets/quaternius/pirate-kit/models", "label": "Quaternius Pirate Kit"},
+    "village": {"directory": "assets/quaternius/medieval-village-megakit/glTF", "label": "Quaternius Medieval Village"},
+    "shen": {"directory": "assets/shen/huts/models", "label": "Shen"}
+  },
+  "assets": [
+    {"id": "pirate_house_1", "kind": "house", "source": "pirate", "file": "Environment_House1.gltf", "name": "Pirate hut 1", "scale": [0.75, 0.75], "footprint": [5.9, 1.8]},
+    {"id": "pirate_house_2", "kind": "house", "source": "pirate", "file": "Environment_House2.gltf", "name": "Pirate hut 2", "scale": [0.75, 0.75], "footprint": [1.6, 1.6]},
+    {"id": "pirate_house_3", "kind": "house", "source": "pirate", "file": "Environment_House3.gltf", "name": "Pirate hut 3", "scale": [0.75, 0.75], "footprint": [3.2, 1.5]},
+    {"id": "shen_beach_cabin", "kind": "house", "source": "shen", "file": "beach_cabin.glb", "name": "Beach cabin", "scale": [1.0, 1.0], "footprint": [3.5, 4.25], "ground_footprint": [2.9, 4.2], "fit_span": 0.35, "embed": 0.03},
+    {"id": "shen_palapa_shelter", "kind": "house", "source": "shen", "file": "palapa_shelter.glb", "name": "Palapa shelter", "scale": [1.0, 1.0], "footprint": [3.5, 3.5], "ground_footprint": [2.7, 3.3], "fit_span": 0.35, "embed": 0.03},
+    {"id": "pirate_palm_1", "kind": "palm", "source": "pirate", "file": "Environment_PalmTree_1.gltf", "name": "Palm 1", "scale": [1.1, 1.7]},
+    {"id": "pirate_palm_2", "kind": "palm", "source": "pirate", "file": "Environment_PalmTree_2.gltf", "name": "Palm 2", "scale": [1.1, 1.7]},
+    {"id": "pirate_palm_3", "kind": "palm", "source": "pirate", "file": "Environment_PalmTree_3.gltf", "name": "Palm 3", "scale": [1.1, 1.7]},
+    {"id": "village_vine_1", "kind": "foliage", "source": "village", "file": "Prop_Vine1.gltf", "name": "Ground vine 1", "scale": [0.6, 1.2], "pitch_degrees": 90, "offset_y": 0.12},
+    {"id": "village_vine_2", "kind": "foliage", "source": "village", "file": "Prop_Vine2.gltf", "name": "Ground vine 2", "scale": [0.6, 1.2], "pitch_degrees": 90, "offset_y": 0.12},
+    {"id": "village_vine_4", "kind": "foliage", "source": "village", "file": "Prop_Vine4.gltf", "name": "Ground vine 4", "scale": [0.6, 1.2], "pitch_degrees": 90, "offset_y": 0.12},
+    {"id": "village_vine_5", "kind": "foliage", "source": "village", "file": "Prop_Vine5.gltf", "name": "Ground vine 5", "scale": [0.6, 1.2], "pitch_degrees": 90, "offset_y": 0.12},
+    {"id": "village_vine_6", "kind": "foliage", "source": "village", "file": "Prop_Vine6.gltf", "name": "Ground vine 6", "scale": [0.6, 1.2], "pitch_degrees": 90, "offset_y": 0.12},
+    {"id": "village_vine_9", "kind": "foliage", "source": "village", "file": "Prop_Vine9.gltf", "name": "Ground vine 9", "scale": [0.6, 1.2], "pitch_degrees": 90, "offset_y": 0.12},
+    {"id": "pirate_rock_1", "kind": "rock", "source": "pirate", "file": "Environment_Rock_1.gltf", "name": "Rock 1", "scale": [0.8, 1.1]},
+    {"id": "pirate_rock_2", "kind": "rock", "source": "pirate", "file": "Environment_Rock_2.gltf", "name": "Rock 2", "scale": [0.8, 1.1]},
+    {"id": "pirate_rock_3", "kind": "rock", "source": "pirate", "file": "Environment_Rock_3.gltf", "name": "Rock 3", "scale": [0.8, 1.1]},
+    {"id": "pirate_rock_4", "kind": "rock", "source": "pirate", "file": "Environment_Rock_4.gltf", "name": "Rock 4", "scale": [0.8, 1.1]},
+    {"id": "pirate_rock_5", "kind": "rock", "source": "pirate", "file": "Environment_Rock_5.gltf", "name": "Rock 5", "scale": [0.8, 1.1]}
+  ]
+}

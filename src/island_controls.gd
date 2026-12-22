@@ -1,5 +1,10 @@
 extends VBoxContainer
 
+const Catalog = preload("res://island_asset_catalog.gd")
+const AssetGallery = preload("res://island_asset_gallery.gd")
+
+var asset_gallery: AssetGallery
+
 @onready var island = get_node("../../../../Island")
 @onready var enabled: CheckBox = $Enabled
 @onready var seed_input: SpinBox = $Parameters/Seed
@@ -54,6 +59,17 @@ func _ready() -> void:
 	rock_picker.color_changed.connect(func(color): island_material.set_shader_parameter("rock_color", color))
 	surface_input.value_changed.connect(func(value): island_material.set_shader_parameter("surface_detail", value))
 	sand_material_input.toggled.connect(func(value): island_material.set_shader_parameter("sand_material_enabled", value))
+	asset_gallery = AssetGallery.new()
+	advanced.add_child(asset_gallery)
+	$Advanced/Layout/AssetLibrary.pressed.connect(asset_gallery.open)
+	asset_gallery.selection_changed.connect(_update_asset_summary)
+	_update_asset_summary()
+
+func _update_asset_summary() -> void:
+	var lines: Array[String] = []
+	for kind in Catalog.KINDS:
+		lines.append("%s: %s" % [Catalog.KINDS[kind], Catalog.display_name(asset_gallery.selections[kind])])
+	$Advanced/Layout/AssetLibrary.tooltip_text = "\n".join(lines) + "\nSelections apply with Generate island."
 
 func _generate() -> void:
 	island.resolution = resolution_input.get_selected_id()
@@ -68,6 +84,7 @@ func _generate() -> void:
 	island.tree_density = tree_input.value
 	island.plant_density = plant_input.value
 	island.building_density = building_input.value
+	island.population_assets = asset_gallery.selections.duplicate()
 	island.generate(int(seed_input.value), radius_input.value, height_input.value)
 
 func _randomize() -> void:
@@ -101,6 +118,7 @@ func settings_snapshot() -> Dictionary:
 			"trees": island.tree_density,
 			"plants": island.plant_density,
 			"buildings": island.building_density,
+			"assets": island.population_assets.duplicate(),
 		},
 	}
 
@@ -123,6 +141,8 @@ func apply_settings(data: Dictionary) -> void:
 	tree_input.set_value_no_signal(population.get("trees", 100.0))
 	plant_input.set_value_no_signal(population.get("plants", 100.0))
 	building_input.set_value_no_signal(population.get("buildings", 100.0))
+	asset_gallery.set_selections(population.get("assets", Catalog.defaults()))
+	_update_asset_summary()
 	surface_input.set_value_no_signal(data.get("surface_detail", 0.0))
 	sand_picker.color = _array_color(data.get("sand_color", _color_array(island.DEFAULT_SAND)))
 	grass_picker.color = _array_color(data.get("grass_color", _color_array(island.DEFAULT_GRASS)))
@@ -139,6 +159,8 @@ func update_controls(capture_active: bool) -> void:
 	$Parameters/Generate.disabled = capture_active
 	$Parameters/Randomize.disabled = capture_active
 	$Advanced/Layout/Generate.disabled = capture_active
+	$Advanced/Layout/AssetLibrary.disabled = capture_active
+	asset_gallery.set_locked(capture_active)
 
 func _color_array(color: Color) -> Array:
 	return [color.r, color.g, color.b]

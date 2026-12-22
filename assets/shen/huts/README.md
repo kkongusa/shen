@@ -35,10 +35,14 @@ Rendered in Godot 4.3 from the **reimported GLB exports**, not the source scene:
   lighting bake, animations or furnished cabin interior are supplied. Review
   performance before placing many copies. They need a reasonably level site;
   neither the steps nor the posts conform automatically to uneven terrain.
-- **Not yet integrated into Shen's build or island population.** The existing
-  Quaternius huts remain unchanged. Future integration must copy the selected
-  GLBs into the generated Godot project and adjust house footprint and
-  placement rules for these larger models.
+- In the main app, open **Island Details > Choose population assets... > Huts**.
+  Select **Beach cabin** or **Palapa shelter**, close with **Done**, then click
+  **Generate island**. Both models are staged automatically during `make all`.
+  The default Original mix still uses the original Quaternius huts.
+  Placement checks level ground beneath the deck/steps, keeps spacing for roof
+  overhang and slightly embeds the ground-level pivot. Wider beaches provide
+  more potential sites; density is a target, not a guarantee. Keep Huts density
+  modest because these models have approximately 50,000 triangles each.
 
 `models/manifest.json` records validated dimensions, triangle counts and
 material names. The two GLBs are approximately 13-14 MiB each; the material images

@@ -1,9 +1,34 @@
 # Asset library
 
-Assets are organized by creator and pack. The build copies the
-selected palms, huts, rocks and vines used by island generation into the
-generated Godot project. When using another model, include its referenced
-buffers and textures as well.
+Assets are organized by creator and pack. The build copies the models registered
+in the [population catalog](../src/island_assets.json) into the generated Godot
+project, including referenced glTF buffers and textures. In Island Details,
+**Choose population assets...** provides clickable, rendered thumbnails grouped
+by Huts, Palms, Plants and Rocks. Choices apply with **Generate island**.
+
+## Adding a placeable model
+
+1. Keep the model and its license/provenance under the appropriate creator/pack
+   directory. Use a self-contained GLB or glTF with relative buffer/image paths.
+2. Register the source directory and display label in `sources` in the
+   [catalog](../src/island_assets.json), then add an `assets` entry with a unique
+   stable ID, `kind` (`house`, `palm`, `foliage` or `rock`), source, filename and
+   display name. IDs are stored in settings/takes; do not rename existing IDs.
+3. Use the existing scale range for palms, plants or rocks. Huts use the first
+   scale value as a fixed scale. Optional `pitch_degrees` and `offset_y` correct
+   orientation/pivot differences. A hut's `footprint` gives X/Z half-extents in
+   metres **after scaling**, including roof overhang, for spacing.
+   Optional `ground_footprint` gives deck/steps half-extents; these use a 3x3
+   terrain check and ground the pivot at the lowest sampled height. `fit_span`
+   limits terrain height variation and `embed` controls slight ground embedding.
+   Without a ground footprint, huts retain the original corner-fit behavior.
+4. Run `make all`; registered models appear automatically in the gallery.
+   Test orientation, footprint, ground fit and density in the application.
+   New files are not discovered by scanning arbitrary folders at runtime.
+
+The default **Original mix** intentionally retains the previous three variants
+per category. New registrations become explicit choices without changing older
+islands. Modular walls/roofs are not complete huts and are not listed as such.
 
 ## Quaternius
 
@@ -35,5 +60,7 @@ use. See the [material inventory](./ambientcg/README.md).
 
 [`shen/`](./shen/) holds original, authored assets. The
 [tropical huts](./shen/huts/README.md) include portable PBR GLBs, rendered
-previews and deterministic regeneration source. They are standalone assets and
-are not yet used by island population.
+previews and deterministic regeneration source. Both huts are integrated into
+island generation through the Huts thumbnail gallery; choose them explicitly
+instead of Original mix. These detailed models need level ground and cost more
+to render than the low-poly Quaternius huts.

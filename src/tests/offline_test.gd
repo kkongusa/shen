@@ -86,6 +86,9 @@ func _run() -> void:
 	scene.island_controls.beach_height_input.value = 0.7
 	scene.island_controls.surface_input.value = 0.5
 	scene.island_controls.sand_material_input.button_pressed = true
+	var assets: Dictionary = scene.island_controls.asset_gallery.selections.duplicate()
+	assets.house = "shen_beach_cabin"
+	scene.island_controls.asset_gallery.set_selections(assets)
 	scene.island_controls.get_node("Advanced/Layout/Generate").pressed.emit()
 	for picker in [scene.island_controls.sand_picker, scene.island_controls.grass_picker, scene.island_controls.rock_picker]:
 		picker.color = Color.GREEN
@@ -120,6 +123,7 @@ func _run() -> void:
 	check(take.data.samples.size() > 2, "take captures multiple camera samples")
 	check(is_equal_approx(take.data.settings.island.width_scale, 1.4) and is_equal_approx(take.data.settings.island.fine_detail, 0.8) and is_equal_approx(take.data.settings.island.surface_detail, 0.5), "take captures island detail and appearance for offline rendering")
 	check(take.data.settings.island.population == scene.island_controls.settings_snapshot().population, "take captures island population settings")
+	check(take.data.settings.island.population.assets.house == "shen_beach_cabin", "offline take captures the selected Shen hut")
 	check(is_equal_approx(take.data.settings.island.beach_width, 20.0), "take captures beach width for offline rendering")
 	check(is_equal_approx(take.data.settings.island.beach_height, 0.7), "take captures beach height for offline rendering")
 	check(take.data.settings.island.sand_material_enabled, "take captures the sand material for offline rendering")

@@ -4,6 +4,7 @@ const MidiFile = preload("res://midi_file.gd")
 const WavFile = preload("res://wav_file.gd")
 const AudioLevel = preload("res://audio_level.gd")
 const Island = preload("res://island.gd")
+const AssetCatalog = preload("res://island_asset_catalog.gd")
 const MAX_FILE_SIZE := 1024 * 1024
 const CASCADE_FIELDS := ["displacement_scale", "normal_scale", "wind_speed", "wind_direction", "fetch_length", "swell", "spread", "detail", "whitecap", "foam_amount"]
 const ISLAND_DETAIL_FIELDS := ["resolution", "width_scale", "length_scale", "coastline", "roughness", "fine_detail", "surface_detail", "sand_color", "grass_color", "rock_color"]
@@ -200,6 +201,12 @@ func _validate(data: Dictionary, app: Node) -> String:
 			error = _check_numbers(population, {"trees": [0.0, 200.0], "plants": [0.0, 200.0], "buildings": [0.0, 200.0]})
 			if not error.is_empty():
 				return "Island population " + error
+			if population.has("assets"):
+				if typeof(population.assets) != TYPE_DICTIONARY:
+					return "Invalid island population assets."
+				for kind in AssetCatalog.KINDS:
+					if not population.assets.has(kind) or typeof(population.assets[kind]) != TYPE_STRING or not AssetCatalog.valid_selection(kind, population.assets[kind]):
+						return "Invalid island population asset: " + kind
 			error = _check_steps(population, {"trees": 10.0, "plants": 10.0, "buildings": 10.0})
 			if not error.is_empty():
 				return "Island population " + error

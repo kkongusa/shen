@@ -177,6 +177,21 @@ Open **Details...** for:
   Objects avoid water and steep ground; huts also need sufficiently level space,
   so actual counts can be lower on small or steep islands. Disable population
   and generate to remove the objects.
+- **Choose population assets...** opens an on-demand thumbnail gallery. Switch
+  between **Huts**, **Palms**, **Plants** and **Rocks**, then click a model.
+  Cards identify the source pack; hover for details. Close with **Done**, then
+  click **Generate island** to apply your choices. Each category is independent.
+  The gallery includes all five complete huts (three Pirate Kit huts and Shen's
+  detailed beach cabin and palapa), three palms, six ground vines and five rocks.
+  The Medieval Village subset contains modular building parts, not assembled huts.
+  **Original mix** retains the previous random variants and is the default.
+  Specific choices are saved in settings and offline takes after generation;
+  older population settings without model choices use the original mixes.
+  Thumbnails render on demand and are cached for the current session.
+  Shen huts have approximately 50,000 triangles each: keep Huts density modest
+  for recording. They require level ground under their decks and steps; increase
+  Beach width if too few fit. Population does not resize or flatten the terrain
+  to force a requested number of huts.
 
 The shoreline uses a terrain height map to reduce wave displacement in shallow
 water, hide water below the ground, add foam, and darken wet sand. These are

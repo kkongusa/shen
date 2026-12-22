@@ -31,6 +31,7 @@ var populate_enabled := true
 var tree_density := 100.0
 var plant_density := 100.0
 var building_density := 100.0
+var population_assets := preload("res://island_asset_catalog.gd").defaults()
 var height_texture: ImageTexture
 var terrain_extent := Vector2.ZERO
 
