@@ -1,10 +1,11 @@
 # Asset library
 
-Assets are organized by creator and pack. The build copies the models registered
-in the [population catalog](../src/island_assets.json) into the generated Godot
+Assets are organized by creator and pack. The build copies the models and materials registered
+in the [island catalog](../src/island_assets.json) into the generated Godot
 project, including referenced glTF buffers and textures. In Island Details,
-**Choose population assets...** provides clickable, rendered thumbnails grouped
-by Huts, Palms, Plants and Rocks. Choices apply with **Generate island**.
+**Choose assets & materials...** provides clickable, rendered thumbnails grouped
+by Huts, Palms, Plants, Rocks, Mountains & cliffs and Inland slopes.
+Choices apply with **Generate island**.
 
 ## Adding a placeable model
 
@@ -30,6 +31,18 @@ The default **Original mix** intentionally retains the previous three variants
 per category. New registrations become explicit choices without changing older
 islands. Modular walls/roofs are not complete huts and are not listed as such.
 
+## Adding a terrain material
+
+Keep its maps and provenance under the creator/pack directory, then add a
+catalog entry with a stable `id`, `kind` (`mountain` or `inland`), `source`,
+display `name`, `file` prefix and positive `tile_metres` scale.
+For example, `file: "rock030/Rock030_1K-JPG"` names maps ending in `_Color.jpg`,
+`_NormalGL.jpg`, `_Roughness.jpg` and `_AmbientOcclusion.jpg`. All four are required.
+`make all` stages them with mipmaps and makes the material available in its
+gallery category. Its sphere preview and the island use the same triplanar PBR
+shader. Materials are separate from population models and work without
+population enabled. Beach sand retains its existing independent checkbox.
+
 ## Quaternius
 
 - `quaternius/pirate-kit`: [Pirate Kit](https://quaternius.com/packs/piratekit.html)
@@ -51,10 +64,10 @@ source and license information with any additional packs.
 
 ## ambientCG
 
-[`ambientcg/`](./ambientcg/) contains CC0 1K beach-sand and rock material maps
-with source URLs, archive checksums and licensing. Shen optionally uses the
-sand material on sandy island terrain; the rock material is stored for future
-use. See the [material inventory](./ambientcg/README.md).
+[`ambientcg/`](./ambientcg/) contains CC0 1K beach-sand, cliff-rock and grass/soil
+material maps with source URLs, archive checksums and licensing. Shen optionally
+uses them on the corresponding terrain zones. See the
+[material inventory](./ambientcg/README.md).
 
 ## Shen
 

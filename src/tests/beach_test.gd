@@ -130,6 +130,65 @@ func test_sand_material(scene) -> void:
 	check(not controls.sand_material_input.button_pressed and not material.get_shader_parameter("sand_material_enabled"), "older settings restore untextured sand")
 
 
+func test_terrain_materials(scene) -> void:
+	var controls = scene.island_controls
+	var island = scene.get_node("Island")
+	var material: ShaderMaterial = island.material_override
+	var saved: Dictionary = controls.settings_snapshot()
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var camera_transform := camera.global_transform
+	var water: Node3D = scene.ocean.get_node("Water")
+	var population: Node3D = island.get_node("Population")
+	var panel: Control = scene.get_node("Controls/Panel")
+	water.hide()
+	population.hide()
+	panel.hide()
+	material.set_shader_parameter("shore_enabled", false)
+	camera.global_position = island.global_position + Vector3(0, 55, -65)
+	camera.look_at(island.global_position + Vector3(0, 15, 0), Vector3.UP)
+	for i in 30:
+		await process_frame
+	var original := await rendered_image()
+	var materials = preload("res://island_surface_materials.gd")
+	var catalog = preload("res://island_asset_catalog.gd")
+	for kind in catalog.SURFACE_KINDS:
+		var selected: Dictionary = catalog.surface_defaults()
+		selected[kind] = catalog.entries(kind)[0].id
+		materials.apply(material, selected)
+		var textured := await rendered_image()
+		var difference := image_difference(original, textured)
+		print(kind, " material rendered difference: ", difference)
+		check(difference > 0.001, "selected " + kind + " material visibly changes actual terrain")
+		materials.apply(material, catalog.surface_defaults())
+		var restored := await rendered_image()
+		check(image_difference(original, restored) < 0.001, "Original color restores " + kind + " rendering")
+
+	# Exercise triplanar shading on near-vertical faces as well as terrain slopes.
+	var sphere: MeshInstance3D = materials.preview("ambientcg_rock030")
+	island.add_child(sphere)
+	sphere.position = Vector3(0, 50, 0)
+	camera.global_position = island.to_global(sphere.position + Vector3(6, 3, -8))
+	camera.look_at(sphere.global_position, Vector3.UP)
+	for i in 30:
+		await process_frame
+	var detailed := await rendered_image()
+	var preview_material: ShaderMaterial = sphere.material_override
+	var normal: Texture2D = preview_material.get_shader_parameter("mountain_normal")
+	var flat_image := Image.create(4, 4, false, Image.FORMAT_RGB8)
+	flat_image.fill(Color(0.5, 0.5, 1.0))
+	preview_material.set_shader_parameter("mountain_normal", ImageTexture.create_from_image(flat_image))
+	var flat := await rendered_image()
+	check(image_difference(detailed, flat) > 0.0005, "triplanar normal maps visibly affect steep surface lighting")
+	preview_material.set_shader_parameter("mountain_normal", normal)
+	sphere.free()
+	camera.global_transform = camera_transform
+	water.show()
+	population.show()
+	panel.show()
+	material.set_shader_parameter("shore_enabled", island.is_visible_in_tree())
+	controls.apply_settings(saved)
+
+
 func _run() -> void:
 	var scene = load("res://waves1.tscn").instantiate()
 	root.add_child(scene)
@@ -144,6 +203,7 @@ func _run() -> void:
 	check(controls.sand_material_input.is_visible_in_tree() and controls.sand_material_input.get_global_rect().end.y <= controls.advanced.get_visible_rect().end.y, "sand material option fits in the details dialog")
 	controls.advanced.hide()
 	await test_sand_material(scene)
+	await test_terrain_materials(scene)
 	var water: Node3D = scene.ocean.get_node("Water")
 	var sea_level: float = water.global_position.y - island.global_position.y
 	check(is_equal_approx(island.beach_height, 0.3), "default beach height is 0.3 m above calm sea level")

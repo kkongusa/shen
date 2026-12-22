@@ -35,7 +35,7 @@ Rendered in Godot 4.3 from the **reimported GLB exports**, not the source scene:
   lighting bake, animations or furnished cabin interior are supplied. Review
   performance before placing many copies. They need a reasonably level site;
   neither the steps nor the posts conform automatically to uneven terrain.
-- In the main app, open **Island Details > Choose population assets... > Huts**.
+- In the main app, open **Island Details > Choose assets & materials... > Huts**.
   Select **Beach cabin** or **Palapa shelter**, close with **Done**, then click
   **Generate island**. Both models are staged automatically during `make all`.
   The default Original mix still uses the original Quaternius huts.

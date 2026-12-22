@@ -168,7 +168,7 @@ Open **Details...** for:
   takes; older files use the original untextured sand. Appearance is captured
   when an offline take starts, so later edits do not change that take.
   The CC0 sand and rock downloads and their provenance are in
-  [the material inventory](../assets/ambientcg/README.md); rock is not yet applied.
+  [the material inventory](../assets/ambientcg/README.md).
 - **Populate island with assets** adds stylized palms, ground foliage, rocks and
   huts. Adjust the **Palms**, **Plants**, and **Huts** percentages independently
   from 0 to 200, then generate the island. Plants also controls rocks. Population
@@ -177,7 +177,7 @@ Open **Details...** for:
   Objects avoid water and steep ground; huts also need sufficiently level space,
   so actual counts can be lower on small or steep islands. Disable population
   and generate to remove the objects.
-- **Choose population assets...** opens an on-demand thumbnail gallery. Switch
+- **Choose assets & materials...** opens an on-demand thumbnail gallery. Switch
   between **Huts**, **Palms**, **Plants** and **Rocks**, then click a model.
   Cards identify the source pack; hover for details. Close with **Done**, then
   click **Generate island** to apply your choices. Each category is independent.
@@ -192,6 +192,19 @@ Open **Details...** for:
   for recording. They require level ground under their decks and steps; increase
   Beach width if too few fit. Population does not resize or flatten the terrain
   to force a requested number of huts.
+- The same gallery has two terrain-material categories: **Mountains & cliffs**
+  offers ambientCG **Rock030** cliff rock, and **Inland slopes** offers
+  **Ground037** grass/moss/soil. Their PBR sphere previews use the island shader.
+  Click a material, close with **Done**, then **Generate island** to apply.
+  Materials blend into the existing slope/height terrain zones, using triplanar
+  color, normal, roughness and ambient occlusion mapping to avoid stretching on
+  steep faces. Mipmaps reduce distant shimmer; broad color variation softens
+  repetition. They do not change the mesh, silhouette, shoreline, placed object
+  materials or population. **Original color** restores each zone's existing
+  color-picker shading and is the default, including for old settings/takes.
+  Choices work independently of population and beach sand, and are saved in
+  settings and offline takes after generation. Active textures replace the
+  Grass/Rock picker colors; switch to Original color to use those pickers.
 
 The shoreline uses a terrain height map to reduce wave displacement in shallow
 water, hide water below the ground, add foam, and darken wet sand. These are

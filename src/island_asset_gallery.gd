@@ -3,8 +3,11 @@ extends AcceptDialog
 signal selection_changed
 
 const Catalog = preload("res://island_asset_catalog.gd")
+const SurfaceMaterials = preload("res://island_surface_materials.gd")
 
 var selections := Catalog.defaults()
+var surface_selections := Catalog.surface_defaults()
+var kinds := Catalog.gallery_kinds()
 var category: OptionButton
 var grid: GridContainer
 var summary: Label
@@ -21,14 +24,14 @@ var locked := false
 
 
 func _ready() -> void:
-	title = "Island population assets"
+	title = "Island assets & materials"
 	ok_button_text = "Done"
 	min_size = Vector2i(640, 480)
 	var layout := VBoxContainer.new()
 	add_child(layout)
 	category = OptionButton.new()
-	for kind in Catalog.KINDS:
-		category.add_item(Catalog.KINDS[kind])
+	for kind in kinds:
+		category.add_item(kinds[kind])
 	layout.add_child(category)
 	category.item_selected.connect(_show_category)
 	summary = Label.new()
@@ -68,6 +71,12 @@ func set_selections(values: Dictionary) -> void:
 		_show_category(category.selected)
 
 
+func set_surface_selections(values: Dictionary) -> void:
+	surface_selections = values.duplicate()
+	if is_node_ready() and visible:
+		_show_category(category.selected)
+
+
 func set_locked(value: bool) -> void:
 	locked = value
 	for card in cards.values():
@@ -77,7 +86,11 @@ func set_locked(value: bool) -> void:
 
 
 func _kind() -> String:
-	return Catalog.KINDS.keys()[category.selected]
+	return kinds.keys()[category.selected]
+
+
+func _selection() -> String:
+	return surface_selections[_kind()] if Catalog.SURFACE_KINDS.has(_kind()) else selections[_kind()]
 
 
 func _show_category(index: int) -> void:
@@ -89,9 +102,14 @@ func _show_category(index: int) -> void:
 	for child in grid.get_children():
 		child.free()
 	var group := ButtonGroup.new()
-	_add_card("mix", "Original mix", "The original random variants; existing island appearance is preserved.", group)
+	if Catalog.SURFACE_KINDS.has(_kind()):
+		_add_card("original", "Original color", "Use the existing terrain color picker without a texture.", group)
+	else:
+		_add_card("mix", "Original mix", "The original random variants; existing island appearance is preserved.", group)
 	for item in Catalog.entries(_kind()):
 		var details := "%s\n%s" % [item.name, Catalog.source_name(item)]
+		if Catalog.SURFACE_KINDS.has(item.kind):
+			details += "\nPBR terrain material; triplanar mapping at %.1f m per tile.\nChanges appearance only, not mountain shape or object models." % float(item.tile_metres)
 		if item.source == "shen":
 			details += "\nDetailed model (~50k triangles); fewer copies are recommended."
 		_add_card(item.id, item.name, details, group)
@@ -106,7 +124,7 @@ func _add_card(asset_id: String, caption: String, details: String, group: Button
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.toggle_mode = true
 	button.button_group = group
-	button.button_pressed = selections[_kind()] == asset_id
+	button.button_pressed = _selection() == asset_id
 	button.disabled = locked
 	button.tooltip_text = details
 	var selected_style := StyleBoxFlat.new()
@@ -127,9 +145,9 @@ func _add_card(asset_id: String, caption: String, details: String, group: Button
 	layout.offset_right = -8
 	layout.offset_bottom = -8
 	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if asset_id == "mix":
+	if asset_id in ["mix", "original"]:
 		var mix := Label.new()
-		mix.text = "MIX"
+		mix.text = "MIX" if asset_id == "mix" else "COLOR"
 		mix.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		mix.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		mix.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -152,7 +170,7 @@ func _add_card(asset_id: String, caption: String, details: String, group: Button
 	label.add_theme_font_size_override("font_size", 14)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layout.add_child(label)
-	if asset_id != "mix":
+	if asset_id not in ["mix", "original"]:
 		var source := Label.new()
 		source.text = Catalog.source_name(Catalog.entry(asset_id))
 		source.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -164,15 +182,18 @@ func _add_card(asset_id: String, caption: String, details: String, group: Button
 func _choose(asset_id: String) -> void:
 	if locked:
 		return
-	selections[_kind()] = asset_id
+	if Catalog.SURFACE_KINDS.has(_kind()):
+		surface_selections[_kind()] = asset_id
+	else:
+		selections[_kind()] = asset_id
 	cards[asset_id].button_pressed = true
 	_update_summary()
 	selection_changed.emit()
 
 
 func _update_summary() -> void:
-	summary.text = "%s: %s" % [Catalog.KINDS[_kind()], Catalog.display_name(selections[_kind()])]
-	hint.text = "Click a model, then Generate island to apply.\nOther categories keep their choices."
+	summary.text = "%s: %s" % [kinds[_kind()], Catalog.display_name(_selection())]
+	hint.text = "Click an asset, then Generate island to apply.\nOther categories keep their choices."
 	if not pending.is_empty() or not rendering_id.is_empty():
 		hint.text += " Rendering previews..."
 
@@ -217,10 +238,14 @@ func _start_preview(asset_id: String) -> void:
 	var holder := Node3D.new()
 	stage.add_child(holder)
 	var item := Catalog.entry(asset_id)
-	var instance: Node3D = Catalog.scene_for(item).instantiate()
+	var instance: Node3D
+	if Catalog.SURFACE_KINDS.has(item.kind):
+		instance = SurfaceMaterials.preview(asset_id)
+	else:
+		instance = Catalog.scene_for(item).instantiate()
+		instance.rotation.x = deg_to_rad(float(item.get("pitch_degrees", 0.0)))
+		instance.scale = Vector3.ONE * float(item.scale[0])
 	holder.add_child(instance)
-	instance.rotation.x = deg_to_rad(float(item.get("pitch_degrees", 0.0)))
-	instance.scale = Vector3.ONE * float(item.scale[0])
 	var bounds := Catalog.model_bounds(holder)
 	var environment := WorldEnvironment.new()
 	environment.environment = Environment.new()
@@ -238,6 +263,8 @@ func _start_preview(asset_id: String) -> void:
 	stage.add_child(camera)
 	var center := bounds.get_center()
 	var distance := maxf(bounds.size.length() * 0.5, 0.1) / sin(deg_to_rad(20.0)) * 1.08
+	if Catalog.SURFACE_KINDS.has(item.kind):
+		distance = bounds.size.x * 0.5 / sin(deg_to_rad(20.0)) * 1.08
 	camera.position = center + Vector3(1.0, 0.65, -1.2).normalized() * distance
 	camera.near = 0.01
 	camera.far = maxf(distance * 5.0, 100.0)

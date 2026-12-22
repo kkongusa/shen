@@ -2,7 +2,8 @@
   "sources": {
     "pirate": {"directory": "assets/quaternius/pirate-kit/models", "label": "Quaternius Pirate Kit"},
     "village": {"directory": "assets/quaternius/medieval-village-megakit/glTF", "label": "Quaternius Medieval Village"},
-    "shen": {"directory": "assets/shen/huts/models", "label": "Shen"}
+    "shen": {"directory": "assets/shen/huts/models", "label": "Shen"},
+    "ambientcg": {"directory": "assets/ambientcg", "label": "ambientCG (CC0)"}
   },
   "assets": [
     {"id": "pirate_house_1", "kind": "house", "source": "pirate", "file": "Environment_House1.gltf", "name": "Pirate hut 1", "scale": [0.75, 0.75], "footprint": [5.9, 1.8]},
@@ -23,6 +24,8 @@
     {"id": "pirate_rock_2", "kind": "rock", "source": "pirate", "file": "Environment_Rock_2.gltf", "name": "Rock 2", "scale": [0.8, 1.1]},
     {"id": "pirate_rock_3", "kind": "rock", "source": "pirate", "file": "Environment_Rock_3.gltf", "name": "Rock 3", "scale": [0.8, 1.1]},
     {"id": "pirate_rock_4", "kind": "rock", "source": "pirate", "file": "Environment_Rock_4.gltf", "name": "Rock 4", "scale": [0.8, 1.1]},
-    {"id": "pirate_rock_5", "kind": "rock", "source": "pirate", "file": "Environment_Rock_5.gltf", "name": "Rock 5", "scale": [0.8, 1.1]}
+    {"id": "pirate_rock_5", "kind": "rock", "source": "pirate", "file": "Environment_Rock_5.gltf", "name": "Rock 5", "scale": [0.8, 1.1]},
+    {"id": "ambientcg_rock030", "kind": "mountain", "source": "ambientcg", "file": "rock030/Rock030_1K-JPG", "name": "Cliff rock - Rock030", "tile_metres": 4.0},
+    {"id": "ambientcg_ground037", "kind": "inland", "source": "ambientcg", "file": "ground037/Ground037_1K-JPG", "name": "Grass / soil - Ground037", "tile_metres": 2.1}
   ]
 }

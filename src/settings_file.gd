@@ -148,6 +148,12 @@ func _validate(data: Dictionary, app: Node) -> String:
 			return "Missing or invalid island enabled."
 		if island.has("sand_material_enabled") and typeof(island.sand_material_enabled) != TYPE_BOOL:
 			return "Invalid island sand_material_enabled."
+		if island.has("surface_materials"):
+			if typeof(island.surface_materials) != TYPE_DICTIONARY:
+				return "Invalid island surface_materials."
+			for kind in AssetCatalog.SURFACE_KINDS:
+				if not island.surface_materials.has(kind) or typeof(island.surface_materials[kind]) != TYPE_STRING or not AssetCatalog.valid_selection(kind, island.surface_materials[kind]):
+					return "Invalid island surface material: " + kind
 		error = _check_numbers(island, {"seed": [0.0, 999999.0], "radius": [20.0, 100.0], "height": [10.0, 80.0]})
 		if not error.is_empty():
 			return "Island " + error

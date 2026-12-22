@@ -2,6 +2,8 @@ extends RefCounted
 
 const DATA := preload("res://island_assets.json")
 const KINDS := {"house": "Huts", "palm": "Palms", "foliage": "Plants", "rock": "Rocks"}
+const SURFACE_KINDS := {"mountain": "Mountains & cliffs", "inland": "Inland slopes"}
+const MATERIAL_MAPS := {"albedo": "Color", "normal": "NormalGL", "roughness": "Roughness", "ao": "AmbientOcclusion"}
 const DEFAULT_MIX := {
 	"house": ["pirate_house_1", "pirate_house_2", "pirate_house_3"],
 	"palm": ["pirate_palm_1", "pirate_palm_2", "pirate_palm_3"],
@@ -14,6 +16,16 @@ static var scenes: Dictionary = {}
 
 static func defaults() -> Dictionary:
 	return {"house": "mix", "palm": "mix", "foliage": "mix", "rock": "mix"}
+
+
+static func surface_defaults() -> Dictionary:
+	return {"mountain": "original", "inland": "original"}
+
+
+static func gallery_kinds() -> Dictionary:
+	var kinds := KINDS.duplicate()
+	kinds.merge(SURFACE_KINDS)
+	return kinds
 
 
 static func entries(kind: String) -> Array:
@@ -31,6 +43,8 @@ static func entry(asset_id: String) -> Dictionary:
 static func valid_selection(kind: String, asset_id: String) -> bool:
 	if asset_id == "mix":
 		return KINDS.has(kind)
+	if asset_id == "original":
+		return SURFACE_KINDS.has(kind)
 	for item in entries(kind):
 		if item.id == asset_id:
 			return true
@@ -50,7 +64,9 @@ static func scene_for(item: Dictionary) -> PackedScene:
 
 
 static func display_name(asset_id: String) -> String:
-	return "Original mix" if asset_id == "mix" else str(entry(asset_id).name)
+	if asset_id == "mix":
+		return "Original mix"
+	return "Original color" if asset_id == "original" else str(entry(asset_id).name)
 
 
 static func source_name(item: Dictionary) -> String:

@@ -49,10 +49,6 @@ rsync -a "$imgui/addons/imgui-godot/" "$runtime/addons/imgui-godot/"
 rsync -a "$app/"*.gd "$app/"*.gdshader "$app/"*.glsl "$app/"*.tscn "$app/project.godot" "$runtime/"
 rsync -a "$app/tests/" "$runtime/tests/"
 node "$root/build_support/stage-island-assets.mjs"
-mkdir -p "$runtime/island_materials/sand"
-for map in Color NormalGL Roughness AmbientOcclusion; do
-    rsync -a "$root/assets/ambientcg/ground054/Ground054_1K-JPG_$map.jpg" "$runtime/island_materials/sand/"
-done
 cp "$ocean/main.gd" "$runtime/main.gd"
 cp "$ocean/main.tscn" "$runtime/ocean_demo.tscn"
 cp "$ocean/LICENSE" "$runtime/OCEAN-LICENSE.txt"

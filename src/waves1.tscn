@@ -728,7 +728,7 @@ value = 100.0
 
 [node name="AssetLibrary" type="Button" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
 layout_mode = 2
-text = "Choose population assets..."
+text = "Choose assets & materials..."
 
 [node name="Generate" type="Button" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
 layout_mode = 2

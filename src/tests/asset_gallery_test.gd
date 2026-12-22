@@ -49,7 +49,7 @@ func click_card(gallery, asset_id: String) -> void:
 	event.button_mask = 0
 	gallery.push_input(event)
 	await process_frame
-	check(button.button_pressed and gallery.selections[gallery._kind()] == asset_id, "clicking a thumbnail selects " + asset_id)
+	check(button.button_pressed and gallery._selection() == asset_id, "clicking a thumbnail selects " + asset_id)
 	for id in gallery.cards:
 		check(gallery.cards[id].button_pressed == (id == asset_id), "only the selected thumbnail is highlighted")
 
@@ -62,6 +62,62 @@ func check_selected_population(population, selections: Dictionary) -> void:
 				check(item.asset_id == selections[kind], "only the selected %s model is placed" % kind)
 				count += 1
 		check(count > 0, "selected %s model is placed" % kind)
+
+
+func test_surface_gallery(scene) -> void:
+	var controls = scene.island_controls
+	var island = scene.get_node("Island")
+	var gallery = controls.asset_gallery
+	var selected := {"mountain": "ambientcg_rock030", "inland": "ambientcg_ground037"}
+	var before: Dictionary = scene.SettingsFile.new()._snapshot(scene)
+	var geometry: Array = island.mesh.surface_get_arrays(0)
+	var population: Array = island.get_node("Population").placements.duplicate(true)
+	controls.advanced.popup_centered()
+	gallery.open()
+	for kind in Catalog.SURFACE_KINDS:
+		gallery._show_category(gallery.kinds.keys().find(kind))
+		await wait_for_thumbnails(gallery)
+		await click_card(gallery, selected[kind])
+	check(gallery.surface_selections == selected, "terrain categories retain independent selections")
+	check(island.surface_materials == Catalog.surface_defaults() and controls.settings_snapshot().surface_materials == Catalog.surface_defaults(), "material edits remain pending until Generate")
+	gallery.hide()
+	controls.advanced.hide()
+	controls._generate()
+	check(island.surface_materials == selected, "Generate applies terrain material choices")
+	check(island.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] == geometry[Mesh.ARRAY_VERTEX] and island.get_node("Population").placements == population, "terrain materials do not affect geometry or population")
+	var material: ShaderMaterial = island.material_override
+	check(material.get_shader_parameter("mountain_material_enabled") and material.get_shader_parameter("inland_material_enabled"), "both terrain material layers reach the shader")
+	for kind in Catalog.SURFACE_KINDS:
+		for map in Catalog.MATERIAL_MAPS:
+			var texture: Texture2D = material.get_shader_parameter(kind + "_" + map)
+			check(texture != null and texture.get_image().has_mipmaps(), "material maps are bound with mipmaps: " + kind + " " + map)
+
+	var file = scene.SettingsFile.new()
+	var saved: Dictionary = file._snapshot(scene)
+	var path := "user://terrain-gallery-%d.json" % scene.get_instance_id()
+	var error: String = file.export_settings(scene, path)
+	check(error.is_empty(), "terrain material settings export: " + error)
+	controls.apply_settings(before.island)
+	error = file.import_settings(scene, path)
+	check(error.is_empty() and gallery.surface_selections == selected and island.surface_materials == selected and material.get_shader_parameter("mountain_material_enabled"), "terrain material settings round trip restores UI and shader: " + error)
+	for invalid_value in [null, [], {}, {"mountain": "ambientcg_rock030"}, {"mountain": 42, "inland": "original"}, {"mountain": "pirate_rock_1", "inland": "original"}, {"mountain": "ambientcg_ground037", "inland": "original"}, {"mountain": "original", "inland": "not-an-asset"}]:
+		var invalid: Dictionary = saved.duplicate(true)
+		invalid.island.surface_materials = invalid_value
+		var handle := FileAccess.open(path, FileAccess.WRITE)
+		handle.store_string(JSON.stringify(invalid))
+		handle.close()
+		error = file.import_settings(scene, path)
+		check(not error.is_empty() and island.surface_materials == selected and gallery.surface_selections == selected, "malformed and wrong-category terrain choices are rejected atomically")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var terrain_only: Dictionary = saved.island.duplicate(true)
+	terrain_only.population.enabled = false
+	controls.apply_settings(terrain_only)
+	check(island.get_node("Population").get_child_count() == 0 and material.get_shader_parameter("mountain_material_enabled") and material.get_shader_parameter("inland_material_enabled"), "terrain materials work with object population disabled")
+	var legacy: Dictionary = before.island.duplicate(true)
+	legacy.erase("surface_materials")
+	controls.apply_settings(legacy)
+	check(gallery.surface_selections == Catalog.surface_defaults() and not material.get_shader_parameter("mountain_material_enabled") and not material.get_shader_parameter("inland_material_enabled"), "legacy settings restore original terrain colors")
+	check(controls.sand_material_input.button_pressed == before.island.sand_material_enabled, "terrain defaults preserve the independent beach sand choice")
 
 
 func _run() -> void:
@@ -157,6 +213,7 @@ func _run() -> void:
 	check(controls.get_node("Advanced/Layout/AssetLibrary").disabled and gallery.locked and not gallery.visible, "take capture closes and locks asset selection")
 	controls.update_controls(false)
 	check(not gallery.locked and not controls.get_node("Advanced/Layout/AssetLibrary").disabled, "asset selection unlocks after capture")
+	await test_surface_gallery(scene)
 	scene.queue_free()
 	await process_frame
 	print("Island asset gallery: ", "PASS" if failures == 0 else "%d failures" % failures)

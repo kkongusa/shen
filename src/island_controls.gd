@@ -2,6 +2,7 @@ extends VBoxContainer
 
 const Catalog = preload("res://island_asset_catalog.gd")
 const AssetGallery = preload("res://island_asset_gallery.gd")
+const SurfaceMaterials = preload("res://island_surface_materials.gd")
 
 var asset_gallery: AssetGallery
 
@@ -69,6 +70,8 @@ func _update_asset_summary() -> void:
 	var lines: Array[String] = []
 	for kind in Catalog.KINDS:
 		lines.append("%s: %s" % [Catalog.KINDS[kind], Catalog.display_name(asset_gallery.selections[kind])])
+	for kind in Catalog.SURFACE_KINDS:
+		lines.append("%s: %s" % [Catalog.SURFACE_KINDS[kind], Catalog.display_name(asset_gallery.surface_selections[kind])])
 	$Advanced/Layout/AssetLibrary.tooltip_text = "\n".join(lines) + "\nSelections apply with Generate island."
 
 func _generate() -> void:
@@ -85,6 +88,8 @@ func _generate() -> void:
 	island.plant_density = plant_input.value
 	island.building_density = building_input.value
 	island.population_assets = asset_gallery.selections.duplicate()
+	island.surface_materials = asset_gallery.surface_selections.duplicate()
+	SurfaceMaterials.apply(island_material, island.surface_materials)
 	island.generate(int(seed_input.value), radius_input.value, height_input.value)
 
 func _randomize() -> void:
@@ -110,6 +115,7 @@ func settings_snapshot() -> Dictionary:
 		"fine_detail": island.fine_detail,
 		"surface_detail": surface_input.value,
 		"sand_material_enabled": sand_material_input.button_pressed,
+		"surface_materials": island.surface_materials.duplicate(),
 		"sand_color": _color_array(sand_picker.color),
 		"grass_color": _color_array(grass_picker.color),
 		"rock_color": _color_array(rock_picker.color),
@@ -142,6 +148,7 @@ func apply_settings(data: Dictionary) -> void:
 	plant_input.set_value_no_signal(population.get("plants", 100.0))
 	building_input.set_value_no_signal(population.get("buildings", 100.0))
 	asset_gallery.set_selections(population.get("assets", Catalog.defaults()))
+	asset_gallery.set_surface_selections(data.get("surface_materials", Catalog.surface_defaults()))
 	_update_asset_summary()
 	surface_input.set_value_no_signal(data.get("surface_detail", 0.0))
 	sand_picker.color = _array_color(data.get("sand_color", _color_array(island.DEFAULT_SAND)))
