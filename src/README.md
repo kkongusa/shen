@@ -168,6 +168,53 @@ shapes, densities and lights. Older settings/takes without clouds load an empty
 cloud list. Cloud editing is locked during offline take capture so replay has
 the same static objects; real-time recordings include live cloud edits.
 
+### Hail xylophone: phase-1 prototype
+
+Open **Xylophone...** and enable **12-bar prototype (C4-B4)**. It builds a
+chromatic octave above the mean sea level, 18 metres ahead of the camera.
+**View / play in scene** focuses the camera and hides the dialog and main panel
+so you can see the bars and falling ice. **Left-click a bar** to release hail
+above it; **Ctrl+U** restores the main controls. Right mouse still controls flight.
+Cloud move mode takes precedence over clicking bars.
+
+The dialog also offers:
+
+- A note dropdown and **Drop hail**, plus **Chord: C E G** for simultaneous drops.
+- **Drop height** of 0.5-8 metres above the bars; default 4 metres, taking about
+  0.9 seconds to reach a bar. Sound does **not** start when the button is clicked.
+- A separate **Instrument volume** slider, independent of WAV and ocean volume.
+- **Place ahead**, which moves the instrument to the current view and clears
+  its hail. **Clear hail** removes all stones, stops ringing and clears highlights.
+- The last actual impact's bar, MIDI pitch number and approximate incoming speed.
+
+Hail uses gravity-driven `RigidBody3D` spheres with continuous collision detection.
+The static bar collider actually touched selects the sound, even if a stone
+misses its intended target and strikes a different bar. An impact highlights the
+bar and starts a polyphonic, spatial mallet tone. Each stone plays only its first
+bar contact; small rebounds and resting contacts do not add accidental notes.
+Stones do not collide with each other, keeping simultaneous drops reliable.
+A missed bar produces no note.
+
+The original sounds are synthesized locally from damped resonant partials;
+no downloaded samples or matching WAV are needed. This is a pitched-percussion
+approximation, not a physical simulation of a vibrating wooden bar. There are
+24 audio voices (oldest voice replaced if all are busy), a dedicated audio bus
+with limiting, and at most 48 live stones. Stones disappear after 8 seconds or
+after falling 5 metres below mean sea level. The ocean/frame are not hail
+colliders. The stand has a fixed height rather than buoyancy or wave-following;
+large waves can still pass through it.
+
+Preview pause freezes hail and pauses ringing; resuming restores its motion.
+Disabling the prototype clears stones and sound. It defaults off and only builds
+geometry and cached tones when first enabled, which may briefly pause the UI.
+Use **Real time recording** to record the live experiment and collision audio.
+
+This phase is deliberately manual: no MIDI scheduling, cloud emitter, full
+88-key instrument, emergence animation, or settings persistence is included.
+Offline take capture is explicitly rejected while the prototype is enabled,
+because replay does not yet store its physics events. Disable it before taking
+an ordinary offline take.
+
 ### Procedural island
 
 An island appears in front of the starting camera. Use **Show island** to hide or

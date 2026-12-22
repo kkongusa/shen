@@ -38,6 +38,8 @@ enum Mode { MIDI, AUDIO }
 @onready var ripples = $Ripples
 @onready var ripple_controls = $Controls/Panel/Layout/SettingsButtons/Ripples
 @onready var cloud_controls = $Controls/Panel/Layout/SettingsButtons/Clouds
+@onready var xylophone = $Xylophone
+@onready var xylophone_controls = $Controls/Panel/Layout/SettingsButtons/Xylophone
 @onready var import_settings_dialog: FileDialog = $Controls/ImportSettingsDialog
 @onready var export_settings_dialog: FileDialog = $Controls/ExportSettingsDialog
 @onready var recorder = $Recorder
@@ -260,6 +262,7 @@ func _toggle_preview_pause() -> void:
 		preview_paused = false
 		auto_flight.resume()
 	preview_pause.text = "Resume preview" if preview_paused else "Pause preview"
+	xylophone.set_paused(preview_paused)
 	_update_recording_controls()
 
 func _update_recording_controls() -> void:
@@ -277,6 +280,7 @@ func _update_recording_controls() -> void:
 	island_controls.update_controls(take_capture.active)
 	ripple_controls.update_controls()
 	cloud_controls.update_controls()
+	xylophone_controls.update_controls()
 
 func _create_audio_bus(prefix: String) -> String:
 	var bus_name := "%s_%d" % [prefix, get_instance_id()]

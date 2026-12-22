@@ -29,6 +29,8 @@ var ripple_events: Array = []
 func start(path: String, scene: Node) -> String:
 	if active:
 		return "A take is already being captured."
+	if scene.xylophone.enabled:
+		return "Disable the phase-1 xylophone before capturing an offline take. Use Real time recording for hail impacts."
 	if not path.to_lower().ends_with(".json"):
 		return "Choose a take filename ending in .json."
 	var snapshot: Dictionary = SettingsFile.new()._snapshot(scene)

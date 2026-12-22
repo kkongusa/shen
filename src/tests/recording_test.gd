@@ -26,6 +26,7 @@ func _run() -> void:
 	var last_frame_path := ProjectSettings.globalize_path("user://waves1-recording-test-%s-last.png" % token)
 	var audio_path := ProjectSettings.globalize_path("user://waves1-recording-test-%s.f32" % token)
 	var exit_output := ProjectSettings.globalize_path("user://waves1-recording-test-%s-exit.mp4" % token)
+	var exit_audio_path := ProjectSettings.globalize_path("user://waves1-recording-test-%s-exit.f32" % token)
 	var existing := FileAccess.open(output, FileAccess.WRITE)
 	existing.store_string("existing output")
 	existing.close()
@@ -150,19 +151,34 @@ func _run() -> void:
 			var muted_rms := _rms(bytes, 2.9, 3.3)
 			print("AUDIO RMS music=", music_rms, " ambient=", ambient_rms, " muted=", muted_rms)
 			check(music_rms > 0.001 and ambient_rms > 0.001 and muted_rms < 0.001, "recording captures independently controlled music and ocean sound")
+	scene.xylophone_controls.enabled.button_pressed = true
+	scene.xylophone.focus_camera()
+	scene.xylophone.drop_height = 0.5
 	check(recorder.start(exit_output, scene.ocean.get_node("Camera")).is_empty(), "exit recording starts")
 	deadline = Time.get_ticks_msec() + 15000
 	while recorder.state == recorder.State.PREPARING and Time.get_ticks_msec() < deadline:
 		await process_frame
 	check(recorder.state == recorder.State.RECORDING, "exit recording is active before closing")
-	await create_timer(0.7).timeout
+	scene.xylophone_controls.drop_button.pressed.emit()
+	var finish := Time.get_ticks_msec() + 1000
+	while Time.get_ticks_msec() < finish:
+		await process_frame
 	scene.queue_free()
 	deadline = Time.get_ticks_msec() + 15000
 	while is_instance_valid(scene) and Time.get_ticks_msec() < deadline:
 		await process_frame
 	check(FileAccess.file_exists(exit_output), "closing the scene finalizes an active recording")
 	check(root.disable_3d == original_3d_disabled and AudioServer.get_bus_effect_count(0) == effect_count, "closing restores viewport and audio effects")
-	for path in [output, frame_path, last_frame_path, audio_path, exit_output]:
+	if FileAccess.file_exists(exit_output):
+		var decoded := []
+		var code := OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffmpeg", "-v", "error", "-n", "-i", exit_output, "-f", "f32le", "-ac", "2", "-ar", "44100", exit_audio_path]), decoded, true)
+		check(code == 0, "recorded hail audio decodes")
+		if code == 0:
+			var bytes := FileAccess.get_file_as_bytes(exit_audio_path)
+			var hail_rms := _rms(bytes, 0.2, 0.85)
+			print("RECORDED HAIL RMS ", hail_rms)
+			check(hail_rms > 0.001, "real-time video captures collision-generated mallet audio with music and ocean muted")
+	for path in [output, frame_path, last_frame_path, audio_path, exit_output, exit_audio_path]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	print("Recording integration: ", "PASS" if failures == 0 else "FAIL")

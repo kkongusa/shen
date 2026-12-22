@@ -1,4 +1,4 @@
-[gd_scene load_steps=17 format=3]
+[gd_scene load_steps=19 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -16,6 +16,8 @@
 [ext_resource type="Script" path="res://island_population.gd" id="14"]
 [ext_resource type="Script" path="res://clouds.gd" id="15"]
 [ext_resource type="Script" path="res://cloud_controls.gd" id="16"]
+[ext_resource type="Script" path="res://xylophone.gd" id="17"]
+[ext_resource type="Script" path="res://xylophone_controls.gd" id="18"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -37,6 +39,10 @@ script = ExtResource("12")
 
 [node name="Clouds" type="Node3D" parent="."]
 script = ExtResource("15")
+
+[node name="Xylophone" type="Node3D" parent="."]
+visible = false
+script = ExtResource("17")
 
 [node name="AutoFlight" type="Node" parent="."]
 script = ExtResource("10")
@@ -109,6 +115,11 @@ ok_button_text = "Close"
 layout_mode = 2
 text = "Clouds..."
 script = ExtResource("16")
+
+[node name="Xylophone" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
+layout_mode = 2
+text = "Xylophone..."
+script = ExtResource("18")
 
 [node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options"]
 offset_left = 8.0
