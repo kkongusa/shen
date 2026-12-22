@@ -9,16 +9,30 @@ var positions := PackedVector3Array()
 var targets := PackedVector3Array()
 var duration := 0.0
 var start_rotation := Quaternion.IDENTITY
+var smooth_dome := false
+var dome_center := Vector3.ZERO
+var dome_radii := Vector3.ONE
+var dome_start := Vector3.ZERO
+var dome_lift := Vector3.ZERO
+var dome_entry := 0.0
+var dome_angle := 0.0
+var dome_elevation := 0.0
+var dome_distance := 1.0
+var dome_preset := ""
+var dome_target := Vector3.ZERO
 
 
-func build(island, sea_level: float, start: Transform3D, preset: String, seconds: float, speed: float, clearance: float) -> String:
+func build(island, sea_level: float, start: Transform3D, preset: String, seconds: float, speed: float, clearance: float, use_dome: bool = false) -> String:
 	if preset not in PRESETS or seconds <= 0.0 or speed <= 0.0 or clearance <= 0.0:
 		return "Invalid flight settings."
+	duration = seconds / speed
+	start_rotation = start.basis.get_rotation_quaternion()
+	smooth_dome = use_dome
+	if smooth_dome:
+		return _build_dome(island, sea_level, start.origin, preset, clearance)
 	var image: Image = island.height_texture.get_image()
 	if image == null or image.is_empty():
 		return "Cannot read the island height map."
-	duration = seconds / speed
-	start_rotation = start.basis.get_rotation_quaternion()
 	positions.resize(POINTS + 1)
 	targets.resize(POINTS + 1)
 	var local_start: Vector3 = island.to_local(start.origin)
@@ -57,18 +71,89 @@ func build(island, sea_level: float, start: Transform3D, preset: String, seconds
 
 
 func pose_at(seconds: float) -> Transform3D:
-	var progress := clampf(seconds / duration, 0.0, 1.0) * POINTS
-	var index := mini(floori(progress), POINTS - 1)
-	var weight := progress - index
-	var position := positions[index].lerp(positions[index + 1], weight)
-	var target := targets[index].lerp(targets[index + 1], weight)
+	var progress := clampf(seconds / duration, 0.0, 1.0)
+	var position: Vector3
+	var target: Vector3
+	if smooth_dome:
+		position = _dome_position(progress)
+		target = dome_target
+	else:
+		var point := progress * POINTS
+		var index := mini(floori(point), POINTS - 1)
+		var weight := point - index
+		position = positions[index].lerp(positions[index + 1], weight)
+		target = targets[index].lerp(targets[index + 1], weight)
 	if position.distance_squared_to(target) < 0.0001:
 		target.z -= 1.0
 	var direction := (target - position).normalized()
 	var up := Vector3.FORWARD if absf(direction.dot(Vector3.UP)) > 0.999 else Vector3.UP
+	if smooth_dome:
+		var radial := Vector2(position.x - dome_center.x, position.z - dome_center.z)
+		var angle := atan2(radial.y, radial.x) if radial.length_squared() > 0.000001 else dome_angle
+		var right := Vector3(sin(angle), 0.0, -cos(angle))
+		if absf(right.dot(direction)) < 0.999:
+			up = right.cross(direction).normalized()
 	var aimed := Transform3D(Basis.IDENTITY, position).looking_at(target, up)
-	var entrance := smoothstep(0.0, 0.12, clampf(seconds / duration, 0.0, 1.0))
+	var entrance := smoothstep(0.0, 0.12, progress)
 	return Transform3D(Basis(start_rotation.slerp(aimed.basis.get_rotation_quaternion(), entrance)), position)
+
+
+func _build_dome(island, sea_level: float, start: Vector3, preset: String, clearance: float) -> String:
+	if island.mesh == null:
+		return "Cannot determine the island bounds."
+	var land_radius: float = minf(1.3 * sqrt(2.0), 0.88 + 0.22 * island.coastline) * island.radius
+	var top: float = maxf(0.0, island.global_position.y + island.mesh.get_aabb().end.y - sea_level)
+	dome_center = Vector3(island.global_position.x, sea_level + clearance, island.global_position.z)
+	# The dome encloses the radial land bound and the mesh's highest point together.
+	dome_radii = Vector3(
+		sqrt(2.0) * land_radius * island.width_scale + clearance,
+		maxf(1.0, sqrt(2.0) * top + clearance),
+		sqrt(2.0) * land_radius * island.length_scale + clearance
+	)
+	dome_start = start
+	var relative := (start - dome_center) / dome_radii
+	var horizontal_squared := relative.x * relative.x + relative.z * relative.z
+	var safe_y := dome_center.y + dome_radii.y * sqrt(maxf(0.0, 1.0 - horizontal_squared))
+	dome_lift = start
+	dome_lift.y = maxf(start.y, safe_y)
+	dome_entry = 0.12 if dome_lift.y > start.y + 0.001 else 0.0
+	relative = (dome_lift - dome_center) / dome_radii
+	dome_distance = maxf(relative.length(), 1.0)
+	dome_angle = atan2(relative.z, relative.x)
+	dome_elevation = atan2(relative.y, Vector2(relative.x, relative.z).length())
+	dome_preset = preset
+	dome_target = Vector3(dome_center.x, sea_level + top * 0.18, dome_center.z)
+	return ""
+
+
+func _dome_position(progress: float) -> Vector3:
+	if dome_entry > 0.0 and progress < dome_entry:
+		return dome_start.lerp(dome_lift, smoothstep(0.0, dome_entry, progress))
+	var t := (progress - dome_entry) / (1.0 - dome_entry)
+	var transition := smoothstep(0.0, 0.15, t)
+	var angle := dome_angle + TAU * smoothstep(0.0, 1.0, t)
+	var elevation := lerpf(dome_elevation, _dome_shot(dome_preset, t), transition)
+	var distance := lerpf(dome_distance, 1.1, transition)
+	var horizontal := cos(elevation) * distance
+	return dome_center + Vector3(
+		dome_radii.x * horizontal * cos(angle),
+		dome_radii.y * sin(elevation) * distance,
+		dome_radii.z * horizontal * sin(angle)
+	)
+
+
+func _dome_shot(preset: String, t: float) -> float:
+	match preset:
+		"coast":
+			return 0.17
+		"beach":
+			return 0.08
+		"orbit":
+			return 0.45
+		"reveal":
+			return lerpf(0.2, 1.05, smoothstep(0.0, 1.0, t))
+		_:
+			return 0.33 - 0.2 * cos(TAU * t)
 
 
 func _shot(preset: String, t: float) -> Vector3:

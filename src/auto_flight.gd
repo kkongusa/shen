@@ -23,13 +23,13 @@ func _ready() -> void:
 	island.visibility_changed.connect(_visibility_changed)
 
 
-func start(preset: String, seconds: float, speed: float, clearance: float) -> String:
+func start(preset: String, seconds: float, speed: float, clearance: float, smooth_dome: bool = false) -> String:
 	if active:
 		return "Stop the current flight first."
 	if not island.is_visible_in_tree():
 		return "Show the island before starting a flight."
 	var candidate = FlightPath.new()
-	var error: String = candidate.build(island, water.global_position.y, camera.global_transform, preset, seconds, speed, clearance)
+	var error: String = candidate.build(island, water.global_position.y, camera.global_transform, preset, seconds, speed, clearance, smooth_dome)
 	if not error.is_empty():
 		return error
 	about_to_start.emit()

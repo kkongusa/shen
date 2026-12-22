@@ -12,6 +12,7 @@ const LABELS := ["Cinematic sequence", "Coastal flyby", "Low beach pass", "Islan
 @onready var duration: SpinBox = $Options/Layout/Duration/Value
 @onready var speed: SpinBox = $Options/Layout/Speed/Value
 @onready var clearance: SpinBox = $Options/Layout/Clearance/Value
+@onready var smooth_dome: CheckBox = $Options/Layout/SmoothDome
 @onready var status: Label = $"../Status"
 
 
@@ -30,7 +31,7 @@ func _start() -> void:
 		status.text = "Resume the preview before starting a flight."
 		return
 	status.text = "Preparing automatic flight..."
-	var error: String = flight.start(PRESETS[preset.selected], duration.value, speed.value, clearance.value)
+	var error: String = flight.start(PRESETS[preset.selected], duration.value, speed.value, clearance.value, smooth_dome.button_pressed)
 	if not error.is_empty():
 		status.text = error
 	_update_buttons()
@@ -52,6 +53,7 @@ func settings_snapshot() -> Dictionary:
 		"duration": duration.value,
 		"speed": speed.value,
 		"clearance": clearance.value,
+		"smooth_dome": smooth_dome.button_pressed,
 	}
 
 
@@ -60,3 +62,4 @@ func apply_settings(data: Dictionary) -> void:
 	duration.set_value_no_signal(data.get("duration", 60.0))
 	speed.set_value_no_signal(data.get("speed", 1.0))
 	clearance.set_value_no_signal(data.get("clearance", 3.0))
+	smooth_dome.set_pressed_no_signal(data.get("smooth_dome", false))

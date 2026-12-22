@@ -303,14 +303,14 @@ text = "Flight settings..."
 
 [node name="Options" type="AcceptDialog" parent="Controls/Panel/Layout/FlightControls"]
 title = "Automatic flight"
-size = Vector2i(340, 170)
+size = Vector2i(340, 210)
 ok_button_text = "Close"
 
 [node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/FlightControls/Options"]
 offset_left = 8.0
 offset_top = 8.0
 offset_right = 332.0
-offset_bottom = 120.0
+offset_bottom = 160.0
 
 [node name="Duration" type="HBoxContainer" parent="Controls/Panel/Layout/FlightControls/Options/Layout"]
 layout_mode = 2
@@ -356,6 +356,11 @@ min_value = 2.0
 max_value = 40.0
 step = 1.0
 value = 3.0
+
+[node name="SmoothDome" type="CheckBox" parent="Controls/Panel/Layout/FlightControls/Options/Layout"]
+layout_mode = 2
+tooltip_text = "Fly around a smooth boundary enclosing the island instead of following the terrain."
+text = "Smooth dome flight"
 
 [node name="IslandControls" type="VBoxContainer" parent="Controls/Panel/Layout"]
 layout_mode = 2

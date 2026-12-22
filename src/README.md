@@ -137,12 +137,19 @@ pass; **Stop flight** ends one early. In **Flight settings...**, set the base du
 (10–600 seconds), speed multiplier (0.25–3), and minimum clearance (2–40 world
 units). Actual duration is the base duration divided by the speed multiplier.
 
-The path follows the generated island's coastline and samples its height map to
-stay above the terrain and still-water level. Clearance is an approximation, not
-collision detection: terrain between samples and moving waves can be higher.
-The camera can move upward at the start if its current position is too low. Preparing
-a flight reads the height map; at 8192 cells per side this may briefly stall the
-preview and use about 256 MiB of additional image memory.
+By default, the path follows the generated coastline and samples the height map.
+For a smoother, more distant shot, enable **Smooth dome flight** in **Flight
+settings...**. It follows an elliptical dome enclosing the island rather than
+tracking the shoreline or individual terrain features. The presets still choose
+different heights and views; the beach pass will not be as close in dome mode.
+If the camera starts inside the dome, it rises vertically before beginning the
+orbit. For the smoothest entry, position the camera outside the island first.
+
+Clearance is an approximation, not collision detection, and does not account for
+moving waves. Start with the camera above terrain and water; neither mode can
+guarantee a safe escape from inside the island. Terrain-following flights read the
+height map; at 8192 cells per side this may briefly stall the preview and use about
+256 MiB of additional image memory. Dome flights do not need that readback.
 
 Use W/A/S/D, Q/E, or right-click the scene to take manual control. Pausing the
 preview pauses the flight; resuming continues it. Hiding or regenerating the island,

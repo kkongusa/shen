@@ -29,6 +29,9 @@ func _run() -> void:
 	for seed in [42, 789]:
 		island.width_scale = 1.5 if seed == 789 else 1.0
 		island.length_scale = 0.6 if seed == 789 else 1.0
+		island.coastline = 2.0 if seed == 789 else 1.0
+		island.roughness = 2.0 if seed == 789 else 1.0
+		island.fine_detail = 2.0 if seed == 789 else 0.0
 		island.generate(seed, 55.0, 38.0)
 		var image: Image = island.height_texture.get_image()
 		for preset in FlightPath.PRESETS:
@@ -51,6 +54,72 @@ func _run() -> void:
 				previous = point
 			check(safe, "%s sampled path clears terrain and sea, seed %d" % [preset, seed])
 			check(continuous, "%s path moves continuously, seed %d" % [preset, seed])
+			var smooth = FlightPath.new()
+			error = smooth.build(island, water.global_position.y, initial, preset, 60.0, 1.0, 3.0, true)
+			check(error.is_empty(), "%s smooth dome builds: %s" % [preset, error])
+			if not error.is_empty():
+				continue
+			var smooth_safe := true
+			var smooth_motion := true
+			var outside_dome := true
+			var previous_pose: Transform3D = smooth.pose_at(0.0)
+			var previous_delta := Vector3.ZERO
+			for i in range(1, 1025):
+				var progress := float(i) / 1024.0
+				var pose: Transform3D = smooth.pose_at(progress * 60.0)
+				var ground: float = smooth._ground_world(image, island, pose.origin)
+				if pose.origin.y < maxf(water.global_position.y, ground) + 2.99:
+					smooth_safe = false
+				var delta: Vector3 = pose.origin - previous_pose.origin
+				if i > 1 and (delta - previous_delta).length() > 0.2:
+					smooth_motion = false
+				if previous_pose.basis.get_rotation_quaternion().angle_to(pose.basis.get_rotation_quaternion()) > 0.12:
+					smooth_motion = false
+				if progress >= smooth.dome_entry:
+					var relative: Vector3 = (pose.origin - smooth.dome_center) / smooth.dome_radii
+					if relative.length() < 0.999:
+						outside_dome = false
+				previous_pose = pose
+				previous_delta = delta
+			check(smooth_safe, "%s dome path clears terrain and sea, seed %d" % [preset, seed])
+			check(smooth_motion, "%s dome path and view move smoothly, seed %d" % [preset, seed])
+			check(outside_dome, "%s path stays outside its dome after entry, seed %d" % [preset, seed])
+			if preset == "orbit":
+				var first: Vector3 = smooth.pose_at(30.0).origin
+				var second: Vector3 = smooth.pose_at(45.0).origin
+				check(absf(first.y - second.y) < 0.001, "dome orbit keeps a steady height instead of following terrain")
+				var a: Vector3 = (first - smooth.dome_center) / smooth.dome_radii
+				var b: Vector3 = (second - smooth.dome_center) / smooth.dome_radii
+				check(absf(Vector2(a.x, a.z).length() - Vector2(b.x, b.z).length()) < 0.0001, "dome orbit keeps a steady elliptical radius")
+				var encloses_terrain := true
+				for z in range(0, image.get_height(), 4):
+					for x in range(0, image.get_width(), 4):
+						var height: float = image.get_pixel(x, z).r
+						if height < water.global_position.y - island.global_position.y:
+							continue
+						var local := Vector3(
+							lerpf(-island.terrain_extent.x, island.terrain_extent.x, float(x) / (image.get_width() - 1)),
+							height + 3.0,
+							lerpf(-island.terrain_extent.y, island.terrain_extent.y, float(z) / (image.get_height() - 1))
+						)
+						var relative: Vector3 = (island.to_global(local) - smooth.dome_center) / smooth.dome_radii
+						if relative.length() > 1.0:
+							encloses_terrain = false
+				check(encloses_terrain, "dome encloses sampled land with clearance, seed %d" % seed)
+
+	var high_start := initial
+	high_start.origin = island.global_position + Vector3(0, island.mesh.get_aabb().end.y + 6.0, 0)
+	var overhead = FlightPath.new()
+	check(overhead.build(island, water.global_position.y, high_start, "orbit", 60, 1, 3, true).is_empty(), "dome supports a start directly above the island")
+	check(overhead.dome_entry > 0.0, "inside-dome start rises to the boundary")
+	var last_rotation: Quaternion = overhead.pose_at(0.0).basis.get_rotation_quaternion()
+	var smooth_overhead := true
+	for i in range(1, 1025):
+		var rotation: Quaternion = overhead.pose_at(60.0 * i / 1024.0).basis.get_rotation_quaternion()
+		if last_rotation.angle_to(rotation) > 0.12:
+			smooth_overhead = false
+		last_rotation = rotation
+	check(smooth_overhead, "view does not roll abruptly when departing directly overhead")
 
 	var controls = scene.flight_controls
 	var control_rect: Rect2 = controls.get_global_rect()
@@ -62,22 +131,33 @@ func _run() -> void:
 	controls.duration.value = 80
 	controls.speed.value = 1.5
 	controls.clearance.value = 5
+	controls.smooth_dome.button_pressed = true
 	var snapshot: Dictionary = settings._snapshot(scene)
 	check(settings._validate(snapshot, scene).is_empty(), "flight settings validate")
+	check(snapshot.flight.smooth_dome, "smooth dome choice is saved")
 	var invalid: Dictionary = snapshot.duplicate(true)
 	invalid.flight.speed = 1.1
 	check(not settings._validate(invalid, scene).is_empty(), "invalid flight increments are rejected")
+	invalid = snapshot.duplicate(true)
+	invalid.flight.smooth_dome = "yes"
+	check(not settings._validate(invalid, scene).is_empty(), "invalid dome mode is rejected")
 	var legacy: Dictionary = snapshot.duplicate(true)
 	legacy.erase("flight")
 	check(settings._validate(legacy, scene).is_empty(), "old settings remain valid")
+	legacy = snapshot.duplicate(true)
+	legacy.flight.erase("smooth_dome")
+	check(settings._validate(legacy, scene).is_empty(), "older flight settings remain valid")
+	settings._apply(scene, legacy, {}, {})
+	check(not controls.smooth_dome.button_pressed, "older flight settings restore terrain-following mode")
 	controls.duration.value = 60
+	controls.smooth_dome.button_pressed = false
 	settings._apply(scene, snapshot, {}, {})
-	check(controls.duration.value == 80 and not flight.active, "settings restore configuration without starting flight")
+	check(controls.duration.value == 80 and controls.smooth_dome.button_pressed and not flight.active, "settings restore configuration without starting flight")
 
 	var previous_processing := camera.is_processing()
 	var previous_input := camera.is_processing_input()
 	controls.start_button.pressed.emit()
-	check(flight.active and not camera.is_processing() and not camera.is_processing_input(), "flight starts and takes camera control")
+	check(flight.active and flight.path.smooth_dome and not camera.is_processing() and not camera.is_processing_input(), "flight starts in dome mode and takes camera control")
 	await create_timer(0.15).timeout
 	scene._toggle_preview_pause()
 	var paused_pose: Transform3D = flight.pose_at_usec(flight.paused_usec)
@@ -104,7 +184,7 @@ func _run() -> void:
 	var take_path := ProjectSettings.globalize_path("user://flight-test-" + token + ".json")
 	check(capture.start(take_path, scene).is_empty(), "take starts")
 	capture.set_process(false)
-	check(flight.start("beach", 10, 1, 3).is_empty(), "flight starts during take")
+	check(flight.start("beach", 10, 1, 3, true).is_empty(), "smooth dome flight starts during take")
 	flight.set_process(false)
 	await create_timer(0.4).timeout
 	capture._capture_until(Time.get_ticks_usec())

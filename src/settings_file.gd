@@ -183,6 +183,8 @@ func _validate(data: Dictionary, app: Node) -> String:
 		var flight: Dictionary = data.flight
 		if not flight.has("preset") or typeof(flight.preset) != TYPE_STRING or flight.preset not in ["sequence", "coast", "beach", "orbit", "reveal"]:
 			return "Invalid flight preset."
+		if flight.has("smooth_dome") and typeof(flight.smooth_dome) != TYPE_BOOL:
+			return "Invalid flight smooth_dome."
 		error = _check_numbers(flight, {"duration": [10.0, 600.0], "speed": [0.25, 3.0], "clearance": [2.0, 40.0]})
 		if not error.is_empty():
 			return "Flight " + error
