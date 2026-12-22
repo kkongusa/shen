@@ -41,6 +41,10 @@ func _ready() -> void:
 	material.set_shader_parameter("grass_color", DEFAULT_GRASS)
 	material.set_shader_parameter("rock_color", DEFAULT_ROCK)
 	material.set_shader_parameter("surface_detail", 0.0)
+	material.set_shader_parameter("sand_albedo", preload("res://island_materials/sand/Ground054_1K-JPG_Color.jpg"))
+	material.set_shader_parameter("sand_normal", preload("res://island_materials/sand/Ground054_1K-JPG_NormalGL.jpg"))
+	material.set_shader_parameter("sand_roughness", preload("res://island_materials/sand/Ground054_1K-JPG_Roughness.jpg"))
+	material.set_shader_parameter("sand_ao", preload("res://island_materials/sand/Ground054_1K-JPG_AmbientOcclusion.jpg"))
 	material_override = material
 	generate(island_seed, radius, peak_height)
 

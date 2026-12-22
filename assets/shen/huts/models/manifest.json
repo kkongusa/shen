@@ -1,0 +1,45 @@
+[
+	{
+		"collision": false,
+		"entrance": "-Z",
+		"file": "beach_cabin.glb",
+		"lods": false,
+		"materials": [
+			"AmbientCG_Wood066_weathered",
+			"Dark_cut_timber",
+			"Weathered_iron",
+			"Natural_fiber_lashings",
+			"Shen_dry_palm_thatch",
+			"Unglazed_terracotta"
+		],
+		"origin": "ground_center",
+		"size_metres": [
+			6.85750007629395,
+			5.26284790039062,
+			7.05499982833862
+		],
+		"triangles": 54064,
+		"up_axis": "+Y"
+	},
+	{
+		"collision": false,
+		"entrance": "-Z",
+		"file": "palapa_shelter.glb",
+		"lods": false,
+		"materials": [
+			"AmbientCG_Wood066_weathered",
+			"Dark_cut_timber",
+			"Natural_fiber_lashings",
+			"Shen_dry_palm_thatch",
+			"Unglazed_terracotta"
+		],
+		"origin": "ground_center",
+		"size_metres": [
+			6.76014280319214,
+			5.19210958480835,
+			6.76026201248169
+		],
+		"triangles": 47996,
+		"up_axis": "+Y"
+	}
+]

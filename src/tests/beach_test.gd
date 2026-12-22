@@ -51,6 +51,85 @@ func shoreline_roughness(island, sea_level: float) -> float:
 	return roughness / radii.size()
 
 
+func rendered_image() -> Image:
+	for i in 3:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	return root.get_texture().get_image()
+
+
+func image_difference(first: Image, second: Image) -> float:
+	var total := 0.0
+	var count := 0
+	for y in range(0, first.get_height(), 4):
+		for x in range(0, first.get_width(), 4):
+			var a := first.get_pixel(x, y)
+			var b := second.get_pixel(x, y)
+			total += absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b)
+			count += 3
+	return total / count
+
+
+func test_sand_material(scene) -> void:
+	var island = scene.get_node("Island")
+	var controls = scene.island_controls
+	var material: ShaderMaterial = island.material_override
+	var mesh: Mesh = island.mesh
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var camera_transform := camera.global_transform
+	var water: Node3D = scene.ocean.get_node("Water")
+	var water_visible := water.visible
+	var population: Node3D = island.get_node("Population")
+	var population_visible := population.visible
+	var panel: Control = scene.get_node("Controls/Panel")
+	var panel_visible := panel.visible
+	water.hide()
+	population.hide()
+	panel.hide()
+	material.set_shader_parameter("shore_enabled", false)
+	camera.global_position = island.global_position + Vector3(0, 25, -40)
+	camera.look_at(island.global_position + Vector3(0, 0.3, -35), Vector3.UP)
+	for i in 30:
+		await process_frame
+	check(not controls.sand_material_input.button_pressed, "sand material is opt-in")
+	var original := await rendered_image()
+	controls.sand_material_input.button_pressed = true
+	var textured := await rendered_image()
+	var difference := image_difference(original, textured)
+	print("Sand material rendered difference: ", difference)
+	check(difference > 0.005, "enabling sand material visibly changes rendered beach shading")
+	check(island.mesh == mesh, "sand appearance toggle does not regenerate terrain")
+	controls.sand_material_input.button_pressed = false
+	var restored := await rendered_image()
+	var restored_difference := image_difference(original, restored)
+	print("Restored sand rendered difference: ", restored_difference)
+	check(restored_difference < 0.001, "disabling sand material restores the original beach rendering")
+	camera.global_transform = camera_transform
+	water.visible = water_visible
+	population.visible = population_visible
+	panel.visible = panel_visible
+	material.set_shader_parameter("shore_enabled", island.is_visible_in_tree())
+
+	controls.sand_material_input.button_pressed = true
+	var settings_file = scene.SettingsFile.new()
+	var saved: Dictionary = settings_file._snapshot(scene)
+	var path := "user://sand-settings-%d.json" % scene.get_instance_id()
+	var error: String = settings_file.export_settings(scene, path)
+	check(error.is_empty(), "sand material settings export: " + error)
+	controls.sand_material_input.button_pressed = false
+	error = settings_file.import_settings(scene, path)
+	check(error.is_empty() and controls.sand_material_input.button_pressed and material.get_shader_parameter("sand_material_enabled"), "sand material settings restore the control and shader: " + error)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	for invalid_value in [1, "true", null]:
+		var invalid: Dictionary = saved.duplicate(true)
+		invalid.island.sand_material_enabled = invalid_value
+		check(not settings_file._validate(invalid, scene).is_empty(), "non-boolean sand material setting is rejected")
+	var legacy: Dictionary = saved.island.duplicate(true)
+	legacy.erase("sand_material_enabled")
+	controls.apply_settings(legacy)
+	check(not controls.sand_material_input.button_pressed and not material.get_shader_parameter("sand_material_enabled"), "older settings restore untextured sand")
+
+
 func _run() -> void:
 	var scene = load("res://waves1.tscn").instantiate()
 	root.add_child(scene)
@@ -62,7 +141,9 @@ func _run() -> void:
 	await process_frame
 	var beach_row: Control = controls.get_node("Advanced/Layout/Beach")
 	check(controls.beach_height_input.is_visible_in_tree() and controls.beach_height_input.get_global_rect().end.x <= beach_row.get_global_rect().end.x, "beach height control is visible in the details dialog")
+	check(controls.sand_material_input.is_visible_in_tree() and controls.sand_material_input.get_global_rect().end.y <= controls.advanced.get_visible_rect().end.y, "sand material option fits in the details dialog")
 	controls.advanced.hide()
+	await test_sand_material(scene)
 	var water: Node3D = scene.ocean.get_node("Water")
 	var sea_level: float = water.global_position.y - island.global_position.y
 	check(is_equal_approx(island.beach_height, 0.3), "default beach height is 0.3 m above calm sea level")

@@ -1,6 +1,6 @@
 # Asset library
 
-Third-party assets are organized by creator and pack. The build copies the
+Assets are organized by creator and pack. The build copies the
 selected palms, huts, rocks and vines used by island generation into the
 generated Godot project. When using another model, include its referenced
 buffers and textures as well.
@@ -23,3 +23,17 @@ buffers and textures as well.
 
 The pack directories contain snapshots, not nested Git repositories. Keep
 source and license information with any additional packs.
+
+## ambientCG
+
+[`ambientcg/`](./ambientcg/) contains CC0 1K beach-sand and rock material maps
+with source URLs, archive checksums and licensing. Shen optionally uses the
+sand material on sandy island terrain; the rock material is stored for future
+use. See the [material inventory](./ambientcg/README.md).
+
+## Shen
+
+[`shen/`](./shen/) holds original, authored assets. The
+[tropical huts](./shen/huts/README.md) include portable PBR GLBs, rendered
+previews and deterministic regeneration source. They are standalone assets and
+are not yet used by island population.

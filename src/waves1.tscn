@@ -678,6 +678,11 @@ custom_minimum_size = Vector2(50, 28)
 layout_mode = 2
 edit_alpha = false
 
+[node name="SandMaterial" type="CheckBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
+layout_mode = 2
+text = "Use ambientCG beach sand"
+tooltip_text = "Apply Ground054 sand color, normal, roughness and ambient occlusion maps immediately. Replaces the Sand color on sandy terrain; does not change geometry."
+
 [node name="Populate" type="CheckBox" parent="Controls/Panel/Layout/IslandControls/Advanced/Layout"]
 layout_mode = 2
 button_pressed = true

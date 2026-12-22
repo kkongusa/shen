@@ -159,6 +159,16 @@ Open **Details...** for:
   rock colors can be edited independently. These appearance changes update
   immediately; mesh and shape changes apply when you click **Generate island**
   or the main **Generate** button. Changes affect the preview.
+- **Use ambientCG beach sand** replaces the sand color with Ground054's color,
+  OpenGL normal, roughness and ambient occlusion maps. It is off by default and
+  applies immediately without regenerating the island. The texture tiles every
+  3.5 island-local metres, blends into vegetation and rock, and retains wet-sand
+  darkening. The Sand color picker is used when this option is off. Geometry and
+  asset placement are unchanged. The option is saved in settings and offline
+  takes; older files use the original untextured sand. Appearance is captured
+  when an offline take starts, so later edits do not change that take.
+  The CC0 sand and rock downloads and their provenance are in
+  [the material inventory](../assets/ambientcg/README.md); rock is not yet applied.
 - **Populate island with assets** adds stylized palms, ground foliage, rocks and
   huts. Adjust the **Palms**, **Plants**, and **Huts** percentages independently
   from 0 to 200, then generate the island. Plants also controls rocks. Population

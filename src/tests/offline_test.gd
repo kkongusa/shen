@@ -85,6 +85,7 @@ func _run() -> void:
 	scene.island_controls.beach_input.value = 20
 	scene.island_controls.beach_height_input.value = 0.7
 	scene.island_controls.surface_input.value = 0.5
+	scene.island_controls.sand_material_input.button_pressed = true
 	scene.island_controls.get_node("Advanced/Layout/Generate").pressed.emit()
 	for picker in [scene.island_controls.sand_picker, scene.island_controls.grass_picker, scene.island_controls.rock_picker]:
 		picker.color = Color.GREEN
@@ -121,6 +122,9 @@ func _run() -> void:
 	check(take.data.settings.island.population == scene.island_controls.settings_snapshot().population, "take captures island population settings")
 	check(is_equal_approx(take.data.settings.island.beach_width, 20.0), "take captures beach width for offline rendering")
 	check(is_equal_approx(take.data.settings.island.beach_height, 0.7), "take captures beach height for offline rendering")
+	check(take.data.settings.island.sand_material_enabled, "take captures the sand material for offline rendering")
+	scene.island_controls.sand_material_input.button_pressed = false
+	check(take.data.settings.island.sand_material_enabled, "later sand material edits do not change the captured take")
 	check(take.data.settings.island.grass_color == [0.0, 1.0, 0.0], "take captures the island color")
 	take.apply_at(float(take.data.duration) / 2.0, scene)
 	check(camera.global_position.x > origin.x + 5.0, "camera samples interpolate")

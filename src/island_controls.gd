@@ -15,6 +15,7 @@ extends VBoxContainer
 @onready var beach_height_input: SpinBox = $Advanced/Layout/Beach/Height
 @onready var fine_input: SpinBox = $Advanced/Layout/Detail/Fine
 @onready var surface_input: SpinBox = $Advanced/Layout/Detail/Surface
+@onready var sand_material_input: CheckBox = $Advanced/Layout/SandMaterial
 @onready var sand_picker: ColorPickerButton = $Advanced/Layout/Colors/Sand
 @onready var grass_picker: ColorPickerButton = $Advanced/Layout/Colors/Grass
 @onready var rock_picker: ColorPickerButton = $Advanced/Layout/Colors/Rock
@@ -52,6 +53,7 @@ func _ready() -> void:
 	grass_picker.color_changed.connect(func(color): island_material.set_shader_parameter("grass_color", color))
 	rock_picker.color_changed.connect(func(color): island_material.set_shader_parameter("rock_color", color))
 	surface_input.value_changed.connect(func(value): island_material.set_shader_parameter("surface_detail", value))
+	sand_material_input.toggled.connect(func(value): island_material.set_shader_parameter("sand_material_enabled", value))
 
 func _generate() -> void:
 	island.resolution = resolution_input.get_selected_id()
@@ -90,6 +92,7 @@ func settings_snapshot() -> Dictionary:
 		"beach_height": island.beach_height,
 		"fine_detail": island.fine_detail,
 		"surface_detail": surface_input.value,
+		"sand_material_enabled": sand_material_input.button_pressed,
 		"sand_color": _color_array(sand_picker.color),
 		"grass_color": _color_array(grass_picker.color),
 		"rock_color": _color_array(rock_picker.color),
@@ -128,6 +131,8 @@ func apply_settings(data: Dictionary) -> void:
 	island_material.set_shader_parameter("grass_color", grass_picker.color)
 	island_material.set_shader_parameter("rock_color", rock_picker.color)
 	island_material.set_shader_parameter("surface_detail", surface_input.value)
+	sand_material_input.set_pressed_no_signal(data.get("sand_material_enabled", false))
+	island_material.set_shader_parameter("sand_material_enabled", sand_material_input.button_pressed)
 	_generate()
 
 func update_controls(capture_active: bool) -> void:

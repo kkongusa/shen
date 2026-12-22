@@ -1,0 +1,14 @@
+config_version=5
+
+[application]
+config/name="Shen Hut Workshop"
+config/features=PackedStringArray("4.3", "Forward Plus")
+
+[display]
+window/size/viewport_width=1200
+window/size/viewport_height=1000
+window/vsync/vsync_mode=0
+
+[rendering]
+anti_aliasing/quality/msaa_3d=2
+environment/defaults/default_clear_color=Color(0.16, 0.19, 0.21, 1)

@@ -145,6 +145,8 @@ func _validate(data: Dictionary, app: Node) -> String:
 		var island: Dictionary = data.island
 		if not island.has("enabled") or typeof(island.enabled) != TYPE_BOOL:
 			return "Missing or invalid island enabled."
+		if island.has("sand_material_enabled") and typeof(island.sand_material_enabled) != TYPE_BOOL:
+			return "Invalid island sand_material_enabled."
 		error = _check_numbers(island, {"seed": [0.0, 999999.0], "radius": [20.0, 100.0], "height": [10.0, 80.0]})
 		if not error.is_empty():
 			return "Island " + error

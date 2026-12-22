@@ -59,6 +59,10 @@ for model in Prop_Vine1 Prop_Vine2 Prop_Vine4; do
         "$root/assets/quaternius/medieval-village-megakit/glTF/$model.bin" "$runtime/island_assets/village/"
 done
 rsync -a "$root/assets/quaternius/medieval-village-megakit/glTF/T_VineLeaf_png.png" "$runtime/island_assets/village/"
+mkdir -p "$runtime/island_materials/sand"
+for map in Color NormalGL Roughness AmbientOcclusion; do
+    rsync -a "$root/assets/ambientcg/ground054/Ground054_1K-JPG_$map.jpg" "$runtime/island_materials/sand/"
+done
 cp "$ocean/main.gd" "$runtime/main.gd"
 cp "$ocean/main.tscn" "$runtime/ocean_demo.tscn"
 cp "$ocean/LICENSE" "$runtime/OCEAN-LICENSE.txt"
