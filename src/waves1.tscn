@@ -1,4 +1,4 @@
-[gd_scene load_steps=21 format=3]
+[gd_scene load_steps=24 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -20,6 +20,9 @@
 [ext_resource type="Script" path="res://xylophone_controls.gd" id="18"]
 [ext_resource type="Script" path="res://general_settings.gd" id="19"]
 [ext_resource type="Texture2D" path="res://settings.svg" id="20"]
+[ext_resource type="Script" path="res://hail_system.gd" id="21"]
+[ext_resource type="Script" path="res://water_receiver.gd" id="22"]
+[ext_resource type="Script" path="res://drum.gd" id="23"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -38,6 +41,16 @@ script = ExtResource("9")
 
 [node name="Ripples" type="Node3D" parent="."]
 script = ExtResource("12")
+
+[node name="Hail" type="Node3D" parent="."]
+script = ExtResource("21")
+
+[node name="WaterReceiver" type="Node3D" parent="."]
+script = ExtResource("22")
+
+[node name="Drum" type="Node3D" parent="."]
+visible = false
+script = ExtResource("23")
 
 [node name="Clouds" type="Node3D" parent="."]
 script = ExtResource("15")

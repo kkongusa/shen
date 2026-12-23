@@ -115,6 +115,21 @@ func drop() -> void:
 	event_occurred.emit("drop", center, strength, radius)
 
 
+func hail_impact(position: Vector2, impact_strength: float, impact_radius: float) -> String:
+	if not enabled:
+		set_center(position)
+		var error := set_enabled(true)
+		if not error.is_empty():
+			return error
+		get_parent().get_node("Controls/Panel/Layout/SettingsButtons/Ripples").enabled.set_pressed_no_signal(true)
+	var uv: Vector2 = (position - simulation.origin) / simulation.PATCH_SIZE
+	if uv.x <= 0.02 or uv.x >= 0.98 or uv.y <= 0.02 or uv.y >= 0.98:
+		set_center(position)
+	simulation.impact(position, impact_strength, impact_radius)
+	event_occurred.emit("impact", position, impact_strength, impact_radius)
+	return ""
+
+
 func _process(delta: float) -> void:
 	if not enabled:
 		return

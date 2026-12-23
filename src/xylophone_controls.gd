@@ -21,6 +21,9 @@ var sound: OptionButton
 var sound_info: Label
 var last_hit: Label
 var play_hint: Label
+var position_inputs: Array[SpinBox] = []
+var drum_button: Button
+var bars_button: Button
 
 
 func _ready() -> void:
@@ -58,6 +61,8 @@ func _ready() -> void:
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_button = _button(placement, "Place ahead", _place)
+	drum_button = _button(placement, "Replace with drum pad", func(): _receiver_kind(true))
+	bars_button = _button(placement, "Restore bars", func(): _receiver_kind(false))
 	view_button = _button(placement, "View all", _view)
 	view_button.tooltip_text = "Focus the camera and hide the panels. Left-click bars to drop hail. Ctrl+U restores controls."
 	var actions := HBoxContainer.new()
@@ -74,7 +79,24 @@ func _ready() -> void:
 	drop_button = _button(actions, "Drop hail", func(): _drop([notes.get_selected_id()]))
 	octave_button = _button(actions, "View octave", func(): _view(true))
 	chord_button = _button(placement, "Chord: C4 E4 G4", func(): _drop([60 - instrument.FIRST_NOTE, 64 - instrument.FIRST_NOTE, 67 - instrument.FIRST_NOTE]))
-	clear_button = _button(actions, "Clear hail", func(): instrument.clear_hail())
+	clear_button = _button(actions, "Clear all hail", func(): instrument.clear_hail())
+	var position_row := HBoxContainer.new()
+	layout.add_child(position_row)
+	for axis in 3:
+		var input := SpinBox.new()
+		input.prefix = ["X", "Y", "Z"][axis]
+		input.min_value = -1000000.0
+		input.max_value = 1000000.0
+		input.step = 0.01
+		input.custom_arrow_step = 0.1
+		input.custom_minimum_size.x = 130
+		position_row.add_child(input)
+		position_inputs.append(input)
+		input.value_changed.connect(func(value):
+			var location: Vector3 = instrument.global_position
+			location[axis] = value
+			instrument.move_receiver(location)
+		)
 	var height_row := HBoxContainer.new()
 	layout.add_child(height_row)
 	var height_label := Label.new()
@@ -101,20 +123,21 @@ func _ready() -> void:
 	volume.custom_minimum_size.x = 200
 	volume.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	volume_row.add_child(volume)
-	volume.value_changed.connect(func(value): instrument.set_volume(value))
+	volume.value_changed.connect(func(value): instrument.set_volume(value); app.get_node("Drum").set_volume(value))
 	last_hit = Label.new()
 	last_hit.text = "No impacts yet."
 	layout.add_child(last_hit)
 	var explanation := Label.new()
-	explanation.text = "Sound starts on physical impact, not when you click.\nSet up MIDI performers in Clouds... > MIDI / hail.\nClear hail stops every cloud targeting this instrument.\nUse Real time recording; offline takes omit this instrument."
+	explanation.text = "Actual collisions choose the sound. Move X/Y/Z or swap\nreceivers while hail falls; launch maps do not follow.\nSet up MIDI in Clouds... > MIDI - hail.\nClear all hail stops all clouds. Use Real time recording."
 	layout.add_child(explanation)
 	play_hint = Label.new()
 	play_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	play_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	play_hint.text = "Xylophone: left-click a bar to drop hail. Ctrl+U restores/hides controls."
 	call_deferred("_attach_play_hint")
-	pressed.connect(func(): dialog.popup_centered())
+	pressed.connect(func(): update_controls(); dialog.popup_centered())
 	instrument.struck.connect(func(_index, note, speed): last_hit.text = "Impact: %s (MIDI %d), %.1f m/s" % [instrument.note_name(note), note, speed])
+	app.get_node("Drum").struck.connect(func(speed): last_hit.text = "Drum impact: %.1f m/s" % speed)
 	update_controls()
 
 
@@ -145,6 +168,8 @@ func _enable(value: bool) -> void:
 	if not error.is_empty():
 		enabled.set_pressed_no_signal(instrument.enabled)
 		app.status.text = error
+	elif value:
+		app.get_node("Drum").set_enabled(false)
 	update_controls()
 	app.get_node("Controls/Panel/Layout/SettingsButtons/Clouds").update_controls()
 
@@ -152,6 +177,16 @@ func _enable(value: bool) -> void:
 func _place() -> void:
 	app.auto_flight.stop("Flight stopped: placing the xylophone.")
 	instrument.place_ahead()
+	instrument.move_receiver(instrument.global_position)
+	update_controls()
+
+
+func _receiver_kind(drum: bool) -> void:
+	var error: String = instrument.set_receiver_kind(drum)
+	if not error.is_empty():
+		app.status.text = error
+	enabled.set_pressed_no_signal(instrument.enabled)
+	update_controls()
 
 
 func _view(selected_octave: bool = false) -> void:
@@ -170,10 +205,10 @@ func _drop(indices: Array[int]) -> void:
 
 
 func update_controls() -> void:
-	var available: bool = instrument.enabled and not take_capture.active
+	var available: bool = (instrument.enabled or app.get_node("Drum").enabled) and not take_capture.active
 	enabled.disabled = take_capture.active
 	show_labels.disabled = take_capture.active
-	sound.disabled = not available or instrument.clouds.any_active(instrument)
+	sound.disabled = not instrument.enabled or take_capture.active
 	sound_info.text = "CC0 sampled instruments. Credit: Versilian Studios / Sam Gossner."
 	if available:
 		var recorded: Vector2i = instrument.samples.recorded_range(instrument.sound_bank)
@@ -184,15 +219,21 @@ func update_controls() -> void:
 		button.disabled = not available or instrument.paused
 	for button in [drop_button, chord_button, place_button]:
 		button.disabled = not available or instrument.paused
-	clear_button.disabled = not available
+	clear_button.disabled = take_capture.active
+	drum_button.disabled = not available or app.get_node("Drum").enabled
+	bars_button.disabled = not available or instrument.enabled
+	for axis in 3:
+		position_inputs[axis].editable = available
+		position_inputs[axis].set_value_no_signal(instrument.global_position[axis])
 	height.editable = available
 	height.tooltip_text = "Manual test drops only. Each cloud controls its own MIDI emission altitude."
 	volume.editable = available
-	play_hint.visible = instrument.enabled
+	play_hint.visible = instrument.enabled or app.get_node("Drum").enabled
+	play_hint.text = ("Drum pad: left-click the pad" if app.get_node("Drum").enabled else "Xylophone: left-click a bar") + " to drop hail. Ctrl+U restores/hides controls."
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not instrument.enabled or instrument.paused or take_capture.active or app.cloud_controls.moving:
+	if (not instrument.enabled and not app.get_node("Drum").enabled) or instrument.paused or take_capture.active or app.cloud_controls.moving:
 		return
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		return
@@ -200,6 +241,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	var origin := camera.project_ray_origin(event.position)
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + camera.project_ray_normal(event.position) * camera.far, instrument.BAR_LAYER)
 	var hit: Dictionary = instrument.get_world_3d().direct_space_state.intersect_ray(query)
-	if not hit.is_empty():
+	if not hit.is_empty() and hit.collider.has_meta("bar_index"):
 		_drop([int(hit.collider.get_meta("bar_index"))])
+		get_viewport().set_input_as_handled()
+	elif not hit.is_empty() and hit.collider.has_meta("hail_receiver") and hit.collider.get_meta("hail_receiver") == app.get_node("Drum"):
+		var locations: Array[Vector3] = [hit.position + Vector3.UP * instrument.drop_height]
+		var error: String = app.get_node("Hail").drop(locations)
+		if not error.is_empty():
+			app.status.text = error
 		get_viewport().set_input_as_handled()

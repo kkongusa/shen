@@ -1,0 +1,250 @@
+extends Node3D
+
+signal collided(stone: RigidBody3D, receiver: Node3D, note: int)
+
+const RECEIVER_LAYER := 1 << 8
+const HAIL_LAYER := 1 << 9
+const RADIUS := 0.09
+const MAX_HAIL := 192
+const LIFETIME := 8.0
+const HIT_LINGER := 0.15
+const MAX_FLIGHT := 6.0
+const MAX_SIDEWAYS_SPEED := 20.0
+
+@onready var water: Node3D = $"../Ocean/Water"
+@onready var clouds = $"../Clouds"
+
+var bodies: Array[RigidBody3D] = []
+var preview_paused := false
+
+
+static func owner_of(node: Node) -> Node:
+	return node.get_meta("emitter") if node.has_meta("emitter") else null
+
+
+func receivers() -> Array[Node]:
+	var result: Array[Node] = []
+	for receiver in get_tree().get_nodes_in_group("hail_receivers"):
+		if receiver.get_parent() == get_parent():
+			result.append(receiver)
+	return result
+
+
+func reserved(except: Node = null) -> int:
+	var count := 0
+	for emitter in clouds.emitters:
+		if emitter != except and emitter.active:
+			count += emitter.hail_budget
+	for stone in bodies:
+		var emitter := owner_of(stone)
+		if (except == null or emitter != except) and (not is_instance_valid(emitter) or not emitter.active):
+			count += 1
+	return count
+
+
+func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin: Vector3, aimed: bool = false) -> Dictionary:
+	var direction: Vector3 = ProjectSettings.get_setting("physics/3d/default_gravity_vector", Vector3.DOWN)
+	if points.is_empty():
+		return {"error": "Calibrate a launch map before playing MIDI."}
+	if gravity <= 0 or not is_finite(gravity) or not direction.is_equal_approx(Vector3.DOWN) or not is_equal_approx(Engine.time_scale, 1.0):
+		return {"error": "Hail choreography requires downward gravity and normal simulation speed."}
+	var size: Vector3 = cloud.get_node("Volume").mesh.size
+	var paths := {}
+	var height := INF
+	var water_height := INF
+	for note in points:
+		var target: Vector3 = points[note]
+		var local := target - origin - Vector3.UP * size.y * 0.12
+		if aimed:
+			local = cloud.to_local(target)
+			local = Vector3(clampf(local.x, -size.x * 0.25, size.x * 0.25), -size.y * 0.12, clampf(local.z, -size.z * 0.25, size.z * 0.25))
+		elif absf(local.x) > size.x * 0.5 or absf(local.y) > size.y * 0.5 or absf(local.z) > size.z * 0.5:
+			return {"error": "The drop pattern does not fit inside this cloud. Enlarge it or enable aimed trajectories."}
+		var start := cloud.to_global(local)
+		height = minf(height, start.y - target.y)
+		water_height = minf(water_height, start.y - water.global_position.y - RADIUS)
+		paths[note] = {"position": start, "target": target}
+	if not aimed:
+		if water_height < 0.5:
+			return {"error": "The cloud's emission region must be at least 0.5 m above water."}
+		if height < 0.5:
+			height = water_height
+	if height < 0.5:
+		return {"error": "The cloud's emission region must be at least 0.5 m above its launch map. Use Place above reference."}
+	var fall_steps := (sqrt(1.0 + 8.0 * height / (gravity * step * step)) - 1.0) * 0.5
+	var steps := maxi(4, floori(fall_steps) if aimed else ceili(fall_steps))
+	if (steps + 1) * step > MAX_FLIGHT:
+		return {"error": "Cloud hail flight exceeds 6 seconds. Lower the cloud before playing."}
+	var fall := 0.5 * gravity * step * step * steps * (steps + 1)
+	var airtime := (steps + 1) * step
+	for note in paths:
+		var path: Dictionary = paths[note]
+		path.velocity = (path.target - path.position + Vector3.UP * fall) / (steps * step) if aimed else Vector3.ZERO
+		if not aimed:
+			var distance: float = path.position.y - path.target.y
+			if distance < 0.5:
+				distance = path.position.y - water.global_position.y - RADIUS + 0.01
+			path.fall_steps = (sqrt(1.0 + 8.0 * distance / (gravity * step * step)) - 1.0) * 0.5
+		var velocity: Vector3 = path.velocity
+		if Vector2(velocity.x, velocity.z).length() > MAX_SIDEWAYS_SPEED:
+			return {"error": "The cloud is too far sideways for its launch map. Use Place above reference and recalibrate."}
+		var distance := maxf(0.0, path.position.y - water.global_position.y - RADIUS)
+		var water_time := (velocity.y + sqrt(velocity.y * velocity.y + 2.0 * gravity * distance)) / gravity
+		airtime = maxf(airtime, minf(LIFETIME, water_time + step * 2.0))
+	return {"paths": paths, "steps": steps, "time": (steps + 1) * step, "step": step, "gravity": gravity, "airtime": airtime, "aimed": aimed}
+
+
+func spawn(location: Vector3, velocity: Vector3 = Vector3.ZERO, midi_velocity: int = 0, emitter: Node = null) -> RigidBody3D:
+	var stone := RigidBody3D.new()
+	stone.mass = 2.8 * (float(midi_velocity) / 127.0 if midi_velocity > 0 else 1.0)
+	if midi_velocity > 0:
+		stone.set_meta("midi_velocity", midi_velocity)
+	if emitter != null:
+		stone.set_meta("emitter", emitter)
+	stone.collision_layer = HAIL_LAYER
+	stone.collision_mask = RECEIVER_LAYER
+	stone.continuous_cd = true
+	stone.contact_monitor = true
+	stone.max_contacts_reported = 4
+	stone.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	stone.linear_damp = 0.0
+	stone.physics_material_override = PhysicsMaterial.new()
+	stone.physics_material_override.bounce = 0.08
+	stone.physics_material_override.friction = 0.6
+	var collision := CollisionShape3D.new()
+	collision.shape = SphereShape3D.new()
+	collision.shape.radius = RADIUS
+	stone.add_child(collision)
+	var ice := MeshInstance3D.new()
+	ice.mesh = SphereMesh.new()
+	ice.mesh.radius = RADIUS
+	ice.mesh.height = RADIUS * 2.0
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.8, 0.93, 1.0)
+	material.roughness = 0.18
+	material.metallic = 0.15
+	ice.material_override = material
+	stone.add_child(ice)
+	stone.set_meta("age", 0.0)
+	stone.set_meta("incoming_speed", velocity.length())
+	stone.set_meta("sounded", false)
+	stone.body_entered.connect(_contact.bind(stone))
+	add_child(stone)
+	stone.global_position = location
+	stone.linear_velocity = velocity
+	bodies.append(stone)
+	return stone
+
+
+func drop(locations: Array[Vector3]) -> String:
+	if preview_paused:
+		return "Resume the preview before dropping hail."
+	if get_node("../TakeCapture").active:
+		return "Hail is unavailable during offline take capture."
+	if locations.is_empty():
+		return "Choose at least one drop location."
+	if reserved() + locations.size() > MAX_HAIL:
+		return "Hail limit reached (%d). Clear hail or wait for old stones to disappear." % MAX_HAIL
+	for location in locations:
+		spawn(location)
+	return ""
+
+
+func launch(note: int, plan_data: Dictionary, elapsed: int, velocity: int, emitter: Node) -> RigidBody3D:
+	var path: Dictionary = plan_data.paths[note]
+	# A zero custom lead-in may start at contact, but never beyond the first fall.
+	var advanced := minf(elapsed, path.fall_steps) if not plan_data.aimed else float(elapsed)
+	var fall: float = 0.5 * plan_data.gravity * plan_data.step * plan_data.step * advanced * (advanced + 1)
+	var location: Vector3 = path.position + path.velocity * (advanced * plan_data.step) + Vector3.DOWN * fall
+	var motion: Vector3 = path.velocity + Vector3.DOWN * (plan_data.gravity * plan_data.step * advanced)
+	return spawn(location, motion, velocity, emitter)
+
+
+func _contact(body: Node, stone: RigidBody3D) -> void:
+	if stone.get_meta("sounded") or not body.has_meta("hail_receiver"):
+		return
+	var receiver: Node3D = body.get_meta("hail_receiver")
+	var speed: float = stone.get_meta("incoming_speed")
+	if not is_instance_valid(receiver) or not receiver.enabled or speed < 0.2:
+		return
+	stone.set_meta("sounded", true)
+	stone.set_meta("hit_age", stone.get_meta("age"))
+	var velocity: int = stone.get_meta("midi_velocity", clampi(roundi(speed / 12.0 * 127.0), 1, 127))
+	var note: int = receiver.receive_hail(body, stone, speed, velocity)
+	var emitter := owner_of(stone)
+	if is_instance_valid(emitter):
+		emitter.on_impact(stone, note, velocity)
+	collided.emit(stone, receiver, note)
+
+
+func _physics_process(delta: float) -> void:
+	if preview_paused:
+		return
+	for index in range(bodies.size() - 1, -1, -1):
+		var stone := bodies[index]
+		if stone.freeze:
+			continue
+		var age: float = stone.get_meta("age") + delta
+		stone.set_meta("age", age)
+		if not stone.get_meta("sounded"):
+			stone.set_meta("incoming_speed", maxf(stone.get_meta("incoming_speed"), stone.linear_velocity.length()))
+		var spent := stone.has_meta("hit_age") and age >= float(stone.get_meta("hit_age")) + HIT_LINGER
+		if spent or age >= LIFETIME or stone.global_position.y < water.global_position.y - 5.0:
+			var emitter := owner_of(stone)
+			if is_instance_valid(emitter):
+				emitter.on_expired(stone)
+			stone.queue_free()
+			bodies.remove_at(index)
+
+
+func set_paused(value: bool) -> void:
+	preview_paused = value
+	refresh_pause()
+
+
+func refresh_pause() -> void:
+	for stone in bodies:
+		var emitter := owner_of(stone)
+		var value: bool = preview_paused or (is_instance_valid(emitter) and emitter.paused)
+		if value == stone.freeze:
+			continue
+		if value:
+			stone.set_meta("paused_linear", stone.linear_velocity)
+			stone.set_meta("paused_angular", stone.angular_velocity)
+			stone.freeze = true
+		else:
+			stone.freeze = false
+			stone.linear_velocity = stone.get_meta("paused_linear")
+			stone.angular_velocity = stone.get_meta("paused_angular")
+	for receiver in receivers():
+		receiver.refresh_pause()
+
+
+func clear_emitter(emitter: Node) -> void:
+	for index in range(bodies.size() - 1, -1, -1):
+		var stone := bodies[index]
+		if owner_of(stone) == emitter:
+			remove_child(stone)
+			stone.queue_free()
+			bodies.remove_at(index)
+	for receiver in receivers():
+		receiver.clear_emitter(emitter)
+
+
+func has_ringing(emitter: Node) -> bool:
+	for receiver in receivers():
+		for voice in receiver.voices:
+			if voice.playing and owner_of(voice) == emitter:
+				return true
+	return false
+
+
+func clear() -> void:
+	clouds.stop_all()
+	for stone in bodies:
+		remove_child(stone)
+		stone.queue_free()
+	bodies.clear()
+	for receiver in receivers():
+		for voice in receiver.voices:
+			voice.stop()

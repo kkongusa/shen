@@ -25,32 +25,21 @@ func take_restore_errors() -> String:
 
 
 func target(id: String) -> Node3D:
-	return get_parent().get_node("Xylophone") if id == "xylophone" else null
+	if id == "xylophone":
+		return get_parent().get_node("Xylophone")
+	return get_parent().get_node("WaterReceiver") if id == "water" else null
 
 
-func any_active(instrument: Node = null) -> bool:
+func any_active() -> bool:
 	for emitter in emitters:
-		if emitter.active and (instrument == null or emitter.instrument == instrument):
+		if emitter.active:
 			return true
 	return false
 
 
-func stop_all(instrument: Node = null) -> void:
+func stop_all() -> void:
 	for emitter in emitters:
-		if instrument == null or emitter.instrument == instrument:
-			emitter.stop()
-
-
-func reserved_hail(instrument: Node, except: Node) -> int:
-	var count := 0
-	for emitter in emitters:
-		if emitter != except and emitter.instrument == instrument and emitter.active:
-			count += emitter.hail_budget
-	for stone in instrument.hail:
-		var owner: Node = MidiHail.owner_of(stone)
-		if (except == null or owner != except) and (not is_instance_valid(owner) or not owner.active):
-			count += 1
-	return count
+		emitter.stop()
 
 
 func create_cloud() -> int:

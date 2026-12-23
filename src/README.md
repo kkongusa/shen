@@ -83,10 +83,11 @@ Use **Save as default** in these locations:
   gallery selections, including edited values not yet applied with Generate.
 - **Flight settings**, **Ripples**, and **Clouds:** their own configuration.
   Clouds saves all cloud objects, positions, lights and independent MIDI/hail
-  settings, including target, score, looping, silence, velocity override and
-  placement clearance.
+  settings, including reference, calibrated drop pattern, trajectory mode, score,
+  looping, silence, velocity override and placement clearance.
 - **Xylophone:** enabled state, sound, volume, manual drop height, labels and
-  selected octave/note. MIDI belongs to the clouds targeting the instrument.
+  selected octave/note, plus receiver position/rotation and bars/drum mode.
+  MIDI and spatial launch maps belong to clouds, independently of receivers.
 - **Offline recording options:** recording mode, resolution and frame rate.
 
 Each button changes only that area's saved defaults. It does not import a scene
@@ -101,6 +102,10 @@ startup JSON for that area; manual scene imports later in the session still
 apply normally. General volume preferences and saved main-menu volumes remain
 synchronized. Use **Settings > Restore standard defaults > Save as default**
 to clear all personal defaults.
+Instrument startup sound, volume and enabled/bars/drum state use personal
+instrument defaults after startup import; any saved instrument pose also wins.
+Use **Xylophone > Save as default** to retain the desired startup receiver.
+Manually importing a scene later applies that scene's receiver state immediately.
 
 For **audio-reactive mode**, select **Audio reactive (WAV only)**, use **Choose WAV**
 and press **Play**. No MIDI file is needed. The prototype measures full-spectrum
@@ -268,17 +273,24 @@ The dialog also offers:
 - **Manual drop height** of 0.5-8 metres above the bars; default 4 metres, taking about
   0.9 seconds to reach a bar. Sound does **not** start when the button is clicked.
 - A separate **Instrument volume** slider, independent of WAV and ocean volume.
-- **Place ahead**, which moves the instrument to the current view and clears
-  its hail. **Clear hail** removes all stones, stops ringing and clears highlights.
+- **Position X/Y/Z** and **Place ahead** move the receiver without moving or
+  cancelling airborne hail, changing cloud calibration or stopping MIDI.
+- **Replace with drum pad** swaps the bars for a wide, physically collidable
+  percussion pad; **Restore bars** switches back. Both work during playback.
+  The volume slider controls either instrument. The pad has its own synthesized
+  drum sound, not a mallet sample selected by the scheduled MIDI pitch.
+- **Clear all hail** stops every cloud, removes all stones and collision
+  audio, and clears bar highlights.
 - The last actual impact's bar, MIDI pitch number and approximate incoming speed.
 
 Hail uses gravity-driven `RigidBody3D` spheres with continuous collision detection.
 The static bar collider actually touched selects the sound, even if a stone
 misses its intended target and strikes a different bar. An impact highlights the
-bar and starts a polyphonic, spatial mallet tone. Each stone plays only its first
-bar contact; small rebounds and resting contacts do not add accidental notes.
+bar and starts a polyphonic, spatial mallet tone. Each stone responds only to its
+first receiver contact; small rebounds and resting contacts do not add accidental notes.
 Stones do not collide with each other, keeping simultaneous drops reliable.
-A missed bar produces no note.
+A missed instrument produces no mallet note, but the same stone can fall into
+the water and produce a splash and ripple instead.
 
 Sounds use **VCSL recordings by Versilian Studios / Sam Gossner**, bundled under
 **CC0 1.0**: 16 xylophone WAVs with two recorded dynamics and 30 marimba WAVs
@@ -299,21 +311,25 @@ octaves are not concert-pitch labels; the catalog corrects that offset.
 See the [sample pack documentation](../assets/versilian/vcsl/README.md) for
 research comparisons, license, source URLs, checksums and reproduction commands.
 This is sample playback, not a simulation of a vibrating wooden bar. There are
-128 audio voices (oldest voice replaced if all are busy), a dedicated audio bus
-with limiting, and at most 192 live stones. Stones disappear after 8 seconds or
-after falling 5 metres below mean sea level. The ocean/frame are not hail
-colliders. The stand has a fixed height rather than buoyancy or wave-following;
+128 mallet voices (oldest voice replaced if all are busy) and a dedicated limited
+audio bus. The drum and water have separate limited buses with 64 and 32 voices.
+The shared physics runtime permits at most 192 live stones. All stones disappear
+0.15 seconds after their first contact, after 8 seconds, or after falling
+5 metres below mean sea level. Support frames and island meshes are not hail
+receivers. The stand has a fixed height rather than buoyancy or wave-following;
 large waves can still pass through it.
 
 Preview pause freezes hail and pauses ringing; resuming restores its motion.
-Disabling the instrument clears stones and sound. It defaults off and only builds
-geometry and loads sounds when first enabled, which may briefly pause the UI.
+Disabling a receiver leaves airborne hail and existing ringing alone. Bars
+default off and only build geometry and load sounds when first enabled, which
+may briefly pause the UI.
 Use **Real time recording** to record the live experiment and collision audio.
 
 Manual drops, MIDI file choreography, existing-cloud emission and saved instrument
 defaults are supported; emergence animation is not yet included.
-Offline take capture is explicitly rejected while the instrument is enabled,
-because replay does not yet store its physics events. Disable it before taking
+Offline take capture is explicitly rejected while bars/drum are enabled,
+cloud MIDI is active, or any physical hail remains, because replay does not yet
+store these physics events. Disable receivers and stop/clear hail before taking
 an ordinary offline take.
 
 #### MIDI-choreographed impacts
@@ -325,20 +341,50 @@ older **MIDI notes + matching WAV** ocean-reactivity mode.
 
 1. Enable the instrument in **Xylophone...** and choose its **Sound** and volume.
 2. In **Clouds...**, create/select a cloud and open **MIDI - hail**.
-   Choose its **Target instrument**, set **Placement drop clearance** and click
-   **Place above instrument**. Then **Choose MIDI...**. The filename, playable-note
+   Choose its **Launch-map reference**, set **Placement drop clearance** and click
+   **Place above reference**. This positions the cloud and captures the reference's
+   layout as a cloud-relative drop pattern, also retaining world positions for
+   optional aimed playback. Then **Choose MIDI...**.
+   The filename, playable-note
    count and skipped-note counts are shown. Loading never enables the instrument
    or starts playback automatically.
-3. Use **View cloud + instrument** to watch the performance. MIDI continues
+3. Use **View launch map** to watch the performance. MIDI continues
    while its dialog is closed; **Ctrl+U** restores the main controls.
 4. **Play MIDI**, **Pause/Resume** and **Stop** control only the selected cloud.
    Pause freezes its score, hail and ringing without pausing other clouds,
    manual drops or the ocean. Preview pause freezes all performers; resuming
    preview does not override an independently paused cloud.
-5. Instrument **Clear hail**, disabling or repositioning stops every cloud
-   targeting that instrument. Main **Stop** and WAV **Play** stop all cloud
+5. Instrument **Clear all hail**, main **Stop** and WAV **Play** stop all cloud
    transports. Starting another cloud stops WAV music but preserves other clouds.
    Stop and Play MIDI restarts that cloud's piece using its selected silence options.
+   Moving, disabling or replacing a receiver does not stop or retarget the cloud.
+
+**Vertical drops are the default.** Each note selects a release point attached
+to the cloud, and the stone starts from rest and falls under gravity. Moving the
+cloud moves the pattern: it may hit different bars, another receiver or water.
+Neither the old MIDI pitch nor the reference instrument attracts the stone.
+The pattern includes small release-height offsets for raised accidental bars,
+so an aligned cloud and stationary instrument can still play normal MIDI chords.
+
+Enable **Use aimed trajectories (optional)** to restore world-targeted playback:
+the planner gives stones an initial velocity toward their saved strike locations.
+This can preserve the original notes after moving a cloud. It does not steer
+stones once airborne, and moving/swapping receivers can still change their sound.
+The option defaults **off**, including for older settings without an explicit
+choice. Stop playback to change modes; scene JSON and cloud defaults retain it.
+Ocean/wind settings do not currently apply wind forces to physical hail.
+Older calibrations infer a pattern center from their saved points; use
+**Place above reference** once if an old pattern needs realignment.
+
+Use **Calibrate map** while stopped to recapture the reference layout and optional
+world targets without moving the cloud. **Place above reference** moves the cloud
+into alignment and also recalibrates. First Play
+calibrates automatically only if no map exists. Moving a receiver never changes
+an existing pattern, including between loops or later plays. A saved pattern can play
+even with its original receiver disabled. Changing the reference clears the old
+map. For a water-only performance, choose **Water (flat mean-level surface)** and
+**Place above reference**; its 128-note spatial grid emits hail over the water
+without requiring an instrument.
 
 By default, **Play MIDI** adds pre-roll equal to the actual cloud flight time,
 so initial notes have time to fall. **Custom silence** replaces that preparation
@@ -359,11 +405,12 @@ the first pass; hail for later passes launches across loop boundaries.
 
 Enable **Custom silence (replace MIDI edge rests)** to set:
 
-- **Before first note (s):** delay from Play to the first playable impact.
+- **Before first note (s):** delay from Play to the first calibrated impact time.
   The file's leading rest is removed, with no extra pre-roll. For short or zero
   delays, stones start already in flight at the appropriate height and velocity;
   they still make sound only on real contact.
-- **After this cloud's ringing (s):** interval after this cloud's sampled voices have finished.
+- **After this cloud's ringing (s):** interval after this cloud's actual collision
+  sounds have finished, whether from bars, drum or water.
   File trailing rests are removed; natural ringing is not cut off. MIDI note-offs
   do not define the end of ringing. Other clouds can still be sounding; their
   voices do not delay this cloud's ending or next loop.
@@ -387,73 +434,98 @@ running status, note-on velocity and initial/trailing rests. PPQ and SMPTE timin
 (including 29.97 drop frame) are supported. Format 2 independent sequences,
 malformed files and files over 64 MiB report explicit errors.
 
-All in-range note-ons become mallet strikes; General MIDI program changes,
+All mapped note-ons release hail; General MIDI program changes,
 pedals and note-offs do not change the selected timbre or truncate natural
-decays. Notes outside MIDI 21-108 are skipped and counted, never clamped.
-Channel 10 percussion is skipped by default; enable **Include percussion as pitched notes** to interpret its
-notes as pitched mallet strikes. Filtering and trajectory height are locked
-while playing. Volume and label visibility can still be changed. Sound is also
-locked while any cloud targets the instrument so its ring-out remains predictable.
+decays. The mallet reference maps MIDI 21-108; the water reference maps 0-127.
+Unmapped notes are skipped and counted, never clamped.
+Channel 10 percussion is skipped by default; enable **Include percussion channel (10)**
+to release hail for those events too. The actual receiver still selects the sound.
+Filtering and trajectory height are locked
+while playing. Receiver position, sound, volume and label visibility can still
+be changed, and receivers can be swapped.
 
 The scheduler releases real rigid bodies early, using fixed-step gravity with
 no score-hail air damping. Chords fall together, including raised accidental
-bars. Sound still starts only on actual bar contact, not on a MIDI timer.
+bars when the cloud and calibrated instrument remain aligned. Sound starts only on actual
+receiver contact, not on a MIDI timer.
 File velocity selects recorded dynamics/gain and scales hail mass; uniform
-flight geometry keeps chord timing aligned. A missed impact stops with an error
-rather than substituting a fake note. Timing is quantized to the physics step
+flight geometry keeps chord timing aligned. Another bar produces its actual pitch;
+a drum produces percussion; water produces a splash; expiration produces no sound.
+None of these outcomes substitutes the scheduled MIDI pitch or aborts the piece.
+Moving a receiver vertically changes impact time, and moving it away can delay
+completion until stones reach water or expire. Custom ending silence still waits
+for all of that cloud's pending stones and actual sound tails.
+Stationary calibrated timing is quantized to the physics step
 (about 16.7 ms at 60 Hz), with normal audio-device buffering in addition; this
 is not sample-accurate DAW synchronization.
 
-Spent score hail is removed 0.15 seconds after impact to keep longer scores
-bounded; manual hail keeps its existing lifetime. Before playback, a density
+Spent hail is removed 0.15 seconds after impact to keep longer scores
+bounded. Before playback, a density
 check reserves the shared 192-live-stone budget across clouds, including
-overlapping loop passes and existing manual hail.
+overlapping loop passes, existing manual hail, and the longer fall to water
+if an instrument is moved away.
 If a score is too dense, lower its cloud, stop another cloud, or use
 a lighter arrangement. Oversized scores are rejected explicitly,
-not silently thinned. Polyphony remains capped at 128 voices.
+not silently thinned.
 
 For video, start **Real time recording** before **Play MIDI** to include the
-selected lead-in and impact audio. MIDI paths and playback choices are stored
-with clouds in scene JSON and **Clouds > Save as default**; live physics events
+selected lead-in and impact audio. MIDI paths, launch maps and playback choices
+are stored with clouds in scene JSON and **Clouds > Save as default**. Receiver
+mode, pose, sound and volume also round-trip through scene JSON; live physics events
 and playback positions are not saved or resumed. Live MIDI devices, playlists, seeking and ocean
 emergence remain later work.
 
 #### Independent cloud performers
 
-Each cloud owns a MIDI scheduler, target selection, placement clearance,
+Each cloud owns a MIDI scheduler, calibration reference, drop pattern, trajectory mode, placement clearance,
 percussion filtering, looping, silence and velocity override. Multiple clouds
-can play concurrently, including different MIDI files aimed at the same target.
-The current target is the existing 88-key mallet instrument; **Xylophone/Marimba**
-are two sounds of that one instrument, not separate target objects. Its sound,
+can play concurrently, including different MIDI files using the same launch region.
+**Xylophone/Marimba** are two sounds of one mallet receiver, not separate objects. Its sound,
 volume, geometry and manual testing controls remain instrument properties.
-The explicit target binding allows future instruments to supply their note
-range, trajectory validation and collision/audio implementation without moving
-MIDI playback back into them. **None** leaves a cloud decorative.
+The reference supplies calibration geometry only. The shared `Hail` runtime owns
+all physical bodies; receiver colliders dispatch their actual contacts through
+`receive_hail`, and each receiver selects its own sound/effect. Adding a receiver
+does not require changing cloud playback. **None** leaves an uncalibrated cloud decorative.
 
-Hail originates in the cloud volume and follows gravity-driven ballistic paths
-to the front portions of the bars, avoiding the raised accidental row. Initial
-sideways/downward velocity aims the stones; there is no mid-air steering,
-teleporting after launch, or timer-triggered sound. MIDI velocity still controls
-sample dynamics independently of the trajectory.
+New scene-level receivers can extend [impact_receiver.gd](impact_receiver.gd),
+put their colliders on `HailSystem.RECEIVER_LAYER`, and set each collider's
+`hail_receiver` metadata to themselves. Implement
+`receive_hail(collider, stone, speed, velocity)` to play audio/apply effects and
+return the actual MIDI pitch, or -1 for an unpitched response. The base provides
+voice ownership, pause and cleanup across concurrent clouds. `launch_points()`
+is needed only to expose a new calibration reference; it is not consulted
+during an existing performance.
+
+Hail originates in the cloud volume. Default release points follow the cloud,
+not the receiver or saved world targets; their initial velocity is zero.
+With an aligned cloud, their vertical paths reach the front portions of the
+bars, avoiding the raised accidental row. Moving the cloud changes where they
+land, without recalibration or sideways compensation. Once a stone is released,
+moving an object does not move or steer it. Optional aimed mode supplies an
+initial sideways/downward velocity instead. Neither mode teleports airborne
+stones or triggers sound on a timer. MIDI velocity still controls sample dynamics
+independently of the trajectory.
 
 Cloud altitude determines flight time. **Placement drop clearance** (0.5-80 m,
-default 4 m) sets the emission clearance used by **Place above instrument**;
+default 4 m) sets the emission clearance used by **Place above reference**;
 changing it alone does not teleport the cloud. The helper moves the actual
 cloud while preserving its size, shape and lighting.
-Paths are checked against the bars before launch. Clouds too low, too distant,
-or requiring more than 6 seconds of flight report explicit errors; sideways
-launch speed is limited to 20 m/s. Lower clouds also reduce the number of stones
-simultaneously airborne.
+Default drops require the calibrated pattern to fit inside the cloud; enlarge
+an undersized cloud rather than compressing or aiming the pattern. Emission must
+be at least 0.5 m above water, with at most 6 seconds of planned flight. Horizontal
+distance from the old reference is unrestricted. Aimed mode instead requires
+clearance above its saved world targets and limits sideways launch speed to
+20 m/s. Lower clouds also reduce the number of stones simultaneously airborne.
 
 Looping, pauses and custom beginning/after-ringing silence work with clouds too.
 For short custom lead-ins, the initial stones are already partway along their
 cloud-to-bar trajectories; choose a sufficiently long beginning delay (or turn
 off custom silence) to see every initial launch leave the cloud.
 
-Only the selected playing cloud's geometry and target selection are locked;
+Only the selected playing cloud's geometry and reference selection are locked;
 you can create, configure and start another cloud while it plays. Direct source
-or target geometry changes stop the affected playback rather than silently
-losing timing. Removing a cloud clears only its hail, voices and transport.
+cloud geometry changes stop that playback; receiver motion does not.
+Removing a cloud clears only its hail, voices and transport.
 Pausing/stopping one cloud does not affect the others, and custom ending silence
 waits only for that cloud's own voices. The shared body and voice limits still apply.
 
@@ -467,6 +539,25 @@ retain the migrated configuration. Older scene files without MIDI settings remai
 valid and produce idle decorative clouds until configured.
 Real-time recording includes cloud hail and impact audio; offline instrument
 replay, ocean emergence and melting remain future work.
+
+#### Water and physical performance limits
+
+Water is a real hail collider at the ocean's **flat mean sea level**, not the
+GPU-displaced animated wave surface. A first water contact plays an original,
+locally synthesized splash and injects a ripple at that physical location.
+The drum sound is also synthesized locally; neither requires downloaded samples.
+Water hits automatically enable the existing 32 x 32 metre ripple patch. If a
+hit falls outside its interior, the patch recenters on that hit and clears
+older ripples. Widely separated simultaneous splashes therefore cannot all
+retain their waves in the current single patch. This is not wave-following
+water collision, a fluid solver, buoyancy or splash particles.
+
+Physically shifting a receiver can change pitches or create misses without
+changing MIDI or airborne stones. Because these bars use a piano-style layout
+with staggered natural/accidental rows, a uniform horizontal shift is **not**
+a general semitone transposition control. Reliable uniform physical transposition
+would require an evenly spaced chromatic receiver. Keep the cloud aligned with
+the calibrated, stationary instrument to preserve the original song's notes and timing.
 
 ### Procedural island
 

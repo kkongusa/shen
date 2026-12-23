@@ -90,6 +90,12 @@ func _snapshot(app: Node) -> Dictionary:
 		"flight": app.flight_controls.settings_snapshot(),
 		"ripples": app.ripple_controls.settings_snapshot(),
 		"clouds": app.get_node("Clouds").settings_snapshot(),
+		"receivers": {
+			"enabled": app.xylophone.enabled, "drum": app.get_node("Drum").enabled,
+			"position": [app.xylophone.global_position.x, app.xylophone.global_position.y, app.xylophone.global_position.z],
+			"rotation": [app.xylophone.global_rotation.x, app.xylophone.global_rotation.y, app.xylophone.global_rotation.z],
+			"sound": app.xylophone.sound_bank, "volume": app.xylophone.volume,
+		},
 		"ocean": {
 			"map_size": water.map_size, "mesh_quality": water.mesh_quality,
 			"updates_per_second": water.updates_per_second,
@@ -283,6 +289,20 @@ func _validate(data: Dictionary, app: Node) -> String:
 				var limits: Array = {"position": [-1000000.0, 1000000.0], "size": [2.0, 80.0], "light_color": [0.0, 1.0]}[field]
 				if not cloud.has(field) or not _number_array(cloud[field], 3, limits[0], limits[1]):
 					return "Missing or invalid cloud " + field
+	if data.has("receivers"):
+		var receivers: Variant = data.receivers
+		if not receivers is Dictionary:
+			return "Invalid receivers settings."
+		for key in ["enabled", "drum"]:
+			if not receivers.has(key) or not receivers[key] is bool:
+				return "Invalid receiver enable state."
+		if receivers.enabled and receivers.drum:
+			return "Choose either mallet bars or the replacement drum pad."
+		for key in ["position", "rotation"]:
+			if not receivers.has(key) or not _number_array(receivers[key], 3, -1000000.0, 1000000.0):
+				return "Invalid receiver pose."
+		if not receivers.has("sound") or not _number_between(receivers.sound, 0, 1) or float(receivers.sound) != floorf(float(receivers.sound)) or not receivers.has("volume") or not _number_between(receivers.volume, 0, 1):
+			return "Invalid receiver sound or volume."
 	var ocean: Dictionary = data.ocean
 	error = _check_numbers(ocean, {"map_size": [128.0, 1024.0], "mesh_quality": [0.0, 1.0], "updates_per_second": [0.0, 60.0]})
 	if not error.is_empty():
@@ -370,6 +390,26 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 			parameter.set(field, values[field])
 		app.baselines.append({"displacement": parameter.displacement_scale, "foam": parameter.foam_amount})
 	app.mood.apply_settings(data.mood)
+	if data.has("receivers"):
+		var receivers: Dictionary = data.receivers
+		app.xylophone.sound_bank = int(receivers.sound)
+		app.xylophone.set_volume(receivers.volume)
+		app.get_node("Drum").set_volume(receivers.volume)
+		var receiver_error: String = app.xylophone.set_enabled(receivers.enabled)
+		if not receiver_error.is_empty():
+			return receiver_error
+		if receivers.drum:
+			receiver_error = app.xylophone.set_receiver_kind(true)
+		else:
+			receiver_error = app.get_node("Drum").set_enabled(false)
+		if not receiver_error.is_empty():
+			return receiver_error
+		app.xylophone.global_rotation = Vector3(receivers.rotation[0], receivers.rotation[1], receivers.rotation[2])
+		app.xylophone.move_receiver(Vector3(receivers.position[0], receivers.position[1], receivers.position[2]))
+		app.xylophone_controls.enabled.set_pressed_no_signal(app.xylophone.enabled)
+		app.xylophone_controls.sound.select(int(receivers.sound))
+		app.xylophone_controls.volume.set_value_no_signal(receivers.volume)
+		app.xylophone_controls.update_controls()
 	app.cloud_controls.apply_settings(data.get("clouds", []))
 	if data.has("island"):
 		app.island_controls.apply_settings(data.island)

@@ -31,6 +31,7 @@ var midi_play: Button
 var midi_pause: Button
 var midi_stop: Button
 var midi_drums: CheckBox
+var midi_aimed: CheckBox
 var midi_loop: CheckBox
 var midi_custom_silence: CheckBox
 var midi_before: SpinBox
@@ -39,6 +40,7 @@ var ignore_velocity: CheckBox
 var drop_height: SpinBox
 var place_target: Button
 var view_target: Button
+var calibrate_button: Button
 var midi_status: Label
 var picker_emitter: Node
 
@@ -104,13 +106,14 @@ func _build_midi_tab() -> void:
 	var layout := VBoxContainer.new()
 	layout.name = "MIDI - hail"
 	tabs.add_child(layout)
-	var target_row := _row(layout, "Target instrument")
+	var target_row := _row(layout, "Launch-map reference")
 	midi_target = OptionButton.new()
 	midi_target.add_item("None")
 	midi_target.add_item("88-key mallet instrument (Xylophone / Marimba)")
+	midi_target.add_item("Water (flat mean-level surface)")
 	target_row.add_child(midi_target)
 	midi_target.item_selected.connect(func(index):
-		var error: String = emitter().set_target("xylophone" if index == 1 else "")
+		var error: String = emitter().set_target(["", "xylophone", "water"][index])
 		_report(error)
 	)
 	drop_height = SpinBox.new()
@@ -118,15 +121,22 @@ func _build_midi_tab() -> void:
 	drop_height.max_value = 80.0
 	drop_height.step = 0.1
 	_row(layout, "Placement drop clearance (m)").add_child(drop_height)
-	drop_height.tooltip_text = "Place above instrument uses this emission clearance. Actual cloud altitude controls MIDI flight time."
+	drop_height.tooltip_text = "Place above reference uses this emission clearance. Actual cloud altitude controls MIDI flight time."
 	drop_height.value_changed.connect(func(value):
 		if emitter() != null:
 			emitter().drop_height = value
 	)
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
-	place_target = _button(placement, "Place above instrument", _place_target)
-	view_target = _button(placement, "View cloud + instrument", _view_target)
+	place_target = _button(placement, "Place above reference", _place_target)
+	calibrate_button = _button(placement, "Calibrate map", func(): _report(emitter().calibrate()))
+	calibrate_button.tooltip_text = "Capture the reference layout. Default drops follow the cloud, not the receiver. Optional aimed trajectories use the captured world positions."
+	view_target = _button(placement, "View launch map", _view_target)
+	midi_aimed = CheckBox.new()
+	midi_aimed.text = "Use aimed trajectories (optional)"
+	midi_aimed.tooltip_text = "Off: release from rest in a pattern attached to the cloud. On: launch toward fixed calibrated world positions. Neither mode steers airborne hail."
+	layout.add_child(midi_aimed)
+	midi_aimed.toggled.connect(func(value): _report(emitter().set_aimed_trajectories(value)))
 	var transport := HBoxContainer.new()
 	layout.add_child(transport)
 	midi_choose = _button(transport, "Choose MIDI...", func():
@@ -137,12 +147,12 @@ func _build_midi_tab() -> void:
 	midi_pause = _button(transport, "Pause", func(): emitter().set_paused(not emitter().paused))
 	midi_stop = _button(transport, "Stop", func(): emitter().stop())
 	midi_drums = CheckBox.new()
-	midi_drums.text = "Include percussion as pitched notes"
+	midi_drums.text = "Include percussion channel (10)"
 	layout.add_child(midi_drums)
 	midi_drums.toggled.connect(func(value): _report(emitter().set_percussion(value)))
 	ignore_velocity = CheckBox.new()
 	ignore_velocity.text = "Ignore MIDI velocity"
-	ignore_velocity.tooltip_text = "Use full strike strength for this cloud. The target instrument's volume slider controls loudness."
+	ignore_velocity.tooltip_text = "Use full audio strike strength for this cloud. The receiver's volume controls overall loudness."
 	layout.add_child(ignore_velocity)
 	ignore_velocity.toggled.connect(func(value):
 		if emitter() != null:
@@ -222,13 +232,16 @@ func _place_target() -> void:
 	var error: String = emitter().place_above_target()
 	_report(error)
 	if error.is_empty():
-		app.status.text = "Cloud placed above its target. Its altitude controls hail flight time."
+		app.status.text = "Cloud placed and pattern calibrated. Default drops follow the cloud, not the receiver."
 
 
 func _view_target() -> void:
 	app.auto_flight.stop("Flight stopped: viewing a cloud performer.")
 	_stop_moving()
-	emitter().instrument.focus_camera(-1, emitter().cloud)
+	var error: String = emitter().focus_camera()
+	if not error.is_empty():
+		_report(error)
+		return
 	dialog.hide()
 	app.get_node("Controls/Panel").hide()
 
@@ -374,12 +387,14 @@ func update_controls() -> void:
 	hint.text = "Stop cloud MIDI playback or offline take capture to edit clouds." if locked else "Create a cloud near the camera, then drag it or edit X/Y/Z.\nX/Z: ground position; Y: altitude. Size: width/height/depth."
 	var score := emitter()
 	var playing: bool = score != null and score.active
-	var available: bool = score != null and is_instance_valid(score.instrument) and score.instrument.enabled
-	for control in [midi_target, midi_choose, midi_drums, midi_loop, midi_custom_silence]:
+	var reference_available: bool = score != null and is_instance_valid(score.instrument) and score.instrument.enabled
+	var available: bool = score != null and (not score.launch_map.is_empty() or reference_available)
+	for control in [midi_target, midi_choose, midi_drums, midi_aimed, midi_loop, midi_custom_silence]:
 		control.disabled = score == null or locked
 	ignore_velocity.disabled = score == null or take_capture.active
 	drop_height.editable = score != null and not locked
-	place_target.disabled = not available or locked
+	place_target.disabled = not reference_available or locked
+	calibrate_button.disabled = not reference_available or locked
 	view_target.disabled = not available or instrument.paused
 	midi_play.disabled = not available or locked or instrument.paused or score.notes.is_empty()
 	midi_pause.disabled = not playing or instrument.preview_paused
@@ -388,9 +403,10 @@ func update_controls() -> void:
 	midi_after.editable = midi_before.editable
 	midi_pause.text = "Resume" if playing and score.paused else "Pause"
 	if score != null:
-		midi_target.select(1 if score.target_id == "xylophone" else 0)
+		midi_target.select(["", "xylophone", "water"].find(score.target_id))
 		drop_height.set_value_no_signal(score.drop_height)
 		midi_drums.set_pressed_no_signal(score.include_percussion)
+		midi_aimed.set_pressed_no_signal(score.aimed_trajectories)
 		midi_loop.set_pressed_no_signal(score.loop_enabled)
 		midi_custom_silence.set_pressed_no_signal(score.custom_silence)
 		midi_before.set_value_no_signal(score.silence_before)

@@ -11,6 +11,7 @@ const DEFAULTS := {
 	"midi_loop": false, "custom_silence": false, "silence_before": 0.0, "silence_after": 0.0,
 	"hail_cloud": "",
 	"ignore_midi_velocity": false,
+	"instrument_position": [], "instrument_rotation": [], "drum_enabled": false,
 }
 const MENU_SCOPES := ["main", "mood", "island", "flight", "ripples", "clouds"]
 const RANGES := {
@@ -37,6 +38,12 @@ func validate(values: Dictionary, check_paths: bool = true) -> String:
 		elif DEFAULTS[key] is bool:
 			if not value is bool:
 				return "Invalid checkbox preference: " + key
+		elif key in ["instrument_position", "instrument_rotation"]:
+			if not value is Array or (not value.is_empty() and value.size() != 3):
+				return "Invalid receiver pose: " + key
+			for coordinate in value:
+				if not (coordinate is float or coordinate is int) or not is_finite(float(coordinate)) or absf(float(coordinate)) > 1000000.0:
+					return "Invalid receiver pose: " + key
 		elif key == "hail_cloud":
 			if not value is String or value.length() > 64 or "\n" in value or "\r" in value:
 				return "Invalid saved hail cloud identity."

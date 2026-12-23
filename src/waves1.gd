@@ -269,7 +269,7 @@ func _toggle_preview_pause() -> void:
 		preview_paused = false
 		auto_flight.resume()
 	preview_pause.text = "Resume preview" if preview_paused else "Pause preview"
-	xylophone.set_paused(preview_paused)
+	$Hail.set_paused(preview_paused)
 	_update_recording_controls()
 
 func _update_recording_controls() -> void:

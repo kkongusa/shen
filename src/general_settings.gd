@@ -282,6 +282,18 @@ func _apply_instrument_defaults() -> String:
 	var error: String = app.xylophone.set_enabled(values.instrument_enabled)
 	if not error.is_empty():
 		warnings.append("Default instrument: " + error)
+	if values.drum_enabled:
+		error = app.xylophone.set_receiver_kind(true)
+		if not error.is_empty():
+			warnings.append("Default drum: " + error)
+	else:
+		app.get_node("Drum").set_enabled(false)
+	if not values.instrument_rotation.is_empty():
+		app.xylophone.global_rotation = Vector3(values.instrument_rotation[0], values.instrument_rotation[1], values.instrument_rotation[2])
+	var receiver_position: Vector3 = app.xylophone.global_position
+	if not values.instrument_position.is_empty():
+		receiver_position = Vector3(values.instrument_position[0], values.instrument_position[1], values.instrument_position[2])
+	app.xylophone.move_receiver(receiver_position)
 	error = _migrate_cloud_midi()
 	if not error.is_empty():
 		warnings.append("Default cloud MIDI: " + error)
@@ -396,6 +408,9 @@ func save_menu(scope: String, button: Button) -> void:
 			"sound_bank": app.xylophone.sound_bank, "instrument_volume": app.xylophone.volume,
 			"drop_height": app.xylophone.drop_height, "note_labels": app.xylophone.note_labels_visible,
 			"instrument_enabled": app.xylophone.enabled,
+			"instrument_position": [app.xylophone.global_position.x, app.xylophone.global_position.y, app.xylophone.global_position.z],
+			"instrument_rotation": [app.xylophone.global_rotation.x, app.xylophone.global_rotation.y, app.xylophone.global_rotation.z],
+			"drum_enabled": app.get_node("Drum").enabled,
 			"octave": app.xylophone_controls.octaves.get_selected_id(),
 			"note": app.xylophone_controls.notes.get_selected_id() + app.xylophone.FIRST_NOTE,
 		}, true)

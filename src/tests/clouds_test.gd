@@ -83,14 +83,39 @@ func _run() -> void:
 	score.ignore_velocity = true
 	score.drop_height = 7.3
 	check(score.set_playback_options(true, true, 0.3, 0.7).is_empty() and score.load_file(ProjectSettings.globalize_path("res://demo.mid")).is_empty(), "configure this cloud's own MIDI properties before scene export")
+	check(scene.xylophone.set_enabled(true).is_empty(), "enable a reference to calibrate a persistent launch map")
+	scene.xylophone.global_rotation = Vector3(0, 0.35, 0)
+	scene.xylophone.move_receiver(Vector3(-3.2, 6.1, 14.4))
+	check(score.calibrate().is_empty() and scene.xylophone.set_receiver_kind(true).is_empty(), "calibrate the bars and replace them with a drum without changing the map")
+	check(score.set_aimed_trajectories(true).is_empty(), "explicitly select optional aimed trajectories for the round-trip check")
 	var path := "user://cloud-settings-%d.json" % scene.get_instance_id()
 	var expected: Array = clouds.settings_snapshot()
 	var error: String = settings.export_settings(scene, path)
 	check(error.is_empty(), "export cloud settings: " + error)
+	scene.xylophone.move_receiver(Vector3(10, 4, 20))
+	check(scene.xylophone.set_receiver_kind(false).is_empty(), "change the live receiver before importing its saved state")
 	controls._delete()
 	error = settings.import_settings(scene, path)
 	check(error.is_empty() and JSON.stringify(clouds.settings_snapshot()) == JSON.stringify(expected) and not clouds.any_active(), "cloud geometry, MIDI file, target and playback options round-trip without playing: " + error)
+	check(scene.get_node("Drum").enabled and not scene.xylophone.enabled and scene.get_node("Drum").global_transform.is_equal_approx(scene.xylophone.global_transform) and scene.xylophone.global_position.is_equal_approx(Vector3(-3.2, 6.1, 14.4)) and is_equal_approx(scene.xylophone.rotation.y, 0.35), "scene import restores the actual receiver's mode and pose independently of the cloud map")
+	scene.get_node("Drum").set_enabled(false)
 	var snapshot: Dictionary = settings._snapshot(scene)
+	var legacy_map := snapshot.duplicate(true)
+	legacy_map.clouds[0].midi.erase("launch_origin")
+	legacy_map.clouds[0].midi.erase("aimed_trajectories")
+	check(settings._validate(legacy_map, scene).is_empty() and clouds.emitters[0].apply_settings(legacy_map.clouds[0].midi).is_empty() and not clouds.emitters[0].aimed_trajectories, "older saved maps remain loadable and default to vertical drops, not implicit aiming")
+	for field in ["launch_origin", "aimed_trajectories"]:
+		var malformed := snapshot.duplicate(true)
+		malformed.clouds[0].midi[field] = [0, INF, 0] if field == "launch_origin" else 1
+		check(not settings._validate(malformed, scene).is_empty(), "invalid cloud trajectory configuration is rejected: " + field)
+	for field in ["enabled", "position", "rotation", "sound", "volume"]:
+		var malformed := snapshot.duplicate(true)
+		malformed.receivers[field] = {"enabled": 1, "position": [0, INF, 0], "rotation": [], "sound": 0.5, "volume": -1}[field]
+		check(not settings._validate(malformed, scene).is_empty(), "malformed physical receiver state is rejected: " + field)
+	for launch_map in [{"060": [0, 1, 0]}, {"60": [0, INF, 0]}, {"60": [0, 1]}, {"128": [0, 1, 0]}]:
+		var malformed := snapshot.duplicate(true)
+		malformed.clouds[0].midi.launch_map = launch_map
+		check(not settings._validate(malformed, scene).is_empty(), "malformed spatial launch maps cannot silently replace a calibration")
 	var duplicate_ids := snapshot.duplicate(true)
 	duplicate_ids.clouds.append(duplicate_ids.clouds[0].duplicate(true))
 	check(settings._validate(duplicate_ids, scene).contains("identity"), "duplicate persistent cloud identities cannot redirect a saved hail source")
@@ -121,6 +146,7 @@ func _run() -> void:
 	controls.update_controls()
 	var legacy: Dictionary = snapshot.duplicate(true)
 	legacy.erase("clouds")
+	legacy.erase("receivers")
 	check(settings._validate(legacy, scene).is_empty(), "older settings without clouds remain valid")
 	error = settings._apply(scene, legacy, {}, {})
 	check(error.is_empty() and clouds.objects.is_empty(), "loading older settings removes current clouds")

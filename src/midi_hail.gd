@@ -5,7 +5,8 @@ signal impact(expected_time: float, actual_time: float, note: int, velocity: int
 signal finished
 
 const MidiFile = preload("res://midi_file.gd")
-const HIT_LINGER := 0.15
+const HailSystem = preload("res://hail_system.gd")
+const HIT_LINGER := HailSystem.HIT_LINGER
 const MAX_SILENCE := 3600.0
 const DEFAULTS := {
 	"target": "xylophone", "file": "", "include_percussion": false,
@@ -48,11 +49,18 @@ var ring_end := -1.0
 var trajectory_plan: Dictionary = {}
 var source_geometry: Dictionary = {}
 var pending: Dictionary = {}
+var launch_map: Dictionary = {}
+var launch_origin := Vector3.ZERO
+var aimed_trajectories := false
+var missed := 0
+var physics: Node3D:
+	get:
+		return manager.get_parent().get_node("Hail")
 var status := "Choose a MIDI file; no matching WAV is needed."
 
 
 static func owner_of(node: Node) -> Node:
-	return node.get_meta("emitter") if node.has_meta("emitter") else null
+	return HailSystem.owner_of(node)
 
 
 static func validate_settings(data: Variant) -> String:
@@ -72,17 +80,44 @@ static func validate_settings(data: Variant) -> String:
 				return "Invalid cloud MIDI " + key
 		elif not value is String:
 			return "Invalid cloud MIDI " + key
-		elif key == "target" and value not in ["", "xylophone"]:
-			return "Unknown cloud target instrument."
+		elif key == "target" and value not in ["", "xylophone", "water"]:
+			return "Unknown launch-map reference."
 		elif key == "file" and ("\n" in value or "\r" in value or (not value.is_empty() and (not value.is_absolute_path() or value.begins_with("res://") or value.begins_with("user://") or value.get_extension().to_lower() not in ["mid", "midi"]))):
 			return "Use an absolute .mid or .midi path for cloud MIDI."
+	if data.has("launch_map"):
+		if not data.launch_map is Dictionary or data.launch_map.size() > 128:
+			return "Invalid cloud launch map."
+		for key in data.launch_map:
+			if not key is String or not key.is_valid_int() or str(int(key)) != key or int(key) < 0 or int(key) > 127:
+				return "Invalid launch-map MIDI note."
+			var point: Variant = data.launch_map[key]
+			if not _valid_position(point):
+				return "Invalid launch-map position."
+	if data.has("launch_origin") and not _valid_position(data.launch_origin):
+		return "Invalid launch-map origin."
+	if data.has("aimed_trajectories") and not data.aimed_trajectories is bool:
+		return "Invalid aimed trajectories checkbox."
 	return ""
 
 
+static func _valid_position(value: Variant) -> bool:
+	if not value is Array or value.size() != 3:
+		return false
+	for coordinate in value:
+		if not (coordinate is float or coordinate is int) or not is_finite(float(coordinate)) or absf(float(coordinate)) > 1000000.0:
+			return false
+	return true
+
+
 func settings_snapshot() -> Dictionary:
+	var points := {}
+	for note in launch_map:
+		var point: Vector3 = launch_map[note]
+		points[str(note)] = [point.x, point.y, point.z]
 	return {"target": target_id, "file": selected_path, "include_percussion": include_percussion,
 		"loop": loop_enabled, "custom_silence": custom_silence, "silence_before": silence_before,
-		"silence_after": silence_after, "ignore_velocity": ignore_velocity, "drop_height": drop_height}
+		"silence_after": silence_after, 		"ignore_velocity": ignore_velocity, "drop_height": drop_height, "launch_map": points,
+		"launch_origin": [launch_origin.x, launch_origin.y, launch_origin.z], "aimed_trajectories": aimed_trajectories}
 
 
 func apply_settings(data: Dictionary) -> String:
@@ -100,6 +135,21 @@ func apply_settings(data: Dictionary) -> String:
 	custom_silence = data.custom_silence
 	silence_before = data.silence_before
 	silence_after = data.silence_after
+	aimed_trajectories = data.get("aimed_trajectories", false)
+	launch_map.clear()
+	for note in data.get("launch_map", {}):
+		var point: Array = data.launch_map[note]
+		launch_map[int(note)] = Vector3(point[0], point[1], point[2])
+	launch_origin = Vector3.ZERO
+	if not launch_map.is_empty():
+		var bounds := AABB(launch_map.values()[0], Vector3.ZERO)
+		for point in launch_map.values():
+			bounds = bounds.expand(point)
+		launch_origin = bounds.get_center()
+		launch_origin.y = bounds.end.y
+	if data.has("launch_origin"):
+		var origin: Array = data.launch_origin
+		launch_origin = Vector3(origin[0], origin[1], origin[2])
 	if not data.file.is_empty():
 		return load_file(data.file)
 	selected_path = ""
@@ -113,33 +163,80 @@ func apply_settings(data: Dictionary) -> String:
 
 func set_target(id: String) -> String:
 	if active:
-		return "Stop this cloud before changing its target instrument."
-	if id not in ["", "xylophone"]:
-		return "Unknown cloud target instrument."
+		return "Stop this cloud before changing its launch-map reference."
+	if id not in ["", "xylophone", "water"]:
+		return "Unknown launch-map reference."
+	if id == target_id:
+		return ""
 	stop()
 	target_id = id
 	instrument = manager.target(id)
+	launch_map.clear()
+	launch_origin = Vector3.ZERO
 	_filter_notes()
 	status_changed.emit()
 	return ""
 
 
 func geometry() -> Dictionary:
-	return {"transform": cloud.global_transform, "size": cloud.get_node("Volume").mesh.size,
-		"target": instrument.global_transform if is_instance_valid(instrument) else Transform3D.IDENTITY}
+	return {"transform": cloud.global_transform, "size": cloud.get_node("Volume").mesh.size}
+
+
+func calibrate() -> String:
+	if active or manager.get_parent().get_node("TakeCapture").active:
+		return "Stop this cloud or offline take capture before recalibrating its launch map."
+	if not is_instance_valid(instrument) or not instrument.enabled:
+		return "Enable the reference instrument to calibrate a launch map."
+	launch_map = instrument.launch_points()
+	launch_origin = instrument.hail_placement(0.0)
+	_filter_notes()
+	status_changed.emit()
+	return ""
+
+
+func set_aimed_trajectories(value: bool) -> String:
+	if active or manager.get_parent().get_node("TakeCapture").active:
+		return "Stop this cloud or offline take capture before changing its trajectory mode."
+	aimed_trajectories = value
+	status_changed.emit()
+	return ""
+
+
+func focus_camera() -> String:
+	if launch_map.is_empty():
+		var error := calibrate()
+		if not error.is_empty():
+			return error
+	var camera: Camera3D = manager.get_parent().get_node("Ocean/Camera")
+	var volume: MeshInstance3D = cloud.get_node("Volume")
+	var bounds: AABB = volume.global_transform * volume.mesh.get_aabb()
+	for point in launch_map.values():
+		var destination: Vector3 = point
+		if not aimed_trajectories:
+			destination = cloud.to_global(point - launch_origin)
+			destination.y = physics.water.global_position.y
+		bounds = bounds.expand(destination)
+	var viewport_size := camera.get_viewport().get_visible_rect().size
+	var aspect := viewport_size.x / viewport_size.y
+	var half_fov := deg_to_rad(camera.fov) * 0.5
+	var other_fov := atan(tan(half_fov) / aspect if camera.keep_aspect == Camera3D.KEEP_WIDTH else tan(half_fov) * aspect)
+	var distance := bounds.size.length() * 0.55 / sin(minf(half_fov, other_fov))
+	camera.global_position = bounds.get_center() + Vector3(0, 0.8, 1).normalized() * distance
+	camera.look_at(bounds.get_center(), Vector3.UP)
+	return ""
 
 
 func place_above_target() -> String:
 	if active or manager.get_parent().get_node("TakeCapture").active:
 		return "Stop this cloud or offline take capture before placing it."
 	if not is_instance_valid(instrument) or not instrument.enabled:
-		return "Enable and choose the target instrument first."
+		return "Enable and choose the launch-map reference first."
 	stop()
 	var size: Vector3 = cloud.get_node("Volume").mesh.size
 	var location: Vector3 = instrument.hail_placement(drop_height)
 	location.y += size.y * 0.12
 	manager.move_cloud(manager.objects.find(cloud), location)
-	return ""
+	return calibrate()
 
 
 func _status(message: String) -> void:
@@ -200,7 +297,7 @@ func _filter_notes() -> void:
 	for note in source_notes:
 		if note.channel == 9 and not include_percussion:
 			skipped_drums += 1
-		elif not is_instance_valid(instrument) or note.note < instrument.FIRST_NOTE or note.note > instrument.LAST_NOTE:
+		elif (not launch_map.is_empty() and not launch_map.has(int(note.note))) or (launch_map.is_empty() and (not is_instance_valid(instrument) or note.note < instrument.FIRST_NOTE or note.note > instrument.LAST_NOTE)):
 			skipped_range += 1
 		else:
 			notes.append(note)
@@ -213,27 +310,25 @@ func play() -> String:
 		return "The MIDI score is already playing."
 	if not is_instance_valid(cloud) or not cloud.is_inside_tree():
 		return "Choose an existing cloud before playing MIDI."
-	if not is_instance_valid(instrument):
-		return "Choose a target instrument for this cloud."
-	if not instrument.enabled:
-		return "Enable this cloud's target instrument before playing MIDI."
-	if instrument.paused:
+	if launch_map.is_empty():
+		var error := calibrate()
+		if not error.is_empty():
+			return error
+	if physics.preview_paused:
 		return "Resume the preview before playing MIDI."
-	if instrument.take_capture.active:
+	if manager.get_parent().get_node("TakeCapture").active:
 		return "MIDI hail is unavailable during offline take capture."
 	if notes.is_empty():
-		return "Choose a MIDI file with notes in the target instrument's range, or include percussion."
+		return "Choose a MIDI file with notes in the launch map's range, or include percussion."
 	gravity = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 	var direction: Vector3 = ProjectSettings.get_setting("physics/3d/default_gravity_vector", Vector3.DOWN)
 	if gravity <= 0 or not direction.is_equal_approx(Vector3.DOWN) or not is_equal_approx(Engine.time_scale, 1.0):
 		return "MIDI hail requires downward gravity and normal simulation speed."
 	step = 1.0 / Engine.physics_ticks_per_second
-	var indices: Array[int] = []
+	var points := {}
 	for note in notes:
-		var index: int = int(note.note) - instrument.FIRST_NOTE
-		if not indices.has(index):
-			indices.append(index)
-	var plan: Dictionary = instrument.plan_hail(indices, step, gravity, cloud)
+		points[int(note.note)] = launch_map[int(note.note)]
+	var plan: Dictionary = physics.plan(points, cloud, step, gravity, launch_origin, aimed_trajectories)
 	if plan.has("error"):
 		return plan.error
 	flight_steps = plan.steps
@@ -242,10 +337,10 @@ func play() -> String:
 	flight_time = (flight_steps + 1) * step
 	if loop_enabled and not custom_silence and duration <= 0:
 		return "This MIDI has no positive loop duration. Enable custom silence to loop its ringing."
-	var window := flight_time + HIT_LINGER + step * 2
+	var window: float = plan.airtime + HIT_LINGER + step * 2
 	var passes := 1
 	if loop_enabled and not custom_silence:
-		if window / duration * notes.size() > instrument.MAX_HAIL:
+		if window / duration * notes.size() > HailSystem.MAX_HAIL:
 			return _budget_error()
 		passes = ceili(window / duration) + 1
 	var first := 0
@@ -254,12 +349,12 @@ func play() -> String:
 		var when := float(notes[index % notes.size()].time) + (index / notes.size()) * duration
 		while when - (float(notes[first % notes.size()].time) + (first / notes.size()) * duration) > window:
 			first += 1
-		if index - first + 1 > instrument.MAX_HAIL:
+		if index - first + 1 > HailSystem.MAX_HAIL:
 			return _budget_error()
 		hail_budget = maxi(hail_budget, index - first + 1)
-	if hail_budget + manager.reserved_hail(instrument, self) > instrument.MAX_HAIL:
+	if hail_budget + physics.reserved(self) > HailSystem.MAX_HAIL:
 		return _budget_error()
-	instrument.clear_emitter(self)
+	physics.clear_emitter(self)
 	trajectory_plan = plan
 	source_geometry = geometry()
 	active = true
@@ -267,6 +362,7 @@ func play() -> String:
 	clock = 0.0 if custom_silence else -flight_time
 	next_note = 0
 	played = 0
+	missed = 0
 	launch_cycle = 0
 	cycle_start = 0.0
 	ring_end = -1.0
@@ -280,14 +376,14 @@ func play() -> String:
 
 
 func _budget_error() -> String:
-	return "Clouds exceed the shared %d-stone flight budget. Lower the cloud, stop another cloud or use a less dense MIDI arrangement." % instrument.MAX_HAIL
+	return "Clouds exceed the shared %d-stone flight budget. Lower the cloud, stop another cloud or use a less dense MIDI arrangement." % HailSystem.MAX_HAIL
 
 
 func set_paused(value: bool) -> void:
 	if not active:
 		return
 	paused = value
-	instrument.refresh_pause()
+	physics.refresh_pause()
 	_status("MIDI paused." if value else "Playing MIDI.")
 
 
@@ -304,15 +400,14 @@ func stop(message: String = "MIDI stopped.") -> void:
 	pending.clear()
 	trajectory_plan.clear()
 	source_geometry.clear()
-	if is_instance_valid(instrument):
-		instrument.clear_emitter(self)
-		instrument.refresh_pause()
+	physics.clear_emitter(self)
+	physics.refresh_pause()
 	if had_score:
 		_status(message)
 
 
 func _physics_process(delta: float) -> void:
-	if not active or paused or instrument.paused:
+	if not active or paused or physics.preview_paused:
 		return
 	if geometry() != source_geometry:
 		stop("MIDI stopped: source cloud geometry changed. Restart playback.")
@@ -321,20 +416,15 @@ func _physics_process(delta: float) -> void:
 		stop("MIDI stopped: physics timing changed. Restart playback.")
 		return
 	clock += delta
-	for event in pending.values():
-		if clock > float(event.time) + step * 3:
-			stop("MIDI stopped: an expected physical impact was missed.")
-			return
 	_launch_due()
 	if not active:
 		return
 	if custom_silence and next_note == notes.size() and pending.is_empty():
 		if ring_end < 0:
-			for voice in instrument.voices:
-				if voice.playing and owner_of(voice) == self:
-					return
+			if physics.has_ringing(self):
+				return
 			ring_end = clock
-			instrument.clear_emitter(self)
+			physics.clear_emitter(self)
 		if clock + 0.000001 >= ring_end + silence_after:
 			if loop_enabled:
 				cycle_start = ring_end + silence_after
@@ -350,7 +440,7 @@ func _physics_process(delta: float) -> void:
 
 func _finish() -> void:
 	active = false
-	_status("Finished: %d MIDI impacts." % played)
+	_status("Finished: %d physical impacts, %d expired stones." % [played, missed])
 	finished.emit()
 
 
@@ -359,15 +449,14 @@ func _launch_due() -> void:
 		var when := cycle_start + silence_before + float(notes[next_note].time) - float(notes[0].time) if custom_silence else launch_cycle * duration + float(notes[next_note].time)
 		if when > clock + flight_time + 0.000001:
 			break
-		if instrument.hail.size() >= instrument.MAX_HAIL:
+		if physics.bodies.size() >= HailSystem.MAX_HAIL:
 			stop("MIDI stopped: hail capacity was reached.")
 			return
 		var event: Dictionary = notes[next_note].duplicate()
 		event.time = when
 		# Short custom lead-ins start at the correct point on the same falling trajectory.
 		var elapsed := clampi(floori((clock + flight_time - when) / step + 0.000001), 0, flight_steps) if custom_silence else 0
-		var stone: RigidBody3D = instrument.spawn_trajectory(int(event.note) - instrument.FIRST_NOTE, trajectory_plan, elapsed, int(event.velocity), when)
-		stone.set_meta("emitter", self)
+		var stone: RigidBody3D = physics.launch(int(event.note), trajectory_plan, elapsed, int(event.velocity), self)
 		pending[stone.get_instance_id()] = event
 		next_note += 1
 		if next_note == notes.size() and loop_enabled and not custom_silence:
@@ -383,15 +472,18 @@ func on_impact(stone: RigidBody3D, note: int, velocity: int) -> void:
 	pending.erase(id)
 	played += 1
 	impact.emit(float(event.time), clock, note, velocity)
-	if note != int(event.note):
-		active = false
-		call_deferred("stop", "MIDI stopped: a stone struck a different bar.")
+
+
+func on_expired(stone: RigidBody3D) -> void:
+	if pending.has(stone.get_instance_id()):
+		pending.erase(stone.get_instance_id())
+		missed += 1
 
 
 func progress_text() -> String:
 	if not active:
 		return status
-	if paused or instrument.preview_paused:
+	if paused or physics.preview_paused:
 		if loop_enabled or custom_silence:
 			return "Paused at %.2f s (%d impacts)." % [maxf(clock, 0), played]
 		return "Paused at %.2f / %.2f s (%d/%d impacts)." % [maxf(clock, 0), duration, played, notes.size()]
@@ -402,7 +494,7 @@ func progress_text() -> String:
 		if ring_end >= 0:
 			return prefix + "Quiet ending: %.1f s remaining." % maxf(0.0, ring_end + silence_after - clock)
 		if next_note == notes.size() and pending.is_empty():
-			return prefix + "Waiting for mallet ringing to finish."
+			return prefix + "Waiting for this cloud's collision sounds to finish."
 		return prefix + "%.2f s (%d impacts)." % [maxf(0.0, clock - cycle_start), played]
 	if loop_enabled:
 		return "Loop %d: %.2f / %.2f s (%d impacts)." % [floori(clock / duration) + 1, fmod(clock, duration), duration, played]

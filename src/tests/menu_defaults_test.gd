@@ -45,6 +45,8 @@ func _run() -> void:
 	controls.show_labels.button_pressed = false
 	var cloud_controls = scene.cloud_controls
 	cloud_controls._create()
+	check(cloud_controls.emitter().place_above_target().is_empty(), "calibrate the cloud's independent spatial launch map")
+	cloud_controls.midi_aimed.button_pressed = true
 	cloud_controls.ignore_velocity.button_pressed = true
 	cloud_controls.midi_drums.button_pressed = true
 	cloud_controls.midi_loop.button_pressed = true
@@ -135,12 +137,14 @@ func _run() -> void:
 	check(restarted.get_node("Clouds").objects.size() == 1 and is_equal_approx(restarted.get_node("Clouds").configurations[0].light_energy, 3.4), "saved cloud objects and their lights return")
 	var restored: Node = restarted.get_node("Clouds").emitters[0]
 	check(restored.cloud == restarted.get_node("Clouds").objects[0] and restored.instrument == restarted.xylophone, "saved cloud MIDI reconnects to its target instrument")
+	check(restored.launch_map.size() == 88 and restored.launch_map[60].is_equal_approx(restarted.xylophone.launch_points()[60]), "saved cloud calibration and receiver pose restore as independent matching geometry")
+	check(restored.aimed_trajectories and restarted.cloud_controls.midi_aimed.button_pressed, "an explicitly chosen trajectory mode persists in cloud defaults and its checkbox")
 	check(restarted.xylophone.enabled and restarted.xylophone.sound_bank == 1 and restarted.xylophone.drop_height == 5 and not restarted.xylophone.note_labels_visible, "instrument enabled state, timbre, height and labels restore")
 	check(restored.ignore_velocity and restarted.cloud_controls.ignore_velocity.button_pressed and restored.drop_height == 6.5, "cloud velocity override and drop clearance restore")
 	check(restored.path == score_path and restored.include_percussion and restarted.xylophone_controls.notes.get_selected_id() == 79 - restarted.xylophone.FIRST_NOTE, "cloud MIDI selection, percussion and instrument note picker restore")
 	check(restored.loop_enabled and restored.custom_silence and is_equal_approx(restored.silence_before, 0.3) and is_equal_approx(restored.silence_after, 0.4), "saved cloud loop and silence choices restore without starting playback")
 	check(restarted.record_mode.selected == 1 and restarted.resolution_choice.selected == 0 and restarted.fps_choice.selected == 1, "recording defaults restore")
-	check(not restarted.music.playing and not restarted.get_node("Clouds").any_active() and restarted.xylophone.hail.is_empty() and not restarted.auto_flight.active and restarted.recorder.state == restarted.recorder.State.IDLE, "restart does not resume music, hail, camera flight or recording")
+	check(not restarted.music.playing and not restarted.get_node("Clouds").any_active() and restarted.get_node("Hail").bodies.is_empty() and not restarted.auto_flight.active and restarted.recorder.state == restarted.recorder.State.IDLE, "restart does not resume music, hail, camera flight or recording")
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty():
 		restarted.xylophone_controls.pressed.emit()
@@ -150,6 +154,10 @@ func _run() -> void:
 		restarted.xylophone_controls.dialog.hide()
 		await process_frame
 
+	check(restarted.xylophone.set_receiver_kind(true).is_empty(), "choose the drum receiver for saved defaults")
+	var saved_receiver_position: Vector3 = restarted.xylophone.global_position + Vector3(1, 0.3, 2)
+	restarted.xylophone.move_receiver(saved_receiver_position)
+	restarted.general_settings.default_buttons.instrument.pressed.emit()
 	saved = model.load_preferences(path)
 	saved.menus.flight.duration = -20
 	check(model.save_preferences(path, saved.values, saved.menus).is_empty(), "prepare a malformed saved menu")
@@ -160,6 +168,7 @@ func _run() -> void:
 	root.add_child(invalid)
 	await process_frame
 	check(invalid.status.text.contains("Cannot restore flight") and invalid.flight_controls.duration.value == 95 and invalid.mood.preset.selected == 1, "an invalid menu warns and leaves that menu at its scene baseline without blocking valid defaults")
+	check(invalid.get_node("Drum").enabled and not invalid.xylophone.enabled and invalid.get_node("Drum").global_position.is_equal_approx(saved_receiver_position) and not invalid.get_node("Clouds").emitters[0].launch_map[60].is_equal_approx(invalid.xylophone.launch_points()[60]), "receiver mode and moved pose restore without dragging the saved cloud launch map along")
 	invalid.general_settings.pressed.emit()
 	invalid.general_settings.reset_button.pressed.emit()
 	await process_frame

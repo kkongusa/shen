@@ -173,11 +173,11 @@ func _run() -> void:
 	capture.clear_buffer()
 	controls.notes.select(0)
 	controls.drop_button.pressed.emit()
-	check(instrument.hail.size() == 1 and impacts.is_empty(), "drop creates real rigid-body hail without immediately playing a note")
+	check(instrument.hail_system.bodies.size() == 1 and impacts.is_empty(), "drop creates real rigid-body hail without immediately playing a note")
 	await ticks(8)
 	check(impacts.is_empty() and peak(capture.get_buffer(capture.get_frames_available())) < 0.000001, "there is no instrument sound before physical contact")
 	# Redirect a C4 drop onto F4: the collider actually struck, not the requested target, must choose the pitch.
-	var stone: RigidBody3D = instrument.hail[0]
+	var stone: RigidBody3D = instrument.hail_system.bodies[0]
 	stone.global_position = instrument.bars[65 - 21].global_position + Vector3(0, 2, 0)
 	stone.linear_velocity = Vector3.ZERO
 	await wait_hits(1)
@@ -255,7 +255,7 @@ func _run() -> void:
 	var error := drop(instrument, [62 - 21])
 	check(error.is_empty(), "second drop starts: " + error)
 	await ticks(10)
-	stone = instrument.hail[0]
+	stone = instrument.hail_system.bodies[0]
 	scene.preview_pause.pressed.emit()
 	var location := stone.global_position
 	var velocity: Vector3 = stone.get_meta("paused_linear")
@@ -269,22 +269,22 @@ func _run() -> void:
 	instrument.clear_hail()
 	impacts.clear()
 	drop(instrument, [0])
-	stone = instrument.hail[0]
+	stone = instrument.hail_system.bodies[0]
 	stone.global_position.x += 100.0
 	await ticks(100)
 	check(impacts.is_empty(), "a stone that misses every bar produces no note")
 	instrument.clear_hail()
 	var all_stones: Array[int] = []
-	for index in instrument.MAX_HAIL:
+	for index in instrument.HailSystem.MAX_HAIL:
 		all_stones.append(0)
 	check(instrument.drop(all_stones).is_empty() and not drop(instrument, [1]).is_empty(), "live hail has an enforced limit")
 	check(not drop(instrument, [-1]).is_empty(), "invalid bar selection fails explicitly")
 	instrument.clear_hail()
 	instrument.drop_height = 0.5
 	drop(instrument, [0])
-	instrument.hail[0].set_meta("age", instrument.HAIL_LIFETIME)
+	instrument.hail_system.bodies[0].set_meta("age", instrument.HailSystem.LIFETIME)
 	await ticks(2)
-	check(instrument.hail.is_empty(), "expired hail is removed")
+	check(instrument.hail_system.bodies.is_empty(), "expired hail is removed")
 	instrument.drop_height = 4.0
 	impacts.clear()
 	controls.show_labels.button_pressed = false
@@ -298,7 +298,7 @@ func _run() -> void:
 	root.push_input(click, true)
 	click.pressed = false
 	root.push_input(click, true)
-	check(instrument.hail.size() == 1, "clicking a bar in the actual viewport creates hail")
+	check(instrument.hail_system.bodies.size() == 1, "clicking a bar in the actual viewport creates hail")
 	await wait_hits(1)
 	check(impacts.size() == 1 and impacts[0].note == 69, "viewport drop physically strikes the clicked A4 bar")
 	instrument.clear_hail()
@@ -334,12 +334,33 @@ func _run() -> void:
 	drop(instrument, [0])
 	var body_count: int = instrument.bars.size()
 	controls.enabled.button_pressed = false
-	check(not instrument.enabled and instrument.hail.is_empty(), "disabling clears pending impacts and hides the instrument")
+	check(not instrument.enabled and instrument.hail_system.bodies.size() == 1, "disabling hides the receiver but does not delete independently falling hail")
+	check(scene.take_capture.start(take_path, scene).contains("Real time") and not scene.take_capture.active, "offline capture also rejects independently falling hail after its instrument is disabled")
 	check(not drop(instrument, [0]).is_empty(), "disabled drops fail explicitly")
 	controls.enabled.button_pressed = true
 	check(instrument.bars.size() == body_count, "re-enabling reuses bars and cached tones")
 	for label in instrument.note_labels:
 		check(not label.visible, "re-enabling the instrument preserves hidden note labels")
+	instrument.clear_hail()
+	controls._receiver_kind(true)
+	check(scene.take_capture.start(take_path, scene).contains("Real time") and not scene.take_capture.active, "an enabled drum pad cannot silently enter unsupported offline capture")
+	await ticks(3)
+	var pad = scene.get_node("Drum")
+	click.pressed = true
+	click.position = camera.unproject_position(pad.body.global_position + Vector3.UP * 0.11)
+	root.push_input(click, true)
+	click.pressed = false
+	root.push_input(click, true)
+	check(instrument.hail_system.bodies.size() == 1, "clicking the replacement drum uses shared manual hail physics")
+	await ticks(70)
+	check(pad.sample != null and pad.next_voice > 0, "the manually dropped stone physically triggers drum audio")
+	var moved_position: Vector3 = instrument.global_position + Vector3(0.64, 0.5, 1.28)
+	for axis in 3:
+		moved_position[axis] = snappedf(moved_position[axis], 0.01)
+		controls.position_inputs[axis].value = moved_position[axis]
+	check(instrument.global_position.is_equal_approx(moved_position) and pad.global_transform.is_equal_approx(instrument.global_transform), "all three live position controls move the active drum receiver on the correct axes")
+	instrument.clear_hail()
+	controls._receiver_kind(false)
 	AudioServer.remove_bus_effect(bus, 1)
 	scene.queue_free()
 	await process_frame
