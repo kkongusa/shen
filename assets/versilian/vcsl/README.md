@@ -85,7 +85,7 @@ velocity layers, or alternate takes.
 From the repository root:
 
 ```sh
-node build_support/fetch-mallet-samples.mjs
+node 1.0/build_support/fetch-mallet-samples.mjs
 make all
 ```
 

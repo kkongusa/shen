@@ -4,7 +4,7 @@ import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const source = resolve(root, 'assets/versilian/vcsl');
+const source = resolve(root, '../assets/versilian/vcsl');
 const destination = resolve(root, 'build/waves1/mallet_samples');
 const provenance = JSON.parse(readFileSync(resolve(source, 'sources.json'), 'utf8'));
 const catalog = JSON.parse(readFileSync(resolve(source, 'catalog.json'), 'utf8'));

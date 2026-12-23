@@ -11,7 +11,7 @@ The source build currently targets Linux x86_64. It needs a graphical Vulkan
 session, Godot 4.3, Node.js, `make`, CMake and rsync. With a native Godot install,
 it also needs a C++ compiler, Python 3, and FreeType development headers. The
 GodotSharp Flatpak provides the compiler, Python and FreeType through its SDK.
-From the repository root:
+From the repository root (the same commands also work from `1.0/`):
 
 ```sh
 make
@@ -19,7 +19,8 @@ make run
 ```
 
 The first build compiles the native ImGui extension and imports resources, so it
-can take several minutes. The generated runtime is in `build/waves1`; it does not
+can take several minutes. The generated runtime is in `1.0/build/waves1`
+relative to the repository root; it does not
 overwrite the source prototype or any recordings or settings there. The build uses
 an installed `godot` executable if available, otherwise the GodotSharp Flatpak.
 Set `GODOT_BIN` to a different Godot executable when necessary. On a Wayland
@@ -341,7 +342,7 @@ marimba**. Other pitches use resampling; notes outside those ranges are creative
 extensions, not recordings of an acoustic 88-key xylophone. In particular,
 extreme bass xylophone notes sound deliberately artificial. Sample filename
 octaves are not concert-pitch labels; the catalog corrects that offset.
-See the [sample pack documentation](../assets/versilian/vcsl/README.md) for
+See the [sample pack documentation](../../assets/versilian/vcsl/README.md) for
 research comparisons, license, source URLs, checksums and reproduction commands.
 This is sample playback, not a simulation of a vibrating wooden bar. There are
 128 mallet voices (oldest voice replaced if all are busy) and a dedicated limited
@@ -663,7 +664,7 @@ Open **Details...** for:
   takes; older files use the original untextured sand. Appearance is captured
   when an offline take starts, so later edits do not change that take.
   The CC0 sand and rock downloads and their provenance are in
-  [the material inventory](../assets/ambientcg/README.md).
+  [the material inventory](../../assets/ambientcg/README.md).
 - **Populate island with assets** adds stylized palms, ground foliage, rocks and
   huts. Adjust the **Palms**, **Plants**, and **Huts** percentages independently
   from 0 to 200, then generate the island. Plants also controls rocks. Population

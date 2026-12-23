@@ -59,7 +59,7 @@ The fixed seeds control per-board variation and irregular thatch.
 From the Shen repository root, with the existing Godot 4.3 setup:
 
 ```sh
-sh build_support/godot.sh --path "$PWD/assets/shen/huts" --script res://generate.gd
+sh 1.0/build_support/godot.sh --path "$PWD/assets/shen/huts" --script res://generate.gd
 ```
 
 This opens a temporary render window and overwrites the generated GLBs,

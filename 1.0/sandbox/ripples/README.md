@@ -1,5 +1,13 @@
 # Ocean ripple prototype
 
+**Status:** retained historical experiment, not part of the production test suite.
+Its scene and test still assume the former fixed-patch simulation API, while the
+shared application simulation now uses connected tiles. The relocated launcher
+builds and starts Godot, but the experiment currently reports a missing `origin`
+property and its outside-patch rejection assertion fails. These incompatibilities
+predate the folder relocation. Use the main application's ripple controls and
+`make test` from the repository root for the supported implementation.
+
 This separate experiment combines Shen's FFT ocean with the independently
 implemented GPU height-field ripple simulation now shared with the main
 application. It does not use code from the unlicensed ripple demo.
@@ -7,11 +15,11 @@ application. It does not use code from the unlicensed ripple demo.
 From the Shen repository root, run:
 
 ```sh
-sh sandbox/ripples/run.sh
+sh 1.0/sandbox/ripples/run.sh
 ```
 
 The launcher builds the normal Shen runtime, stages this experiment under
-`build/waves1/ripple_prototype`, and opens it. It has the same Godot 4.3,
+`1.0/build/waves1/ripple_prototype`, and opens it. It has the same Godot 4.3,
 Vulkan and build requirements as the main application.
 
 Click **Drop object**; the orange ball falls and creates ripples when its
@@ -31,5 +39,5 @@ uses fixed steps but may slow under sustained low frame rates.
 To run the focused Vulkan integration test:
 
 ```sh
-sh sandbox/ripples/run.sh --test
+sh 1.0/sandbox/ripples/run.sh --test
 ```

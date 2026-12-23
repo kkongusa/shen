@@ -1,7 +1,13 @@
 # Asset library
 
-Assets are organized by creator and pack. The build copies the models and materials registered
-in the [island catalog](../src/island_assets.json) into the generated Godot
+Source assets are shared by Shen 1.0 and future 2.0 components and organized by
+creator and pack. Keep published files immutable: add revisions under new paths
+rather than overwriting assets used by existing scenes. Each application owns
+its catalog and import settings and stages assets into a separate generated
+Godot project; do not share engine-generated import caches.
+
+The 1.0 build copies the models and materials registered
+in the [island catalog](../1.0/src/island_assets.json) into the generated Godot
 project, including referenced glTF buffers and textures. In Island Details,
 **Choose assets & materials...** provides clickable, rendered thumbnails grouped
 by Huts, Palms, Plants, Rocks, Mountains & cliffs and Inland slopes.
@@ -12,7 +18,7 @@ Choices apply with **Generate island**.
 1. Keep the model and its license/provenance under the appropriate creator/pack
    directory. Use a self-contained GLB or glTF with relative buffer/image paths.
 2. Register the source directory and display label in `sources` in the
-   [catalog](../src/island_assets.json), then add an `assets` entry with a unique
+   [catalog](../1.0/src/island_assets.json), then add an `assets` entry with a unique
    stable ID, `kind` (`house`, `palm`, `foliage` or `rock`), source, filename and
    display name. IDs are stored in settings/takes; do not rename existing IDs.
 3. Use the existing scale range for palms, plants or rocks. Huts use the first

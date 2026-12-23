@@ -3,6 +3,7 @@ import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repository = resolve(root, '..');
 const runtime = resolve(root, 'build/waves1');
 const catalogPath = resolve(root, 'src/island_assets.json');
 const catalog = JSON.parse(readFileSync(catalogPath, 'utf8'));
@@ -34,7 +35,7 @@ function copy(source, destination, relative, mipmaps = false) {
 for (const asset of catalog.assets) {
     if (ids.has(asset.id)) throw new Error(`Duplicate island asset ID: ${asset.id}`);
     ids.add(asset.id);
-    const source = resolve(root, catalog.sources[asset.source].directory);
+    const source = resolve(repository, catalog.sources[asset.source].directory);
     const destination = resolve(runtime, 'island_assets', asset.source);
     if (asset.tile_metres) {
         for (const map of materialMaps) {
@@ -51,6 +52,6 @@ for (const asset of catalog.assets) {
     }
 }
 for (const map of materialMaps) {
-    copy(resolve(root, 'assets/ambientcg/ground054'), resolve(runtime, 'island_materials/sand'), `Ground054_1K-JPG_${map}.jpg`, true);
+    copy(resolve(repository, 'assets/ambientcg/ground054'), resolve(runtime, 'island_materials/sand'), `Ground054_1K-JPG_${map}.jpg`, true);
 }
 copyFileSync(catalogPath, resolve(runtime, 'island_assets.json'));

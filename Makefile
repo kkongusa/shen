@@ -1,26 +1,16 @@
-.PHONY: all run test
+.PHONY: all run test build-1.0 run-1.0 test-1.0
 
-all:
-	sh build_support/build-waves1.sh
+all: build-1.0
 
-run: all
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1"
+run: run-1.0
 
-test: all
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/prototype_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/preferences_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/menu_defaults_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/population_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/asset_gallery_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/beach_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/landforms_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/clouds_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/xylophone_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/instruments_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/midi_hail_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/recording_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/flight_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ripple_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ripple_tiles_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/offline_test.gd
-	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/performance_take_test.gd
+test: test-1.0
+
+build-1.0:
+	$(MAKE) -C "$(CURDIR)/1.0" all
+
+run-1.0:
+	$(MAKE) -C "$(CURDIR)/1.0" run
+
+test-1.0:
+	$(MAKE) -C "$(CURDIR)/1.0" test
