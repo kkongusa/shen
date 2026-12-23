@@ -17,6 +17,7 @@ var octave_button: Button
 var clear_button: Button
 var height: SpinBox
 var volume: HSlider
+var ignore_velocity: CheckBox
 var sound: OptionButton
 var sound_info: Label
 var source: OptionButton
@@ -170,6 +171,11 @@ func _ready() -> void:
 	volume.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	volume_row.add_child(volume)
 	volume.value_changed.connect(func(value): instrument.set_volume(value))
+	ignore_velocity = CheckBox.new()
+	ignore_velocity.text = "Ignore MIDI velocity"
+	ignore_velocity.tooltip_text = "Play every MIDI note at full strike strength, using Instrument volume for loudness. Manual drops still respond to impact speed."
+	layout.add_child(ignore_velocity)
+	ignore_velocity.toggled.connect(func(value): instrument.ignore_midi_velocity = value)
 	last_hit = Label.new()
 	last_hit.text = "No impacts yet."
 	layout.add_child(last_hit)
@@ -331,6 +337,8 @@ func update_controls() -> void:
 	height.editable = available and not playing and not is_instance_valid(instrument.source_cloud)
 	height.tooltip_text = "Cloud mode uses the actual cloud altitude instead." if is_instance_valid(instrument.source_cloud) else "Height above the bars for the original drop mode."
 	volume.editable = available
+	ignore_velocity.set_pressed_no_signal(instrument.ignore_midi_velocity)
+	ignore_velocity.disabled = take_capture.active
 	play_hint.visible = instrument.enabled
 	midi_choose.disabled = take_capture.active or playing
 	midi_play.disabled = not available or instrument.paused or playing or instrument.score.notes.is_empty()

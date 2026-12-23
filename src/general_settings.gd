@@ -275,6 +275,7 @@ func _apply_instrument_defaults() -> String:
 	app.xylophone.drop_height = values.drop_height
 	app.xylophone.set_volume(values.instrument_volume)
 	app.xylophone.set_note_labels_visible(values.note_labels)
+	app.xylophone.ignore_midi_velocity = values.ignore_midi_velocity
 	var controls = app.xylophone_controls
 	controls.sound.select(int(values.sound_bank))
 	controls.height.set_value_no_signal(values.drop_height)
@@ -372,6 +373,7 @@ func save_menu(scope: String, button: Button) -> void:
 			"midi_loop": app.xylophone.score.loop_enabled, "custom_silence": app.xylophone.score.custom_silence,
 			"silence_before": app.xylophone.score.silence_before, "silence_after": app.xylophone.score.silence_after,
 			"hail_cloud": app.xylophone.cloud_source_id(),
+			"ignore_midi_velocity": app.xylophone.ignore_midi_velocity,
 			"octave": app.xylophone_controls.octaves.get_selected_id(),
 			"note": app.xylophone_controls.notes.get_selected_id() + app.xylophone.FIRST_NOTE,
 		}, true)

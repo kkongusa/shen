@@ -43,6 +43,7 @@ func _run() -> void:
 	controls.height.value = 5
 	controls.volume.value = 0.4
 	controls.show_labels.button_pressed = false
+	controls.ignore_velocity.button_pressed = true
 	controls.midi_drums.button_pressed = true
 	controls.midi_loop.button_pressed = true
 	controls.midi_custom_silence.button_pressed = true
@@ -134,6 +135,7 @@ func _run() -> void:
 	check(restarted.get_node("Clouds").objects.size() == 1 and is_equal_approx(restarted.get_node("Clouds").configurations[0].light_energy, 3.4), "saved cloud objects and their lights return")
 	check(restarted.xylophone.source_cloud == restarted.get_node("Clouds").objects[0] and restarted.xylophone_controls.source.selected == 1, "saved hail source reconnects to the restored scene cloud")
 	check(restarted.xylophone.enabled and restarted.xylophone.sound_bank == 1 and restarted.xylophone.drop_height == 5 and not restarted.xylophone.note_labels_visible, "instrument enabled state, timbre, height and labels restore")
+	check(restarted.xylophone.ignore_midi_velocity and restarted.xylophone_controls.ignore_velocity.button_pressed, "ignore MIDI velocity restores in both playback and its checkbox")
 	check(restarted.xylophone.score.path == score_path and restarted.xylophone.score.include_percussion and restarted.xylophone_controls.notes.get_selected_id() == 79 - restarted.xylophone.FIRST_NOTE, "MIDI selection, percussion and note picker restore")
 	check(restarted.xylophone.score.loop_enabled and restarted.xylophone.score.custom_silence and is_equal_approx(restarted.xylophone.score.silence_before, 0.3) and is_equal_approx(restarted.xylophone.score.silence_after, 0.4), "saved loop and custom-silence choices restore without starting playback")
 	check(restarted.record_mode.selected == 1 and restarted.resolution_choice.selected == 0 and restarted.fps_choice.selected == 1, "recording defaults restore")

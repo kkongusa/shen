@@ -340,6 +340,14 @@ older **MIDI notes + matching WAV** ocean-reactivity mode.
    musical transports. Stop and Play MIDI restarts from the beginning using the
    selected silence options.
 
+Enable **Ignore MIDI velocity** to play every MIDI note at full strike strength,
+using the **Instrument volume** slider for overall loudness. This overrides both
+velocity-based sample selection and per-note gain; different pitches and camera
+distance can still affect perceived loudness. Uncheck it to restore the file's
+note dynamics. Manual drops still respond to impact speed. The option defaults
+off, can change during playback for subsequent impacts, and is remembered by
+the instrument's **Save as default** button.
+
 **Loop MIDI** repeats until Stop. Without custom silence, the original MIDI
 timeline (including edge rests) repeats continuously, with pre-roll only before
 the first pass; hail for later passes launches across loop boundaries.

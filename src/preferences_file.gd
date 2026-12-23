@@ -10,6 +10,7 @@ const DEFAULTS := {
 	"octave": 4, "note": 60,
 	"midi_loop": false, "custom_silence": false, "silence_before": 0.0, "silence_after": 0.0,
 	"hail_cloud": "",
+	"ignore_midi_velocity": false,
 }
 const MENU_SCOPES := ["main", "mood", "island", "flight", "ripples", "clouds"]
 const RANGES := {

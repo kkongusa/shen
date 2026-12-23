@@ -54,6 +54,7 @@ var paused := false
 var preview_paused := false
 var drop_height := 4.0
 var volume := 0.7
+var ignore_midi_velocity := false
 var audio_bus := ""
 var bars: Array[StaticBody3D] = []
 var note_labels: Array[Label3D] = []
@@ -459,11 +460,12 @@ func _contact(body: Node, stone: RigidBody3D) -> void:
 	next_voice = (next_voice + 1) % voices.size()
 	# Use the original 8 m drop's approximate speed as the manual velocity reference.
 	var velocity: int = stone.get_meta("midi_velocity", clampi(roundi(speed / 12.0 * 127.0), 1, 127))
-	var sample := samples.select(sound_bank, FIRST_NOTE + index, velocity)
+	var playback_velocity := 127 if ignore_midi_velocity and stone.has_meta("midi_velocity") else velocity
+	var sample := samples.select(sound_bank, FIRST_NOTE + index, playback_velocity)
 	voice.stream = sample.stream
 	voice.pitch_scale = sample.pitch_scale
 	voice.global_position = bars[index].global_position
-	var strength := float(velocity) / 127.0 if stone.has_meta("midi_velocity") else clampf(speed / 9.0, 0.15, 1.0)
+	var strength := float(playback_velocity) / 127.0 if stone.has_meta("midi_velocity") else clampf(speed / 9.0, 0.15, 1.0)
 	voice.volume_db = -12.0 + linear_to_db(strength) + sample.gain_db
 	# Apply the same compensation to the spatial ceiling so it cannot undo the gain.
 	voice.max_db = 3.0 + sample.gain_db

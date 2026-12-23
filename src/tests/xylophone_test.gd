@@ -86,6 +86,33 @@ func save_frame(title: String) -> void:
 		check(root.get_texture().get_image().save_png(args[0].path_join(title + ".png")) == OK, "save prototype visual evidence")
 
 
+func check_velocity_override(instrument: Node, controls: Node) -> void:
+	for bank in 2:
+		instrument.sound_bank = bank
+		for ignore in [false, true]:
+			controls.ignore_velocity.button_pressed = ignore
+			var streams: Array[AudioStream] = []
+			var levels: Array[float] = []
+			for velocity in [32, 110]:
+				instrument.clear_hail()
+				impacts.clear()
+				instrument._spawn_hail(60 - instrument.FIRST_NOTE, 0.5, velocity)
+				await wait_hits(1)
+				check(impacts.size() == 1, "velocity override waits for a real collision")
+				var voice: AudioStreamPlayer3D = instrument.voices[(instrument.next_voice - 1 + instrument.VOICES) % instrument.VOICES]
+				streams.append(voice.stream)
+				levels.append(voice.volume_db)
+			if ignore:
+				check(streams[0] == streams[1] and is_equal_approx(levels[0], levels[1]), "ignoring velocity uses the same sample and gain for soft and hard MIDI notes in bank %d" % bank)
+				var sample: Dictionary = instrument.samples.select(bank, 60, 127)
+				check(streams[0] == sample.stream and is_equal_approx(levels[0], -12.0 + sample.gain_db), "ignored MIDI velocity uses full strike strength before the volume slider")
+			else:
+				check(streams[0] != streams[1] and not is_equal_approx(levels[0], levels[1]), "unchecking restores MIDI sample dynamics and gain in bank %d" % bank)
+	controls.ignore_velocity.button_pressed = false
+	instrument.clear_hail()
+	impacts.clear()
+
+
 func _run() -> void:
 	var original_buses := AudioServer.bus_count
 	var scene = load("res://waves1.tscn").instantiate()
@@ -216,6 +243,7 @@ func _run() -> void:
 		print("Sampled edge note ", sound_case[1], " bank ", sound_case[0], ": peak ", peak(audio), ", pitch/neighbor ", correct / maxf(neighbor, 0.000001))
 		check(peak(audio) > 0.0001 and correct > neighbor * 3.0, "collision audio plays the correct extended-range pitch for bank %d MIDI %d" % [sound_case[0], sound_case[1]])
 	await check_bank_loudness(instrument, capture)
+	await check_velocity_override(instrument, controls)
 	instrument.sound_bank = 0
 	controls.sound.select(0)
 	instrument.clear_hail()
