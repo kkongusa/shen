@@ -1,8 +1,6 @@
 extends Node3D
 
 signal struck(index: int, note: int, speed: float)
-signal source_changed
-
 const MalletSamples = preload("res://mallet_samples.gd")
 const MidiHail = preload("res://midi_hail.gd")
 const PITCH_CLASSES := ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -54,7 +52,6 @@ var paused := false
 var preview_paused := false
 var drop_height := 4.0
 var volume := 0.7
-var ignore_midi_velocity := false
 var audio_bus := ""
 var bars: Array[StaticBody3D] = []
 var note_labels: Array[Label3D] = []
@@ -67,71 +64,6 @@ var sound_bank := 0
 var voices: Array[AudioStreamPlayer3D] = []
 var hail: Array[RigidBody3D] = []
 var next_voice := 0
-var score := MidiHail.new()
-var source_cloud: Node3D
-
-
-func _ready() -> void:
-	score.instrument = self
-	add_child(score)
-	clouds.changed.connect(_clouds_changed)
-
-
-func set_cloud_source(index: int) -> String:
-	if score.active or take_capture.active:
-		return "Stop MIDI playback or offline take capture before changing the hail source."
-	if index < -1 or index >= clouds.objects.size():
-		return "Cloud selection is out of date. Choose an existing cloud."
-	source_cloud = clouds.objects[index] if index >= 0 else null
-	source_changed.emit()
-	return ""
-
-
-func cloud_source_index() -> int:
-	return clouds.objects.find(source_cloud) if is_instance_valid(source_cloud) else -1
-
-
-func cloud_source_id() -> String:
-	var index := cloud_source_index()
-	return clouds.configurations[index].id if index >= 0 else ""
-
-
-func restore_cloud_source(id: String) -> String:
-	if id.is_empty():
-		return set_cloud_source(-1)
-	for index in clouds.configurations.size():
-		if clouds.configurations[index].id == id:
-			return set_cloud_source(index)
-	return "Saved hail cloud unavailable. Restore its Clouds defaults or choose another source."
-
-
-func cloud_geometry() -> Dictionary:
-	if not is_instance_valid(source_cloud):
-		return {}
-	return {"transform": source_cloud.global_transform, "size": source_cloud.get_node("Volume").mesh.size}
-
-
-func _clouds_changed() -> void:
-	if is_instance_valid(source_cloud) and not clouds.objects.has(source_cloud):
-		source_cloud = null
-		score.stop("MIDI stopped: source cloud removed. Hail source reset to Above bars.")
-		get_parent().status.text = "Source cloud removed. Hail source reset to Above bars."
-	elif score.active and not score.source_geometry.is_empty() and cloud_geometry() != score.source_geometry:
-		score.stop("MIDI stopped: source cloud geometry changed. Restart playback.")
-	source_changed.emit()
-
-
-func place_cloud_above_bars() -> String:
-	if score.active or take_capture.active:
-		return "Stop MIDI playback or offline take capture before placing the cloud."
-	if not enabled or not is_instance_valid(source_cloud):
-		return "Enable the instrument and choose an existing cloud first."
-	clear_hail()
-	var size: Vector3 = source_cloud.get_node("Volume").mesh.size
-	var location := to_global(Vector3(0, 0.4 + HAIL_RADIUS + 0.09 + maxf(4.0, drop_height), -0.8))
-	location.y += size.y * 0.12
-	clouds.move_cloud(cloud_source_index(), location)
-	return ""
 
 
 static func note_name(note: int) -> String:
@@ -271,7 +203,7 @@ func place_ahead() -> void:
 	look_at(global_position + direction, Vector3.UP)
 
 
-func focus_camera(index: int = -1) -> void:
+func focus_camera(index: int = -1, source_cloud: Node3D = null) -> void:
 	var bounds := AABB()
 	var first := true
 	for bar_index in bars.size():
@@ -305,28 +237,25 @@ func drop(indices: Array[int]) -> String:
 		return "Resume the preview before dropping hail."
 	if take_capture.active:
 		return "Hail is unavailable during offline take capture."
-	if score.active:
-		return "Stop MIDI playback before dropping manual hail."
 	if indices.is_empty():
 		return "Choose at least one bar."
-	if hail.size() + indices.size() > MAX_HAIL:
+	if clouds.reserved_hail(self, null) + indices.size() > MAX_HAIL:
 		return "Hail limit reached (%d). Clear hail or wait for old stones to disappear." % MAX_HAIL
 	for index in indices:
 		if index < 0 or index >= bars.size():
 			return "Invalid xylophone bar."
-	if is_instance_valid(source_cloud):
-		var plan := plan_hail(indices, 1.0 / Engine.physics_ticks_per_second, ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
-		if plan.has("error"):
-			return plan.error
-		for index in indices:
-			spawn_trajectory(index, plan, 0)
-	else:
-		for index in indices:
-			_spawn_hail(index, drop_height)
+	for index in indices:
+		_spawn_hail(index, drop_height)
 	return ""
 
 
-func plan_hail(indices: Array[int], step: float, gravity: float) -> Dictionary:
+func hail_placement(clearance: float) -> Vector3:
+	return to_global(Vector3(0, 0.4 + HAIL_RADIUS + 0.09 + clearance, -0.8))
+
+
+func plan_hail(indices: Array[int], step: float, gravity: float, source_cloud: Node3D) -> Dictionary:
+	if not is_instance_valid(source_cloud):
+		return {"error": "MIDI hail requires a source cloud."}
 	var direction: Vector3 = ProjectSettings.get_setting("physics/3d/default_gravity_vector", Vector3.DOWN)
 	if not is_finite(gravity) or gravity <= 0 or not direction.is_equal_approx(Vector3.DOWN) or not is_equal_approx(Engine.time_scale, 1.0):
 		return {"error": "Hail choreography requires downward gravity and normal simulation speed."}
@@ -386,14 +315,6 @@ func _cloud_path_error(index: int, path: Dictionary, steps: int, step: float, gr
 
 
 func spawn_trajectory(index: int, plan: Dictionary, elapsed: int, midi_velocity: int = 0, target_time: float = 0.0) -> RigidBody3D:
-	if not plan.cloud:
-		var height: float = 0.5 * plan.gravity * plan.step * plan.step * plan.steps * (plan.steps + 1)
-		height -= 0.5 * plan.gravity * plan.step * plan.step * elapsed * (elapsed + 1)
-		var drop := _spawn_hail(index, maxf(0.0, height), midi_velocity, target_time)
-		if elapsed > 0:
-			drop.linear_velocity = Vector3.DOWN * (plan.gravity * plan.step * elapsed)
-			drop.set_meta("incoming_speed", drop.linear_velocity.length())
-		return drop
 	var path: Dictionary = plan.paths[index]
 	var time: float = elapsed * plan.step
 	var stone := _spawn_hail(index, 0.0, midi_velocity, target_time)
@@ -460,7 +381,8 @@ func _contact(body: Node, stone: RigidBody3D) -> void:
 	next_voice = (next_voice + 1) % voices.size()
 	# Use the original 8 m drop's approximate speed as the manual velocity reference.
 	var velocity: int = stone.get_meta("midi_velocity", clampi(roundi(speed / 12.0 * 127.0), 1, 127))
-	var playback_velocity := 127 if ignore_midi_velocity and stone.has_meta("midi_velocity") else velocity
+	var emitter: Node = MidiHail.owner_of(stone)
+	var playback_velocity: int = 127 if is_instance_valid(emitter) and emitter.ignore_velocity else velocity
 	var sample := samples.select(sound_bank, FIRST_NOTE + index, playback_velocity)
 	voice.stream = sample.stream
 	voice.pitch_scale = sample.pitch_scale
@@ -469,12 +391,14 @@ func _contact(body: Node, stone: RigidBody3D) -> void:
 	voice.volume_db = -12.0 + linear_to_db(strength) + sample.gain_db
 	# Apply the same compensation to the spatial ceiling so it cannot undo the gain.
 	voice.max_db = 3.0 + sample.gain_db
+	voice.set_meta("emitter", emitter)
+	voice.stream_paused = preview_paused or (is_instance_valid(emitter) and emitter.paused)
 	voice.play()
 	flashes[index] = 0.22
 	struck.emit(index, FIRST_NOTE + index, speed)
-	if stone.has_meta("score_time"):
+	if is_instance_valid(emitter):
 		stone.set_meta("hit_age", stone.get_meta("age"))
-		score.on_impact(stone, FIRST_NOTE + index, velocity)
+		emitter.on_impact(stone, FIRST_NOTE + index, velocity)
 
 
 func _physics_process(delta: float) -> void:
@@ -485,6 +409,8 @@ func _physics_process(delta: float) -> void:
 		materials[index].emission_energy_multiplier = flashes[index] * 4.0
 	for index in range(hail.size() - 1, -1, -1):
 		var stone := hail[index]
+		if stone.freeze:
+			continue
 		var age: float = stone.get_meta("age") + delta
 		stone.set_meta("age", age)
 		# Contact signals can arrive after the solver has already reduced the velocity.
@@ -502,11 +428,12 @@ func set_paused(value: bool) -> void:
 
 
 func refresh_pause() -> void:
-	var value := preview_paused or score.paused
-	if value == paused:
-		return
-	paused = value
+	paused = preview_paused
 	for stone in hail:
+		var emitter: Node = MidiHail.owner_of(stone)
+		var value: bool = preview_paused or (is_instance_valid(emitter) and emitter.paused)
+		if value == stone.freeze:
+			continue
 		if value:
 			stone.set_meta("paused_linear", stone.linear_velocity)
 			stone.set_meta("paused_angular", stone.angular_velocity)
@@ -516,7 +443,8 @@ func refresh_pause() -> void:
 			stone.linear_velocity = stone.get_meta("paused_linear")
 			stone.angular_velocity = stone.get_meta("paused_angular")
 	for voice in voices:
-		voice.stream_paused = value
+		var emitter: Node = MidiHail.owner_of(voice)
+		voice.stream_paused = preview_paused or (is_instance_valid(emitter) and emitter.paused)
 
 
 func set_volume(value: float) -> void:
@@ -529,7 +457,21 @@ func set_volume(value: float) -> void:
 
 
 func clear_hail() -> void:
-	score.stop()
+	clouds.stop_all(self)
+	_clear_hail()
+
+
+func clear_emitter(emitter: Node) -> void:
+	for index in range(hail.size() - 1, -1, -1):
+		var stone := hail[index]
+		if MidiHail.owner_of(stone) == emitter:
+			remove_child(stone)
+			stone.queue_free()
+			hail.remove_at(index)
+	for voice in voices:
+		if MidiHail.owner_of(voice) == emitter:
+			voice.stop()
+			voice.remove_meta("emitter")
 
 
 func _clear_hail() -> void:

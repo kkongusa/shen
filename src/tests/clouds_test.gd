@@ -79,20 +79,29 @@ func _run() -> void:
 	controls.delete_button.pressed.emit()
 	check(clouds.objects.size() == 1 and controls.selected == 0 and not is_instance_valid(first.get_parent()), "delete detaches only the selected cloud")
 
+	var score: Node = clouds.emitters[0]
+	score.ignore_velocity = true
+	score.drop_height = 7.3
+	check(score.set_playback_options(true, true, 0.3, 0.7).is_empty() and score.load_file(ProjectSettings.globalize_path("res://demo.mid")).is_empty(), "configure this cloud's own MIDI properties before scene export")
 	var path := "user://cloud-settings-%d.json" % scene.get_instance_id()
 	var expected: Array = clouds.settings_snapshot()
 	var error: String = settings.export_settings(scene, path)
 	check(error.is_empty(), "export cloud settings: " + error)
 	controls._delete()
 	error = settings.import_settings(scene, path)
-	check(error.is_empty() and JSON.stringify(clouds.settings_snapshot()) == JSON.stringify(expected), "cloud transforms and lighting round-trip through settings: " + error)
+	check(error.is_empty() and JSON.stringify(clouds.settings_snapshot()) == JSON.stringify(expected) and not clouds.any_active(), "cloud geometry, MIDI file, target and playback options round-trip without playing: " + error)
 	var snapshot: Dictionary = settings._snapshot(scene)
 	var duplicate_ids := snapshot.duplicate(true)
 	duplicate_ids.clouds.append(duplicate_ids.clouds[0].duplicate(true))
 	check(settings._validate(duplicate_ids, scene).contains("identity"), "duplicate persistent cloud identities cannot redirect a saved hail source")
 	var legacy_cloud := snapshot.duplicate(true)
 	legacy_cloud.clouds[0].erase("id")
+	legacy_cloud.clouds[0].erase("midi")
 	check(settings._validate(legacy_cloud, scene).is_empty(), "legacy clouds without persistent identities remain importable")
+	for field in ["target", "file", "include_percussion", "silence_before", "drop_height"]:
+		var malformed := snapshot.duplicate(true)
+		malformed.clouds[0].midi[field] = {"target": "missing-instrument", "file": "relative.mid", "include_percussion": 1, "silence_before": -0.1, "drop_height": INF}[field]
+		check(not settings._validate(malformed, scene).is_empty(), "malformed cloud MIDI setting is rejected: " + field)
 	for invalid in [null, {}, "clouds", [null]]:
 		var data: Dictionary = snapshot.duplicate(true)
 		data.clouds = invalid

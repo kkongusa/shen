@@ -1,9 +1,11 @@
 extends Node3D
 
 signal changed
+signal playback_changed
 
 const CLOUD_SHADER = preload("res://cloud.gdshader")
 const Xylophone = preload("res://xylophone.gd")
+const MidiHail = preload("res://midi_hail.gd")
 const MAX_CLOUDS := 16
 const NUMBER_RANGES := {
 	"density": [0.05, 3.0], "light_energy": [0.0, 16.0],
@@ -12,6 +14,43 @@ const NUMBER_RANGES := {
 
 var configurations: Array[Dictionary] = []
 var objects: Array[Node3D] = []
+var emitters: Array[Node] = []
+var restore_errors: Array[String] = []
+
+
+func take_restore_errors() -> String:
+	var result := "\n".join(restore_errors)
+	restore_errors.clear()
+	return result
+
+
+func target(id: String) -> Node3D:
+	return get_parent().get_node("Xylophone") if id == "xylophone" else null
+
+
+func any_active(instrument: Node = null) -> bool:
+	for emitter in emitters:
+		if emitter.active and (instrument == null or emitter.instrument == instrument):
+			return true
+	return false
+
+
+func stop_all(instrument: Node = null) -> void:
+	for emitter in emitters:
+		if instrument == null or emitter.instrument == instrument:
+			emitter.stop()
+
+
+func reserved_hail(instrument: Node, except: Node) -> int:
+	var count := 0
+	for emitter in emitters:
+		if emitter != except and emitter.instrument == instrument and emitter.active:
+			count += emitter.hail_budget
+	for stone in instrument.hail:
+		var owner: Node = MidiHail.owner_of(stone)
+		if (except == null or owner != except) and (not is_instance_valid(owner) or not owner.active):
+			count += 1
+	return count
 
 
 func create_cloud() -> int:
@@ -53,6 +92,18 @@ func _append(configuration: Dictionary) -> int:
 		data.id = ResourceUID.id_to_text(ResourceUID.create_id())
 	configurations.append(data)
 	objects.append(cloud)
+	var emitter := MidiHail.new()
+	emitter.cloud = cloud
+	emitter.manager = self
+	emitter.instrument = target("xylophone")
+	emitter.set_meta("legacy_midi", not data.has("midi"))
+	cloud.add_child(emitter)
+	emitters.append(emitter)
+	var error := emitter.apply_settings(data.get("midi", MidiHail.DEFAULTS))
+	if not error.is_empty():
+		restore_errors.append("Cloud %d MIDI: %s" % [objects.size(), error])
+		get_parent().get_node("Controls/Panel/Layout/Status").text = "Cloud MIDI: " + error
+	emitter.status_changed.connect(func(): playback_changed.emit())
 	update_cloud(objects.size() - 1)
 	return objects.size() - 1
 
@@ -73,6 +124,9 @@ func update_cloud(index: int) -> void:
 	light.light_energy = data.light_energy
 	light.omni_range = data.light_range
 	_update_lighting(volume.material_override)
+	var emitter = emitters[index]
+	if emitter.active and emitter.geometry() != emitter.source_geometry:
+		emitter.stop("MIDI stopped: source cloud geometry changed. Restart playback.")
 	changed.emit()
 
 
@@ -98,6 +152,8 @@ func move_cloud(index: int, location: Vector3) -> void:
 
 func delete_cloud(index: int) -> void:
 	var cloud: Node3D = objects[index]
+	emitters[index].stop()
+	emitters.remove_at(index)
 	remove_child(cloud)
 	cloud.queue_free()
 	objects.remove_at(index)
@@ -106,10 +162,14 @@ func delete_cloud(index: int) -> void:
 
 
 func settings_snapshot() -> Array:
-	return configurations.duplicate(true)
+	var result := configurations.duplicate(true)
+	for index in result.size():
+		result[index].midi = emitters[index].settings_snapshot()
+	return result
 
 
 func apply_settings(data: Array) -> void:
+	restore_errors.clear()
 	while not objects.is_empty():
 		delete_cloud(objects.size() - 1)
 	for configuration in data:

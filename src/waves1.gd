@@ -131,7 +131,7 @@ func _ready() -> void:
 		fps_choice.add_item("%d fps" % fps)
 	fps_choice.select(2)
 	_update_recording_controls()
-	xylophone.score.status_changed.connect(cloud_controls.update_controls)
+	$Clouds.playback_changed.connect(xylophone_controls.update_controls)
 	music.finished.connect(_stop)
 	mode_selector.add_item("MIDI notes + matching WAV", Mode.MIDI)
 	mode_selector.add_item("Audio reactive (WAV only)", Mode.AUDIO)
@@ -359,16 +359,17 @@ func _play() -> void:
 	if mode == Mode.MIDI and midi_path.is_empty():
 		status.text = "Choose a MIDI file and its matching WAV."
 		return
-	if xylophone.score.active:
-		xylophone.score.stop()
+	$Clouds.stop_all()
 	if not music.playing:
 		_capture_baselines()
 	_reset()
 	music.play()
 
 func _stop() -> void:
-	if xylophone.score.active:
-		xylophone.score.stop()
+	$Clouds.stop_all()
+	_stop_music()
+
+func _stop_music() -> void:
 	if not music.playing and is_zero_approx(energy):
 		_capture_baselines()
 	music.stop()

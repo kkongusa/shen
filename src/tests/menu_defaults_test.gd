@@ -43,20 +43,23 @@ func _run() -> void:
 	controls.height.value = 5
 	controls.volume.value = 0.4
 	controls.show_labels.button_pressed = false
-	controls.ignore_velocity.button_pressed = true
-	controls.midi_drums.button_pressed = true
-	controls.midi_loop.button_pressed = true
-	controls.midi_custom_silence.button_pressed = true
-	controls.midi_before.value = 0.3
-	controls.midi_after.value = 0.4
+	var cloud_controls = scene.cloud_controls
+	cloud_controls._create()
+	cloud_controls.ignore_velocity.button_pressed = true
+	cloud_controls.midi_drums.button_pressed = true
+	cloud_controls.midi_loop.button_pressed = true
+	cloud_controls.midi_custom_silence.button_pressed = true
+	cloud_controls.midi_before.value = 0.3
+	cloud_controls.midi_after.value = 0.4
+	cloud_controls.drop_height.value = 6.5
 	controls.octaves.select(5)
 	controls.octaves.item_selected.emit(5)
 	controls.notes.select(controls.notes.get_item_index(79 - scene.xylophone.FIRST_NOTE))
 	var score_path := ProjectSettings.globalize_path("res://demo.mid")
-	check(scene.xylophone.score.load_file(score_path).is_empty(), "load a score without starting it")
+	check(cloud_controls.emitter().load_file(score_path).is_empty(), "load a cloud score without starting it")
 	settings.default_buttons.instrument.pressed.emit()
 	var saved: Dictionary = model.load_preferences(path)
-	check(saved.values.instrument_enabled and saved.values.sound_bank == 1 and saved.values.score_file == score_path and saved.menus.flight.duration == 91, "instrument defaults preserve enabled state, MIDI selection and other menu defaults")
+	check(saved.values.instrument_enabled and saved.values.sound_bank == 1 and saved.values.score_file.is_empty() and saved.menus.flight.duration == 91, "instrument defaults preserve sound settings without claiming cloud MIDI settings")
 
 	scene.record_mode.select(1)
 	scene.resolution_choice.select(0)
@@ -77,12 +80,9 @@ func _run() -> void:
 	scene.ripple_controls.strength.value = 0.9
 	scene.ripple_controls.radius.value = 1.4
 	settings.default_buttons.ripples.pressed.emit()
-	scene.cloud_controls._create()
 	scene.cloud_controls.size_inputs[0].value = 16
 	scene.cloud_controls.brightness.value = 3.4
 	settings.default_buttons.clouds.pressed.emit()
-	controls.source.select(1)
-	controls.source.item_selected.emit(1)
 	settings.default_buttons.instrument.pressed.emit()
 	scene.smoothing_slider.value = 2.7
 	scene.strength_slider.value = 1.4
@@ -133,13 +133,14 @@ func _run() -> void:
 	check(restarted.flight_controls.duration.value == 91 and restarted.flight_controls.preset.selected == 3 and restarted.flight_controls.smooth_dome.button_pressed, "flight settings restore without starting a flight")
 	check(is_equal_approx(restarted.ripple_controls.strength.value, 0.9) and is_equal_approx(restarted.ripple_controls.radius.value, 1.4), "ripple settings restore")
 	check(restarted.get_node("Clouds").objects.size() == 1 and is_equal_approx(restarted.get_node("Clouds").configurations[0].light_energy, 3.4), "saved cloud objects and their lights return")
-	check(restarted.xylophone.source_cloud == restarted.get_node("Clouds").objects[0] and restarted.xylophone_controls.source.selected == 1, "saved hail source reconnects to the restored scene cloud")
+	var restored: Node = restarted.get_node("Clouds").emitters[0]
+	check(restored.cloud == restarted.get_node("Clouds").objects[0] and restored.instrument == restarted.xylophone, "saved cloud MIDI reconnects to its target instrument")
 	check(restarted.xylophone.enabled and restarted.xylophone.sound_bank == 1 and restarted.xylophone.drop_height == 5 and not restarted.xylophone.note_labels_visible, "instrument enabled state, timbre, height and labels restore")
-	check(restarted.xylophone.ignore_midi_velocity and restarted.xylophone_controls.ignore_velocity.button_pressed, "ignore MIDI velocity restores in both playback and its checkbox")
-	check(restarted.xylophone.score.path == score_path and restarted.xylophone.score.include_percussion and restarted.xylophone_controls.notes.get_selected_id() == 79 - restarted.xylophone.FIRST_NOTE, "MIDI selection, percussion and note picker restore")
-	check(restarted.xylophone.score.loop_enabled and restarted.xylophone.score.custom_silence and is_equal_approx(restarted.xylophone.score.silence_before, 0.3) and is_equal_approx(restarted.xylophone.score.silence_after, 0.4), "saved loop and custom-silence choices restore without starting playback")
+	check(restored.ignore_velocity and restarted.cloud_controls.ignore_velocity.button_pressed and restored.drop_height == 6.5, "cloud velocity override and drop clearance restore")
+	check(restored.path == score_path and restored.include_percussion and restarted.xylophone_controls.notes.get_selected_id() == 79 - restarted.xylophone.FIRST_NOTE, "cloud MIDI selection, percussion and instrument note picker restore")
+	check(restored.loop_enabled and restored.custom_silence and is_equal_approx(restored.silence_before, 0.3) and is_equal_approx(restored.silence_after, 0.4), "saved cloud loop and silence choices restore without starting playback")
 	check(restarted.record_mode.selected == 1 and restarted.resolution_choice.selected == 0 and restarted.fps_choice.selected == 1, "recording defaults restore")
-	check(not restarted.music.playing and not restarted.xylophone.score.active and restarted.xylophone.hail.is_empty() and not restarted.auto_flight.active and restarted.recorder.state == restarted.recorder.State.IDLE, "restart does not resume music, hail, camera flight or recording")
+	check(not restarted.music.playing and not restarted.get_node("Clouds").any_active() and restarted.xylophone.hail.is_empty() and not restarted.auto_flight.active and restarted.recorder.state == restarted.recorder.State.IDLE, "restart does not resume music, hail, camera flight or recording")
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty():
 		restarted.xylophone_controls.pressed.emit()
@@ -181,8 +182,46 @@ func _run() -> void:
 	unavailable.preferences_path = path
 	root.add_child(unavailable)
 	await process_frame
-	check(unavailable.status.text.contains("Default hail source") and unavailable.status.text.contains("unavailable") and unavailable.xylophone.source_cloud == null and not unavailable.xylophone.score.active, "missing saved clouds warn without secretly creating an emitter or starting playback")
+	check(unavailable.status.text.contains("Default cloud MIDI") and unavailable.status.text.contains("unavailable") and unavailable.get_node("Clouds").objects.is_empty() and not unavailable.get_node("Clouds").any_active(), "missing saved clouds warn without secretly creating an emitter or starting playback")
 	unavailable.queue_free()
+	await process_frame
+	var legacy := PreferencesFile.DEFAULTS.duplicate()
+	legacy.score_file = score_path
+	legacy.instrument_enabled = true
+	legacy.ignore_midi_velocity = true
+	legacy.midi_loop = true
+	legacy.silence_before = 0.3
+	check(model.save_preferences(path, legacy).is_empty(), "prepare pre-cloud instrument MIDI defaults")
+	var migrated = load("res://waves1.tscn").instantiate()
+	migrated.preferences_path = path
+	root.add_child(migrated)
+	await process_frame
+	var migrated_clouds = migrated.get_node("Clouds")
+	check(migrated_clouds.emitters.size() == 1 and migrated_clouds.emitters[0].path == score_path and migrated_clouds.emitters[0].ignore_velocity and migrated_clouds.emitters[0].loop_enabled and not migrated_clouds.any_active(), "legacy Above bars MIDI settings migrate to a real cloud without starting playback")
+	migrated.general_settings.default_buttons.clouds.pressed.emit()
+	check(model.load_preferences(path).menus.clouds[0].midi.file == score_path and model.load_preferences(path).values.score_file.is_empty(), "saving migrated cloud defaults replaces legacy instrument MIDI ownership")
+	var migrated_snapshot: Array = migrated_clouds.settings_snapshot()
+	migrated_snapshot[0].erase("midi")
+	legacy.hail_cloud = migrated_snapshot[0].id
+	check(model.save_preferences(path, legacy, {"clouds": migrated_snapshot}).is_empty(), "prepare a legacy selected cloud and instrument-owned MIDI defaults")
+	migrated.queue_free()
+	await process_frame
+	var rebound = load("res://waves1.tscn").instantiate()
+	rebound.preferences_path = path
+	root.add_child(rebound)
+	await process_frame
+	check(rebound.get_node("Clouds").objects.size() == 1 and rebound.get_node("Clouds").emitters[0].path == score_path and rebound.get_node("Clouds").emitters[0].ignore_velocity, "legacy MIDI migrates to the matching saved cloud rather than creating a duplicate")
+	var missing_score: Array = rebound.get_node("Clouds").settings_snapshot()
+	missing_score[0].midi.file = folder.path_join("unavailable.mid")
+	check(model.save_preferences(path, PreferencesFile.DEFAULTS, {"clouds": missing_score}).is_empty(), "prepare a cloud whose external MIDI has moved")
+	rebound.queue_free()
+	await process_frame
+	var missing = load("res://waves1.tscn").instantiate()
+	missing.preferences_path = path
+	root.add_child(missing)
+	await process_frame
+	check(missing.status.text.contains("not found") and missing.get_node("Clouds").objects.size() == 1 and missing.get_node("Clouds").emitters[0].path.is_empty() and missing.get_node("Clouds").emitters[0].selected_path == missing_score[0].midi.file and not missing.get_node("Clouds").any_active(), "missing external scores warn while preserving the cloud and requested path without playback")
+	missing.queue_free()
 	await process_frame
 	root.content_scale_factor = 1.0
 	for name in DirAccess.get_files_at(folder):

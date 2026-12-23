@@ -23,6 +23,24 @@ var dragging := false
 var drag_plane: Plane
 var drag_offset := Vector3.ZERO
 var hint: Label
+var tabs: TabContainer
+var midi_target: OptionButton
+var midi_dialog: FileDialog
+var midi_choose: Button
+var midi_play: Button
+var midi_pause: Button
+var midi_stop: Button
+var midi_drums: CheckBox
+var midi_loop: CheckBox
+var midi_custom_silence: CheckBox
+var midi_before: SpinBox
+var midi_after: SpinBox
+var ignore_velocity: CheckBox
+var drop_height: SpinBox
+var place_target: Button
+var view_target: Button
+var midi_status: Label
+var picker_emitter: Node
 
 
 func _ready() -> void:
@@ -41,6 +59,13 @@ func _ready() -> void:
 	choices.item_selected.connect(_select)
 	create_button = _button(actions, "Create", _create)
 	delete_button = _button(actions, "Delete", _delete)
+	tabs = TabContainer.new()
+	tabs.custom_minimum_size = Vector2(560, 420)
+	layout.add_child(tabs)
+	var appearance := VBoxContainer.new()
+	appearance.name = "Appearance"
+	tabs.add_child(appearance)
+	layout = appearance
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_button = _button(placement, "Place ahead of camera", _place)
@@ -61,12 +86,157 @@ func _ready() -> void:
 	color.color_changed.connect(func(_value): _edit("light_color"))
 	hint = Label.new()
 	layout.add_child(hint)
-	pressed.connect(func(): _stop_moving(); dialog.popup_centered())
+	_build_midi_tab()
+	pressed.connect(func(): _stop_moving(); _refresh(); dialog.popup_centered())
 	clouds.changed.connect(func():
 		selected = mini(selected, clouds.objects.size() - 1)
 		_refresh()
 	)
+	clouds.playback_changed.connect(update_controls)
 	_refresh()
+
+
+func emitter() -> Node:
+	return clouds.emitters[selected] if selected >= 0 and selected < clouds.emitters.size() else null
+
+
+func _build_midi_tab() -> void:
+	var layout := VBoxContainer.new()
+	layout.name = "MIDI - hail"
+	tabs.add_child(layout)
+	var target_row := _row(layout, "Target instrument")
+	midi_target = OptionButton.new()
+	midi_target.add_item("None")
+	midi_target.add_item("88-key mallet instrument (Xylophone / Marimba)")
+	target_row.add_child(midi_target)
+	midi_target.item_selected.connect(func(index):
+		var error: String = emitter().set_target("xylophone" if index == 1 else "")
+		_report(error)
+	)
+	drop_height = SpinBox.new()
+	drop_height.min_value = 0.5
+	drop_height.max_value = 80.0
+	drop_height.step = 0.1
+	_row(layout, "Placement drop clearance (m)").add_child(drop_height)
+	drop_height.tooltip_text = "Place above instrument uses this emission clearance. Actual cloud altitude controls MIDI flight time."
+	drop_height.value_changed.connect(func(value):
+		if emitter() != null:
+			emitter().drop_height = value
+	)
+	var placement := HBoxContainer.new()
+	layout.add_child(placement)
+	place_target = _button(placement, "Place above instrument", _place_target)
+	view_target = _button(placement, "View cloud + instrument", _view_target)
+	var transport := HBoxContainer.new()
+	layout.add_child(transport)
+	midi_choose = _button(transport, "Choose MIDI...", func():
+		picker_emitter = emitter()
+		midi_dialog.popup_centered_ratio(0.8)
+	)
+	midi_play = _button(transport, "Play MIDI", _play_midi)
+	midi_pause = _button(transport, "Pause", func(): emitter().set_paused(not emitter().paused))
+	midi_stop = _button(transport, "Stop", func(): emitter().stop())
+	midi_drums = CheckBox.new()
+	midi_drums.text = "Include percussion as pitched notes"
+	layout.add_child(midi_drums)
+	midi_drums.toggled.connect(func(value): _report(emitter().set_percussion(value)))
+	ignore_velocity = CheckBox.new()
+	ignore_velocity.text = "Ignore MIDI velocity"
+	ignore_velocity.tooltip_text = "Use full strike strength for this cloud. The target instrument's volume slider controls loudness."
+	layout.add_child(ignore_velocity)
+	ignore_velocity.toggled.connect(func(value):
+		if emitter() != null:
+			emitter().ignore_velocity = value
+	)
+	midi_loop = CheckBox.new()
+	midi_loop.text = "Loop MIDI"
+	layout.add_child(midi_loop)
+	midi_custom_silence = CheckBox.new()
+	midi_custom_silence.text = "Custom silence (replace MIDI edge rests)"
+	layout.add_child(midi_custom_silence)
+	midi_before = _midi_seconds(layout, "Before first note (s)")
+	midi_after = _midi_seconds(layout, "After this cloud's ringing (s)")
+	for toggle in [midi_loop, midi_custom_silence]:
+		toggle.toggled.connect(func(_value): _set_playback_options())
+	for input in [midi_before, midi_after]:
+		input.value_changed.connect(func(_value): _set_playback_options())
+	midi_status = Label.new()
+	midi_status.custom_minimum_size.x = 520
+	midi_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layout.add_child(midi_status)
+	midi_dialog = FileDialog.new()
+	midi_dialog.mode_overrides_title = false
+	midi_dialog.title = "Choose this cloud's MIDI score"
+	midi_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	midi_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	midi_dialog.filters = PackedStringArray(["*.mid, *.midi ; Standard MIDI files"])
+	dialog.add_child(midi_dialog)
+	midi_dialog.file_selected.connect(func(path):
+		if is_instance_valid(picker_emitter) and clouds.emitters.has(picker_emitter):
+			_report(picker_emitter.load_file(path))
+		elif picker_emitter != null:
+			_report("The cloud that opened this MIDI picker was removed.")
+		else:
+			_load_midi(path)
+		picker_emitter = null
+	)
+	midi_dialog.canceled.connect(func(): picker_emitter = null)
+
+
+func _midi_seconds(parent: Node, title: String) -> SpinBox:
+	var input := SpinBox.new()
+	input.min_value = 0
+	input.max_value = clouds.MidiHail.MAX_SILENCE
+	input.step = 0.1
+	_row(parent, title).add_child(input)
+	return input
+
+
+func _report(error: String) -> void:
+	if not error.is_empty():
+		app.status.text = "Cloud MIDI: " + error
+	update_controls()
+	if not error.is_empty():
+		midi_status.text = error
+
+
+func _load_midi(path: String) -> void:
+	if emitter() == null:
+		_report("Create or select a cloud first.")
+		return
+	_report(emitter().load_file(path))
+
+
+func _play_midi() -> void:
+	app._stop_music()
+	_report(emitter().play())
+
+
+func _set_playback_options() -> void:
+	if emitter() != null:
+		_report(emitter().set_playback_options(midi_loop.button_pressed, midi_custom_silence.button_pressed, midi_before.value, midi_after.value))
+
+
+func _place_target() -> void:
+	_stop_moving()
+	var error: String = emitter().place_above_target()
+	_report(error)
+	if error.is_empty():
+		app.status.text = "Cloud placed above its target. Its altitude controls hail flight time."
+
+
+func _view_target() -> void:
+	app.auto_flight.stop("Flight stopped: viewing a cloud performer.")
+	_stop_moving()
+	emitter().instrument.focus_camera(-1, emitter().cloud)
+	dialog.hide()
+	app.get_node("Controls/Panel").hide()
+
+
+func _process(_delta: float) -> void:
+	var score := emitter()
+	if score != null and score.active:
+		midi_status.text = score.selected_path.get_file() + "\n" + score.progress_text()
 
 
 func _button(parent: Node, title: String, action: Callable) -> Button:
@@ -114,11 +284,11 @@ func _vector_row(parent: Node, title: String, minimum: float, maximum: float, in
 
 
 func _locked() -> bool:
-	return take_capture.active or (instrument.score.active and is_instance_valid(instrument.source_cloud))
+	return take_capture.active or (emitter() != null and emitter().active)
 
 
 func _create() -> void:
-	if _locked():
+	if take_capture.active:
 		return
 	selected = clouds.create_cloud()
 	if selected == -1:
@@ -192,7 +362,7 @@ func update_controls() -> void:
 	if locked:
 		_stop_moving()
 	var editable := selected >= 0 and not locked
-	create_button.disabled = locked or clouds.objects.size() >= clouds.MAX_CLOUDS
+	create_button.disabled = take_capture.active or clouds.objects.size() >= clouds.MAX_CLOUDS
 	delete_button.disabled = not editable
 	place_button.disabled = not editable
 	move_button.disabled = not editable
@@ -202,6 +372,34 @@ func update_controls() -> void:
 	color.disabled = not editable
 	hint.modulate = Color(1, 0.8, 0.5) if locked else Color.WHITE
 	hint.text = "Stop cloud MIDI playback or offline take capture to edit clouds." if locked else "Create a cloud near the camera, then drag it or edit X/Y/Z.\nX/Z: ground position; Y: altitude. Size: width/height/depth."
+	var score := emitter()
+	var playing: bool = score != null and score.active
+	var available: bool = score != null and is_instance_valid(score.instrument) and score.instrument.enabled
+	for control in [midi_target, midi_choose, midi_drums, midi_loop, midi_custom_silence]:
+		control.disabled = score == null or locked
+	ignore_velocity.disabled = score == null or take_capture.active
+	drop_height.editable = score != null and not locked
+	place_target.disabled = not available or locked
+	view_target.disabled = not available or instrument.paused
+	midi_play.disabled = not available or locked or instrument.paused or score.notes.is_empty()
+	midi_pause.disabled = not playing or instrument.preview_paused
+	midi_stop.disabled = score == null or take_capture.active
+	midi_before.editable = score != null and not locked and score.custom_silence
+	midi_after.editable = midi_before.editable
+	midi_pause.text = "Resume" if playing and score.paused else "Pause"
+	if score != null:
+		midi_target.select(1 if score.target_id == "xylophone" else 0)
+		drop_height.set_value_no_signal(score.drop_height)
+		midi_drums.set_pressed_no_signal(score.include_percussion)
+		midi_loop.set_pressed_no_signal(score.loop_enabled)
+		midi_custom_silence.set_pressed_no_signal(score.custom_silence)
+		midi_before.set_value_no_signal(score.silence_before)
+		midi_after.set_value_no_signal(score.silence_after)
+		ignore_velocity.set_pressed_no_signal(score.ignore_velocity)
+		midi_status.text = score.selected_path.get_file() + "\n" + score.progress_text()
+		midi_choose.tooltip_text = score.selected_path
+	else:
+		midi_status.text = "Create or select a cloud to configure its MIDI performer."
 
 
 func apply_settings(data: Array) -> void:

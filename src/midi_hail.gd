@@ -7,8 +7,20 @@ signal finished
 const MidiFile = preload("res://midi_file.gd")
 const HIT_LINGER := 0.15
 const MAX_SILENCE := 3600.0
+const DEFAULTS := {
+	"target": "xylophone", "file": "", "include_percussion": false,
+	"loop": false, "custom_silence": false, "silence_before": 0.0, "silence_after": 0.0,
+	"ignore_velocity": false, "drop_height": 4.0,
+}
 
 var instrument: Node3D
+var cloud: Node3D
+var manager: Node
+var target_id := "xylophone"
+var selected_path := ""
+var ignore_velocity := false
+var drop_height := 4.0
+var hail_budget := 0
 var path := ""
 var source_notes: Array = []
 var notes: Array[Dictionary] = []
@@ -39,6 +51,97 @@ var pending: Dictionary = {}
 var status := "Choose a MIDI file; no matching WAV is needed."
 
 
+static func owner_of(node: Node) -> Node:
+	return node.get_meta("emitter") if node.has_meta("emitter") else null
+
+
+static func validate_settings(data: Variant) -> String:
+	if not data is Dictionary:
+		return "Invalid cloud MIDI settings."
+	for key in DEFAULTS:
+		if not data.has(key):
+			return "Missing cloud MIDI setting: " + key
+		var value: Variant = data[key]
+		if DEFAULTS[key] is bool:
+			if not value is bool:
+				return "Invalid cloud MIDI checkbox: " + key
+		elif key in ["silence_before", "silence_after", "drop_height"]:
+			var minimum := 0.5 if key == "drop_height" else 0.0
+			var maximum := 80.0 if key == "drop_height" else MAX_SILENCE
+			if not (value is float or value is int) or not is_finite(float(value)) or value < minimum or value > maximum or not is_equal_approx(float(value), snappedf(float(value), 0.1)):
+				return "Invalid cloud MIDI " + key
+		elif not value is String:
+			return "Invalid cloud MIDI " + key
+		elif key == "target" and value not in ["", "xylophone"]:
+			return "Unknown cloud target instrument."
+		elif key == "file" and ("\n" in value or "\r" in value or (not value.is_empty() and (not value.is_absolute_path() or value.begins_with("res://") or value.begins_with("user://") or value.get_extension().to_lower() not in ["mid", "midi"]))):
+			return "Use an absolute .mid or .midi path for cloud MIDI."
+	return ""
+
+
+func settings_snapshot() -> Dictionary:
+	return {"target": target_id, "file": selected_path, "include_percussion": include_percussion,
+		"loop": loop_enabled, "custom_silence": custom_silence, "silence_before": silence_before,
+		"silence_after": silence_after, "ignore_velocity": ignore_velocity, "drop_height": drop_height}
+
+
+func apply_settings(data: Dictionary) -> String:
+	if active:
+		return "Stop this cloud before applying MIDI settings."
+	var error := validate_settings(data)
+	if not error.is_empty():
+		return error
+	target_id = data.target
+	instrument = manager.target(target_id)
+	ignore_velocity = data.ignore_velocity
+	drop_height = data.drop_height
+	include_percussion = data.include_percussion
+	loop_enabled = data.loop
+	custom_silence = data.custom_silence
+	silence_before = data.silence_before
+	silence_after = data.silence_after
+	if not data.file.is_empty():
+		return load_file(data.file)
+	selected_path = ""
+	path = ""
+	source_notes.clear()
+	notes.clear()
+	duration = 0.0
+	_status("Choose a MIDI file; no matching WAV is needed.")
+	return ""
+
+
+func set_target(id: String) -> String:
+	if active:
+		return "Stop this cloud before changing its target instrument."
+	if id not in ["", "xylophone"]:
+		return "Unknown cloud target instrument."
+	stop()
+	target_id = id
+	instrument = manager.target(id)
+	_filter_notes()
+	status_changed.emit()
+	return ""
+
+
+func geometry() -> Dictionary:
+	return {"transform": cloud.global_transform, "size": cloud.get_node("Volume").mesh.size,
+		"target": instrument.global_transform if is_instance_valid(instrument) else Transform3D.IDENTITY}
+
+
+func place_above_target() -> String:
+	if active or manager.get_parent().get_node("TakeCapture").active:
+		return "Stop this cloud or offline take capture before placing it."
+	if not is_instance_valid(instrument) or not instrument.enabled:
+		return "Enable and choose the target instrument first."
+	stop()
+	var size: Vector3 = cloud.get_node("Volume").mesh.size
+	var location: Vector3 = instrument.hail_placement(drop_height)
+	location.y += size.y * 0.12
+	manager.move_cloud(manager.objects.find(cloud), location)
+	return ""
+
+
 func _status(message: String) -> void:
 	status = message
 	status_changed.emit()
@@ -47,8 +150,9 @@ func _status(message: String) -> void:
 func load_file(filename: String) -> String:
 	if active:
 		return "Stop MIDI playback before selecting another file."
-	if instrument.take_capture.active:
+	if manager.get_parent().get_node("TakeCapture").active:
 		return "Stop capturing the offline take before loading MIDI."
+	selected_path = filename
 	var result := MidiFile.new().load_file(filename)
 	path = ""
 	source_notes = []
@@ -96,7 +200,7 @@ func _filter_notes() -> void:
 	for note in source_notes:
 		if note.channel == 9 and not include_percussion:
 			skipped_drums += 1
-		elif note.note < instrument.FIRST_NOTE or note.note > instrument.LAST_NOTE:
+		elif not is_instance_valid(instrument) or note.note < instrument.FIRST_NOTE or note.note > instrument.LAST_NOTE:
 			skipped_range += 1
 		else:
 			notes.append(note)
@@ -107,14 +211,18 @@ func _filter_notes() -> void:
 func play() -> String:
 	if active:
 		return "The MIDI score is already playing."
+	if not is_instance_valid(cloud) or not cloud.is_inside_tree():
+		return "Choose an existing cloud before playing MIDI."
+	if not is_instance_valid(instrument):
+		return "Choose a target instrument for this cloud."
 	if not instrument.enabled:
-		return "Enable the xylophone before playing MIDI."
+		return "Enable this cloud's target instrument before playing MIDI."
 	if instrument.paused:
 		return "Resume the preview before playing MIDI."
 	if instrument.take_capture.active:
 		return "MIDI hail is unavailable during offline take capture."
 	if notes.is_empty():
-		return "Choose a MIDI file with notes in A0-C8, or include percussion."
+		return "Choose a MIDI file with notes in the target instrument's range, or include percussion."
 	gravity = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 	var direction: Vector3 = ProjectSettings.get_setting("physics/3d/default_gravity_vector", Vector3.DOWN)
 	if gravity <= 0 or not direction.is_equal_approx(Vector3.DOWN) or not is_equal_approx(Engine.time_scale, 1.0):
@@ -125,7 +233,7 @@ func play() -> String:
 		var index: int = int(note.note) - instrument.FIRST_NOTE
 		if not indices.has(index):
 			indices.append(index)
-	var plan: Dictionary = instrument.plan_hail(indices, step, gravity)
+	var plan: Dictionary = instrument.plan_hail(indices, step, gravity, cloud)
 	if plan.has("error"):
 		return plan.error
 	flight_steps = plan.steps
@@ -141,15 +249,19 @@ func play() -> String:
 			return _budget_error()
 		passes = ceili(window / duration) + 1
 	var first := 0
+	hail_budget = 0
 	for index in notes.size() * passes:
 		var when := float(notes[index % notes.size()].time) + (index / notes.size()) * duration
 		while when - (float(notes[first % notes.size()].time) + (first / notes.size()) * duration) > window:
 			first += 1
 		if index - first + 1 > instrument.MAX_HAIL:
 			return _budget_error()
-	instrument.clear_hail()
+		hail_budget = maxi(hail_budget, index - first + 1)
+	if hail_budget + manager.reserved_hail(instrument, self) > instrument.MAX_HAIL:
+		return _budget_error()
+	instrument.clear_emitter(self)
 	trajectory_plan = plan
-	source_geometry = instrument.cloud_geometry()
+	source_geometry = geometry()
 	active = true
 	paused = false
 	clock = 0.0 if custom_silence else -flight_time
@@ -168,8 +280,7 @@ func play() -> String:
 
 
 func _budget_error() -> String:
-	var adjustment := "Lower the source cloud" if is_instance_valid(instrument.source_cloud) else "Reduce Drop height"
-	return "This score exceeds the %d-stone flight budget. %s or use a less dense MIDI arrangement." % [instrument.MAX_HAIL, adjustment]
+	return "Clouds exceed the shared %d-stone flight budget. Lower the cloud, stop another cloud or use a less dense MIDI arrangement." % instrument.MAX_HAIL
 
 
 func set_paused(value: bool) -> void:
@@ -193,16 +304,17 @@ func stop(message: String = "MIDI stopped.") -> void:
 	pending.clear()
 	trajectory_plan.clear()
 	source_geometry.clear()
-	instrument.refresh_pause()
-	instrument._clear_hail()
+	if is_instance_valid(instrument):
+		instrument.clear_emitter(self)
+		instrument.refresh_pause()
 	if had_score:
 		_status(message)
 
 
 func _physics_process(delta: float) -> void:
-	if not active or instrument.paused:
+	if not active or paused or instrument.paused:
 		return
-	if instrument.cloud_geometry() != source_geometry:
+	if geometry() != source_geometry:
 		stop("MIDI stopped: source cloud geometry changed. Restart playback.")
 		return
 	if absf(delta - step) > step * 0.001:
@@ -219,10 +331,10 @@ func _physics_process(delta: float) -> void:
 	if custom_silence and next_note == notes.size() and pending.is_empty():
 		if ring_end < 0:
 			for voice in instrument.voices:
-				if voice.playing:
+				if voice.playing and owner_of(voice) == self:
 					return
 			ring_end = clock
-			instrument._clear_hail()
+			instrument.clear_emitter(self)
 		if clock + 0.000001 >= ring_end + silence_after:
 			if loop_enabled:
 				cycle_start = ring_end + silence_after
@@ -255,6 +367,7 @@ func _launch_due() -> void:
 		# Short custom lead-ins start at the correct point on the same falling trajectory.
 		var elapsed := clampi(floori((clock + flight_time - when) / step + 0.000001), 0, flight_steps) if custom_silence else 0
 		var stone: RigidBody3D = instrument.spawn_trajectory(int(event.note) - instrument.FIRST_NOTE, trajectory_plan, elapsed, int(event.velocity), when)
+		stone.set_meta("emitter", self)
 		pending[stone.get_instance_id()] = event
 		next_note += 1
 		if next_note == notes.size() and loop_enabled and not custom_silence:

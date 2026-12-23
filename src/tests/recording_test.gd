@@ -155,16 +155,16 @@ func _run() -> void:
 	scene.xylophone_controls.enabled.button_pressed = true
 	scene.xylophone.drop_height = 4.0
 	scene.cloud_controls._create()
-	check(scene.xylophone.set_cloud_source(scene.cloud_controls.selected).is_empty(), "select an existing cloud for recorded hail")
-	check(scene.xylophone.place_cloud_above_bars().is_empty(), "place the recorded cloud above the instrument")
-	scene.xylophone.focus_camera()
-	check(scene.xylophone.score.load_file(ProjectSettings.globalize_path("res://demo.mid")).is_empty(), "a standalone MIDI score loads for real-time recording")
+	var emitter: Node = scene.cloud_controls.emitter()
+	check(emitter.place_above_target().is_empty(), "place the recorded cloud above the instrument")
+	scene.xylophone.focus_camera(-1, emitter.cloud)
+	check(emitter.load_file(ProjectSettings.globalize_path("res://demo.mid")).is_empty(), "a standalone MIDI score loads for real-time recording")
 	check(recorder.start(exit_output, scene.ocean.get_node("Camera")).is_empty(), "exit recording starts")
 	deadline = Time.get_ticks_msec() + 15000
 	while recorder.state == recorder.State.PREPARING and Time.get_ticks_msec() < deadline:
 		await process_frame
 	check(recorder.state == recorder.State.RECORDING, "exit recording is active before closing")
-	scene.xylophone_controls.midi_play.pressed.emit()
+	scene.cloud_controls.midi_play.pressed.emit()
 	var finish := Time.get_ticks_msec() + 2000
 	while Time.get_ticks_msec() < finish:
 		await process_frame

@@ -50,13 +50,13 @@ application restarts.
 
 - **Files:** starting folders for both MIDI selectors, WAV files, recordings,
   takes and exports; a default scene JSON preselected by **Import settings**.
-  An optional default xylophone MIDI file loads its score without playing it.
+  Each cloud's MIDI selection is saved with that cloud, not here.
   Leave paths blank to use the generated project's standard picker location.
 - **Startup import:** optionally import that scene JSON when Shen starts.
   This is **off by default**; choosing a file or saving preferences does not
   import it into the current session. Offline take JSON is not a scene JSON.
 - **Defaults:** UI scale, ocean/wind and WAV volume, mallet instrument and
-  volume, hail drop height, note-label visibility, percussion inclusion and
+  volume, manual drop height, note-label visibility and
   whether the instrument is enabled at startup. It starts disabled unless
   explicitly saved otherwise.
 - **Recording:** real-time/offline mode and offline export resolution/frame
@@ -82,10 +82,11 @@ Use **Save as default** in these locations:
 - **Island details** or **Island assets & materials:** terrain, population and
   gallery selections, including edited values not yet applied with Generate.
 - **Flight settings**, **Ripples**, and **Clouds:** their own configuration.
-  Clouds saves the current cloud objects, positions and lights.
-- **Xylophone:** enabled state, sound, volume, drop height, labels, percussion,
-  selected octave/note, selected MIDI file, looping, custom silence and hail source.
-  Save **Clouds** defaults too to restore the cloud objects used by that source.
+  Clouds saves all cloud objects, positions, lights and independent MIDI/hail
+  settings, including target, score, looping, silence, velocity override and
+  placement clearance.
+- **Xylophone:** enabled state, sound, volume, manual drop height, labels and
+  selected octave/note. MIDI belongs to the clouds targeting the instrument.
 - **Offline recording options:** recording mode, resolution and frame rate.
 
 Each button changes only that area's saved defaults. It does not import a scene
@@ -264,7 +265,7 @@ The dialog also offers:
   drops. The partial end octaves expose only A0-B0 and C8; the default is C4.
 - A **Sound** selector for sampled **Xylophone** or **Marimba**, with the selected
   instrument's recorded range displayed. Marimba offers a warmer bass option.
-- **Drop height** of 0.5-8 metres above the bars; default 4 metres, taking about
+- **Manual drop height** of 0.5-8 metres above the bars; default 4 metres, taking about
   0.9 seconds to reach a bar. Sound does **not** start when the button is clicked.
 - A separate **Instrument volume** slider, independent of WAV and ocean volume.
 - **Place ahead**, which moves the instrument to the current view and clears
@@ -317,28 +318,32 @@ an ordinary offline take.
 
 #### MIDI-choreographed impacts
 
-The **Choose MIDI...** button inside **Xylophone...** opens a filesystem picker
+The **Choose MIDI...** button inside **Clouds... > MIDI - hail** opens a filesystem picker
 for arbitrary local `.mid` / `.midi` scores, including files outside the Shen
 project. **No matching WAV is required.** This is separate from the main panel's
 older **MIDI notes + matching WAV** ocean-reactivity mode.
 
-1. Enable the instrument, choose **Xylophone** or **Marimba**, then **Choose MIDI...**.
-   The selected filename, playable-note count and skipped-note counts are shown.
-2. Set **Drop height** before playback in **Above bars** mode, or choose a cloud
-   as described below. By default, **Play MIDI** adds pre-roll so notes at time
-   zero have time to fall: approximately 0.35-1.3 seconds for above-bar drops,
-   or the actual cloud flight time. **Custom silence** replaces this preparation
-   delay as described below.
-3. Use **View all** or **View octave** to watch the performance. MIDI continues
+1. Enable the instrument in **Xylophone...** and choose its **Sound** and volume.
+2. In **Clouds...**, create/select a cloud and open **MIDI - hail**.
+   Choose its **Target instrument**, set **Placement drop clearance** and click
+   **Place above instrument**. Then **Choose MIDI...**. The filename, playable-note
+   count and skipped-note counts are shown. Loading never enables the instrument
+   or starts playback automatically.
+3. Use **View cloud + instrument** to watch the performance. MIDI continues
    while its dialog is closed; **Ctrl+U** restores the main controls.
-4. **Pause/Resume** freezes the score clock, airborne hail and ringing without
-   pausing the ocean. Preview pause also freezes the score, but resuming preview
-   does not override an independently paused score.
-5. **Stop**, **Clear hail**, or disabling/repositioning the instrument cancels
-   future launches and stops ringing. The main **Stop** also stops an active
-   score. Main-panel WAV **Play** takes over from MIDI instead of layering two
-   musical transports. Stop and Play MIDI restarts from the beginning using the
-   selected silence options.
+4. **Play MIDI**, **Pause/Resume** and **Stop** control only the selected cloud.
+   Pause freezes its score, hail and ringing without pausing other clouds,
+   manual drops or the ocean. Preview pause freezes all performers; resuming
+   preview does not override an independently paused cloud.
+5. Instrument **Clear hail**, disabling or repositioning stops every cloud
+   targeting that instrument. Main **Stop** and WAV **Play** stop all cloud
+   transports. Starting another cloud stops WAV music but preserves other clouds.
+   Stop and Play MIDI restarts that cloud's piece using its selected silence options.
+
+By default, **Play MIDI** adds pre-roll equal to the actual cloud flight time,
+so initial notes have time to fall. **Custom silence** replaces that preparation
+delay. MIDI requires a cloud; instrument buttons/clicks still provide independent
+manual test drops without a cloud.
 
 Enable **Ignore MIDI velocity** to play every MIDI note at full strike strength,
 using the **Instrument volume** slider for overall loudness. This overrides both
@@ -346,7 +351,7 @@ velocity-based sample selection and per-note gain; different pitches and camera
 distance can still affect perceived loudness. Uncheck it to restore the file's
 note dynamics. Manual drops still respond to impact speed. The option defaults
 off, can change during playback for subsequent impacts, and is remembered by
-the instrument's **Save as default** button.
+clouds' **Save as default** button. Each cloud can choose this independently.
 
 **Loop MIDI** repeats until Stop. Without custom silence, the original MIDI
 timeline (including edge rests) repeats continuously, with pre-roll only before
@@ -358,9 +363,10 @@ Enable **Custom silence (replace MIDI edge rests)** to set:
   The file's leading rest is removed, with no extra pre-roll. For short or zero
   delays, stones start already in flight at the appropriate height and velocity;
   they still make sound only on real contact.
-- **After ringing (s):** quiet time after all sampled mallet voices have finished.
+- **After this cloud's ringing (s):** interval after this cloud's sampled voices have finished.
   File trailing rests are removed; natural ringing is not cut off. MIDI note-offs
-  do not define the end of ringing.
+  do not define the end of ringing. Other clouds can still be sounding; their
+  voices do not delay this cloud's ending or next loop.
 
 Both delays accept 0-3600 seconds in 0.1-second steps. Interior note spacing and
 tempo changes are preserved; trimming considers playable notes after drum/range
@@ -384,10 +390,10 @@ malformed files and files over 64 MiB report explicit errors.
 All in-range note-ons become mallet strikes; General MIDI program changes,
 pedals and note-offs do not change the selected timbre or truncate natural
 decays. Notes outside MIDI 21-108 are skipped and counted, never clamped.
-Channel 10 percussion is skipped by default; enable **Drums** to interpret its
+Channel 10 percussion is skipped by default; enable **Include percussion as pitched notes** to interpret its
 notes as pitched mallet strikes. Filtering and trajectory height are locked
 while playing. Volume and label visibility can still be changed. Sound is also
-locked during custom-silence playback so its ring-out remains predictable.
+locked while any cloud targets the instrument so its ring-out remains predictable.
 
 The scheduler releases real rigid bodies early, using fixed-step gravity with
 no score-hail air damping. Chords fall together, including raised accidental
@@ -400,26 +406,29 @@ is not sample-accurate DAW synchronization.
 
 Spent score hail is removed 0.15 seconds after impact to keep longer scores
 bounded; manual hail keeps its existing lifetime. Before playback, a density
-check enforces the 192-live-stone budget, including overlapping loop passes.
-If a score is too dense, reduce Drop height, lower the source cloud, or use
+check reserves the shared 192-live-stone budget across clouds, including
+overlapping loop passes and existing manual hail.
+If a score is too dense, lower its cloud, stop another cloud, or use
 a lighter arrangement. Oversized scores are rejected explicitly,
 not silently thinned. Polyphony remains capped at 128 voices.
 
 For video, start **Real time recording** before **Play MIDI** to include the
-selected lead-in and impact audio. The MIDI path and playback choices can be
-saved as instrument defaults; physics events are not stored in scene JSON or
-offline takes. Live MIDI devices, playlists, seeking and ocean
+selected lead-in and impact audio. MIDI paths and playback choices are stored
+with clouds in scene JSON and **Clouds > Save as default**; live physics events
+and playback positions are not saved or resumed. Live MIDI devices, playlists, seeking and ocean
 emergence remain later work.
 
-#### Existing clouds as hail sources
+#### Independent cloud performers
 
-1. In **Clouds...**, create or restore a cloud.
-2. Enable **Xylophone...** and choose that cloud under **Hail source**.
-3. Use **Place cloud above bars** for a safe starting layout. This moves the
-   actual selected cloud, preserving its size, shape and lighting, and clears
-   existing hail. It uses at least 4 m of emission clearance.
-4. Choose MIDI and **Play MIDI**, or use manual notes/chords/clicks. **View all**
-   and **View octave** frame the source cloud along with the instrument.
+Each cloud owns a MIDI scheduler, target selection, placement clearance,
+percussion filtering, looping, silence and velocity override. Multiple clouds
+can play concurrently, including different MIDI files aimed at the same target.
+The current target is the existing 88-key mallet instrument; **Xylophone/Marimba**
+are two sounds of that one instrument, not separate target objects. Its sound,
+volume, geometry and manual testing controls remain instrument properties.
+The explicit target binding allows future instruments to supply their note
+range, trajectory validation and collision/audio implementation without moving
+MIDI playback back into them. **None** leaves a cloud decorative.
 
 Hail originates in the cloud volume and follows gravity-driven ballistic paths
 to the front portions of the bars, avoiding the raised accidental row. Initial
@@ -427,28 +436,35 @@ sideways/downward velocity aims the stones; there is no mid-air steering,
 teleporting after launch, or timer-triggered sound. MIDI velocity still controls
 sample dynamics independently of the trajectory.
 
-Cloud altitude determines flight time; **Drop height** is disabled in this mode.
+Cloud altitude determines flight time. **Placement drop clearance** (0.5-80 m,
+default 4 m) sets the emission clearance used by **Place above instrument**;
+changing it alone does not teleport the cloud. The helper moves the actual
+cloud while preserving its size, shape and lighting.
 Paths are checked against the bars before launch. Clouds too low, too distant,
 or requiring more than 6 seconds of flight report explicit errors; sideways
 launch speed is limited to 20 m/s. Lower clouds also reduce the number of stones
-simultaneously airborne. **Above bars** keeps the original behavior.
+simultaneously airborne.
 
 Looping, pauses and custom beginning/after-ringing silence work with clouds too.
 For short custom lead-ins, the initial stones are already partway along their
 cloud-to-bar trajectories; choose a sufficiently long beginning delay (or turn
 off custom silence) to see every initial launch leave the cloud.
 
-Cloud editing and source selection are locked during cloud MIDI playback.
-Direct geometry changes stop playback rather than silently losing timing;
-removing the source clears hail and explicitly resets the source to Above bars.
-Other clouds remain available for later selection; this phase uses one emitter
-at a time, not background random rainfall.
+Only the selected playing cloud's geometry and target selection are locked;
+you can create, configure and start another cloud while it plays. Direct source
+or target geometry changes stop the affected playback rather than silently
+losing timing. Removing a cloud clears only its hail, voices and transport.
+Pausing/stopping one cloud does not affect the others, and custom ending silence
+waits only for that cloud's own voices. The shared body and voice limits still apply.
 
-Save **Clouds > Save as default** for the objects and **Xylophone > Save as
-default** for the selected source. Sources have persistent identities, so
-renumbering clouds does not redirect a saved selection. Missing saved clouds
-produce a startup warning. Older scene files without identities gain them when
-loaded; save their cloud defaults to retain those identities across restarts.
+Save **Clouds > Save as default** for all performers and **Xylophone > Save as
+default** for sound/volume/manual instrument preferences. Clouds have persistent
+identities, so renumbering does not switch their MIDI settings. Missing score
+files produce explicit warnings and never start playback.
+Legacy instrument MIDI defaults migrate to their saved cloud, or to a new cloud
+when the old mode was **Above bars**; nothing auto-plays. Save cloud defaults to
+retain the migrated configuration. Older scene files without MIDI settings remain
+valid and produce idle decorative clouds until configured.
 Real-time recording includes cloud hail and impact audio; offline instrument
 replay, ocean emergence and melting remain future work.
 

@@ -4,7 +4,7 @@ const PreferencesFile = preload("res://preferences_file.gd")
 const SettingsFile = preload("res://settings_file.gd")
 const PATH_LABELS := {
 	"midi_directory": "MIDI folder", "audio_directory": "WAV folder",
-	"scene_file": "Default scene JSON", "score_file": "Default xylophone MIDI",
+	"scene_file": "Default scene JSON",
 	"output_directory": "Recording / export folder",
 }
 
@@ -59,9 +59,8 @@ func _ready() -> void:
 	_choice(defaults, "sound_bank", "Mallet instrument", ["Xylophone", "Marimba"])
 	_check(defaults, "instrument_enabled", "Enable instrument by default")
 	_number(defaults, "instrument_volume", "Mallet volume (0-1)", 0, 1, 0.01)
-	_number(defaults, "drop_height", "Hail drop height (m)", 0.5, 8, 0.5)
+	_number(defaults, "drop_height", "Manual instrument drop height (m)", 0.5, 8, 0.5)
 	_check(defaults, "note_labels", "Show instrument note labels")
-	_check(defaults, "include_percussion", "Include MIDI percussion as pitched mallet notes")
 	var recording := _tab(tabs, "Recording")
 	_choice(recording, "record_mode", "Default recording mode", ["Real time", "Offline"])
 	_choice(recording, "resolution", "Offline resolution", ["854 x 480", "1280 x 720", "1920 x 1080", "3840 x 2160", "7680 x 4320"])
@@ -190,7 +189,7 @@ func _picked(path: String) -> void:
 
 
 func _save() -> void:
-	if app.take_capture.active or app.offline_export.active or app.recorder.state != app.recorder.State.IDLE or app.xylophone.score.active:
+	if app.take_capture.active or app.offline_export.active or app.recorder.state != app.recorder.State.IDLE or app.get_node("Clouds").any_active():
 		message.text = "Stop recording, offline rendering and MIDI hail before applying general settings."
 		return
 	var data := _read()
@@ -236,7 +235,7 @@ func apply_defaults(restore_instrument: bool = true) -> String:
 			continue
 		var dialogs: Array = []
 		if key == "midi_directory":
-			dialogs = [app.midi_dialog, app.xylophone_controls.midi_dialog]
+			dialogs = [app.midi_dialog, app.cloud_controls.midi_dialog]
 		elif key == "audio_directory":
 			dialogs = [app.audio_dialog]
 		else:
@@ -275,35 +274,63 @@ func _apply_instrument_defaults() -> String:
 	app.xylophone.drop_height = values.drop_height
 	app.xylophone.set_volume(values.instrument_volume)
 	app.xylophone.set_note_labels_visible(values.note_labels)
-	app.xylophone.ignore_midi_velocity = values.ignore_midi_velocity
 	var controls = app.xylophone_controls
 	controls.sound.select(int(values.sound_bank))
 	controls.height.set_value_no_signal(values.drop_height)
 	controls.volume.set_value_no_signal(values.instrument_volume)
 	controls.show_labels.set_pressed_no_signal(values.note_labels)
-	var error: String = app.xylophone.score.set_percussion(values.include_percussion)
-	if not error.is_empty():
-		warnings.append(error)
-	error = app.xylophone.score.set_playback_options(values.midi_loop, values.custom_silence, values.silence_before, values.silence_after)
-	if not error.is_empty():
-		warnings.append(error)
-	controls.midi_drums.set_pressed_no_signal(app.xylophone.score.include_percussion)
-	if not values.score_file.is_empty() and values.score_file != app.xylophone.score.path:
-		error = app.xylophone.score.load_file(values.score_file)
-		if not error.is_empty():
-			warnings.append("Default MIDI score: " + error)
-	error = app.xylophone.set_enabled(values.instrument_enabled)
+	var error: String = app.xylophone.set_enabled(values.instrument_enabled)
 	if not error.is_empty():
 		warnings.append("Default instrument: " + error)
-	error = app.xylophone.restore_cloud_source(values.hail_cloud)
+	error = _migrate_cloud_midi()
 	if not error.is_empty():
-		warnings.append("Default hail source: " + error)
+		warnings.append("Default cloud MIDI: " + error)
 	controls.enabled.set_pressed_no_signal(app.xylophone.enabled)
 	controls.octaves.select(int(values.octave))
 	controls._fill_notes()
 	controls.notes.select(controls.notes.get_item_index(int(values.note) - app.xylophone.FIRST_NOTE))
 	controls.update_controls()
+	var cloud_errors: String = app.get_node("Clouds").take_restore_errors()
+	if not cloud_errors.is_empty():
+		warnings.append(cloud_errors)
 	return "\n".join(warnings)
+
+
+func _migrate_cloud_midi() -> String:
+	if values.score_file.is_empty() and values.hail_cloud.is_empty():
+		return ""
+	var manager = app.get_node("Clouds")
+	var selected := -1
+	for index in manager.configurations.size():
+		if manager.configurations[index].id == values.hail_cloud:
+			selected = index
+			break
+	if selected < 0 and not values.hail_cloud.is_empty():
+		return "Saved hail cloud unavailable. Restore its Clouds defaults or choose another cloud."
+	var created := selected < 0
+	if created:
+		selected = manager.create_cloud()
+		if selected < 0:
+			return "Cannot migrate MIDI defaults: cloud limit reached."
+	var score = manager.emitters[selected]
+	var error := ""
+	if score.get_meta("legacy_midi"):
+		error = score.apply_settings({
+			"target": "xylophone", "file": values.score_file, "include_percussion": values.include_percussion,
+			"loop": values.midi_loop, "custom_silence": values.custom_silence,
+			"silence_before": values.silence_before, "silence_after": values.silence_after,
+			"ignore_velocity": values.ignore_midi_velocity, "drop_height": values.drop_height,
+		})
+		score.set_meta("legacy_midi", false)
+		if created and app.xylophone.enabled:
+			var placement_error: String = score.place_above_target()
+			if not placement_error.is_empty():
+				error += ("\n" if not error.is_empty() else "") + placement_error
+		menu_defaults.clouds = manager.settings_snapshot()
+	for key in ["score_file", "hail_cloud", "include_percussion", "midi_loop", "custom_silence", "silence_before", "silence_after", "ignore_midi_velocity"]:
+		values[key] = PreferencesFile.DEFAULTS[key]
+	app.cloud_controls._select(selected)
+	return error
 
 
 func install_default_buttons() -> void:
@@ -368,12 +395,7 @@ func save_menu(scope: String, button: Button) -> void:
 		data.merge({
 			"sound_bank": app.xylophone.sound_bank, "instrument_volume": app.xylophone.volume,
 			"drop_height": app.xylophone.drop_height, "note_labels": app.xylophone.note_labels_visible,
-			"instrument_enabled": app.xylophone.enabled, "score_file": app.xylophone.score.path,
-			"include_percussion": app.xylophone.score.include_percussion,
-			"midi_loop": app.xylophone.score.loop_enabled, "custom_silence": app.xylophone.score.custom_silence,
-			"silence_before": app.xylophone.score.silence_before, "silence_after": app.xylophone.score.silence_after,
-			"hail_cloud": app.xylophone.cloud_source_id(),
-			"ignore_midi_velocity": app.xylophone.ignore_midi_velocity,
+			"instrument_enabled": app.xylophone.enabled,
 			"octave": app.xylophone_controls.octaves.get_selected_id(),
 			"note": app.xylophone_controls.notes.get_selected_id() + app.xylophone.FIRST_NOTE,
 		}, true)
@@ -407,9 +429,11 @@ func save_menu(scope: String, button: Button) -> void:
 	button.text = "Saved as default" if error.is_empty() else "Save failed"
 	button.tooltip_text = "Saved for the next application launch." if error.is_empty() else error
 	app.status.text = "%s defaults saved for the next launch." % scope.capitalize() if error.is_empty() else "Cannot save defaults: " + error
+	var button_ref: WeakRef = weakref(button)
 	get_tree().create_timer(2.0).timeout.connect(func():
-		if is_instance_valid(button):
-			button.text = "Save as default"
+		var saved_button: Button = button_ref.get_ref()
+		if saved_button != null:
+			saved_button.text = "Save as default"
 	)
 
 

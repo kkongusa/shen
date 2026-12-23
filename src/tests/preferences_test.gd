@@ -57,7 +57,7 @@ func _run() -> void:
 	settings.dialog.confirmed.emit()
 	await process_frame
 	check(not settings.dialog.visible and model.load_preferences(config_path).values == data, "Save and apply atomically persists the whole form")
-	check(scene.midi_dialog.current_dir == data.midi_directory and scene.xylophone_controls.midi_dialog.current_dir == data.midi_directory, "both MIDI pickers use the configured folder")
+	check(scene.midi_dialog.current_dir == data.midi_directory and scene.cloud_controls.midi_dialog.current_dir == data.midi_directory, "both MIDI pickers use the configured folder")
 	check(scene.audio_dialog.current_dir == folder and scene.import_settings_dialog.current_path == json_path, "WAV and scene import pickers use their configured defaults")
 	check(scene.record_dialog.current_dir == folder and scene.record_dialog.current_file == "ocean.mp4" and scene.take_save_dialog.current_file == "ocean-take.json", "output paths apply without losing suggested save filenames")
 	check(is_equal_approx(root.content_scale_factor, 1.1) and is_equal_approx(scene.ambient_volume_slider.value, 0.23), "UI and audio defaults apply immediately")
@@ -88,10 +88,11 @@ func _run() -> void:
 	check(settings.dialog.visible and settings.message.text.contains("Folder not found") and model.load_preferences(config_path).values == data, "invalid paths leave the saved configuration and live session unchanged")
 	settings._fill(data)
 	await process_frame
-	scene.xylophone.score.active = true
+	scene.cloud_controls._create()
+	scene.cloud_controls.emitter().active = true
 	settings.dialog.confirmed.emit()
 	check(settings.message.text.contains("Stop recording") and model.load_preferences(config_path).values == data, "preferences cannot change an active MIDI trajectory")
-	scene.xylophone.score.active = false
+	scene.cloud_controls.emitter().active = false
 	settings._fill(PreferencesFile.DEFAULTS)
 	await process_frame
 	settings.dialog.confirmed.emit()

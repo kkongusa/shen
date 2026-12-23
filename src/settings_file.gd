@@ -270,6 +270,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 				if not cloud.id is String or cloud.id.is_empty() or cloud.id.length() > 64 or "\n" in cloud.id or "\r" in cloud.id or cloud_ids.has(cloud.id):
 					return "Invalid or duplicate cloud identity."
 				cloud_ids[cloud.id] = true
+			if cloud.has("midi"):
+				error = Clouds.MidiHail.validate_settings(cloud.midi)
+				if not error.is_empty():
+					return error
 			error = _check_numbers(cloud, Clouds.NUMBER_RANGES)
 			if not error.is_empty():
 				return "Cloud " + error
@@ -385,4 +389,5 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	camera.fov = data.camera.fov
 	camera._velocity = data.camera.velocity
 	app.ocean._camera_fov[0] = camera.fov
-	return ""
+	var cloud_errors: String = app.get_node("Clouds").take_restore_errors()
+	return "Scene restored, but some cloud MIDI files could not load:\n" + cloud_errors if not cloud_errors.is_empty() else ""

@@ -87,6 +87,8 @@ func save_frame(title: String) -> void:
 
 
 func check_velocity_override(instrument: Node, controls: Node) -> void:
+	controls._create()
+	var emitter: Node = controls.emitter()
 	for bank in 2:
 		instrument.sound_bank = bank
 		for ignore in [false, true]:
@@ -96,7 +98,8 @@ func check_velocity_override(instrument: Node, controls: Node) -> void:
 			for velocity in [32, 110]:
 				instrument.clear_hail()
 				impacts.clear()
-				instrument._spawn_hail(60 - instrument.FIRST_NOTE, 0.5, velocity)
+				var stone: RigidBody3D = instrument._spawn_hail(60 - instrument.FIRST_NOTE, 0.5, velocity)
+				stone.set_meta("emitter", emitter)
 				await wait_hits(1)
 				check(impacts.size() == 1, "velocity override waits for a real collision")
 				var voice: AudioStreamPlayer3D = instrument.voices[(instrument.next_voice - 1 + instrument.VOICES) % instrument.VOICES]
@@ -111,6 +114,7 @@ func check_velocity_override(instrument: Node, controls: Node) -> void:
 	controls.ignore_velocity.button_pressed = false
 	instrument.clear_hail()
 	impacts.clear()
+	controls._delete()
 
 
 func _run() -> void:
@@ -243,7 +247,7 @@ func _run() -> void:
 		print("Sampled edge note ", sound_case[1], " bank ", sound_case[0], ": peak ", peak(audio), ", pitch/neighbor ", correct / maxf(neighbor, 0.000001))
 		check(peak(audio) > 0.0001 and correct > neighbor * 3.0, "collision audio plays the correct extended-range pitch for bank %d MIDI %d" % [sound_case[0], sound_case[1]])
 	await check_bank_loudness(instrument, capture)
-	await check_velocity_override(instrument, controls)
+	await check_velocity_override(instrument, scene.cloud_controls)
 	instrument.sound_bank = 0
 	controls.sound.select(0)
 	instrument.clear_hail()

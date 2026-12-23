@@ -91,13 +91,13 @@ func wait_ring_end(score: Node) -> void:
 
 func test_loops(scene: Node, capture: AudioEffectCapture) -> void:
 	var instrument = scene.xylophone
-	var controls = scene.xylophone_controls
-	var score = instrument.score
+	var controls = scene.cloud_controls
+	var score = controls.emitter()
 	var completed: Array[float] = []
 	var on_finished := func(): completed.append(score.clock)
 	score.finished.connect(on_finished)
-	controls.sound.select(0)
-	controls.sound.item_selected.emit(0)
+	scene.xylophone_controls.sound.select(0)
+	scene.xylophone_controls.sound.item_selected.emit(0)
 	var padded := event(0, [153, 60, 90])
 	padded.append_array(event(240, [144, 12, 100]))
 	padded.append_array(event(240, [96, 100]))
@@ -114,7 +114,7 @@ func test_loops(scene: Node, capture: AudioEffectCapture) -> void:
 	impacts.clear()
 	capture.clear_buffer()
 	controls.midi_play.pressed.emit()
-	check(is_zero_approx(score.clock) and controls.sound.disabled and not controls.midi_before.editable, "custom timing starts at Play without hidden pre-roll and locks timing/timbre edits")
+	check(is_zero_approx(score.clock) and scene.xylophone_controls.sound.disabled and not controls.midi_before.editable, "custom timing starts at Play without hidden pre-roll and locks timing/timbre edits")
 	check(not score.set_playback_options(true, false, 0, 0).is_empty(), "active playback cannot silently change its loop plan")
 	await ticks(5)
 	check(impacts.is_empty(), "the custom leading interval is silent")
@@ -170,12 +170,14 @@ func test_loops(scene: Node, capture: AudioEffectCapture) -> void:
 	check(completed.size() == 1, "loops and manual Stop do not signal a completed piece")
 	check(score.set_playback_options(false, true, 0, 0).is_empty(), "configure zero-delay one-shot playback")
 	for height in [0.5, 8.0]:
-		instrument.drop_height = height
+		score.drop_height = height
+		check(score.place_above_target().is_empty(), "place the cloud at the chosen emission clearance")
 		impacts.clear()
 		check(score.play().is_empty(), "custom-zero playback starts at drop height %.1f" % height)
 		await wait_finished(score)
 		check_timing(score, 1)
-	instrument.drop_height = 4.0
+	score.drop_height = 4.0
+	check(score.place_above_target().is_empty(), "restore normal cloud placement")
 	var completed_pieces := completed.size()
 	check(not score.set_playback_options(false, true, -0.1, 0).is_empty(), "negative silence durations fail explicitly")
 	check(score.set_playback_options(true, false, 0, 0).is_empty() and score.play().contains("duration"), "a zero-duration untrimmed loop is rejected instead of hanging")
@@ -201,8 +203,9 @@ func test_loops(scene: Node, capture: AudioEffectCapture) -> void:
 	await ticks(2)
 	if not instrument.hail.is_empty():
 		var stone: RigidBody3D = instrument.hail[0]
-		stone.global_position.x = instrument.bars[96 - instrument.FIRST_NOTE].global_position.x
-		stone.global_position.z = instrument.bars[96 - instrument.FIRST_NOTE].global_position.z
+		stone.global_position = instrument.bars[96 - instrument.FIRST_NOTE].global_position + Vector3(0, instrument.HAIL_RADIUS + 0.12, 0)
+		stone.linear_velocity = Vector3.DOWN * 4.0
+		stone.set_meta("incoming_speed", 4.0)
 	await wait_finished(score)
 	await process_frame
 	check(score.status.contains("different bar") and completed.size() == completed_pieces, "wrong-bar errors do not emit natural completion")
@@ -211,51 +214,22 @@ func test_loops(scene: Node, capture: AudioEffectCapture) -> void:
 
 func test_clouds(scene: Node, capture: AudioEffectCapture) -> void:
 	var instrument = scene.xylophone
-	var controls = scene.xylophone_controls
 	var clouds = scene.get_node("Clouds")
 	var editor = scene.cloud_controls
-	var score = instrument.score
-	editor._create()
-	editor._create()
-	controls.source.select(2)
-	controls.source.item_selected.emit(2)
-	var chosen: Node3D = clouds.objects[1]
-	var saved_id: String = instrument.cloud_source_id()
-	editor._select(0)
-	editor._delete()
-	check(instrument.source_cloud == chosen and controls.source.selected == 1, "deleting an earlier cloud preserves the chosen source object rather than silently switching clouds")
-	check(instrument.set_cloud_source(-1).is_empty() and instrument.restore_cloud_source(saved_id).is_empty() and instrument.source_cloud == chosen, "saved source identities survive cloud list renumbering")
+	var score = editor.emitter()
+	var chosen: Node3D = score.cloud
 	var original: Dictionary = clouds.settings_snapshot()[0].duplicate(true)
-	controls.place_cloud.pressed.emit()
+	editor.place_target.pressed.emit()
 	var fitted: Vector3 = chosen.global_position
 	for field in ["size", "density", "seed", "light_color", "light_energy", "light_range"]:
 		check(clouds.configurations[0][field] == original[field], "placing the actual cloud preserves " + field)
 	var all: Array[int] = []
 	for index in instrument.NOTE_COUNT:
 		all.append(index)
-	var plan: Dictionary = instrument.plan_hail(all, 1.0 / Engine.physics_ticks_per_second, 9.8)
+	var plan: Dictionary = instrument.plan_hail(all, 1.0 / Engine.physics_ticks_per_second, 9.8, chosen)
 	check(not plan.has("error"), "the cloud placement helper provides safe trajectories to all 88 bars: " + str(plan.get("error", "")))
 	if plan.has("error"):
-		instrument.set_cloud_source(-1)
-		editor.apply_settings([])
 		return
-	var manual: Array[int] = []
-	var on_strike := func(_index, note, _speed): manual.append(note)
-	instrument.struck.connect(on_strike)
-	var manual_indices: Array[int] = [0, 39, 40, 87]
-	check(instrument.drop(manual_indices).is_empty(), "manual hail can launch from the same existing cloud")
-	for stone in instrument.hail:
-		var local: Vector3 = chosen.to_local(stone.global_position)
-		var size: Vector3 = chosen.get_node("Volume").mesh.size
-		check(absf(local.x) <= size.x * 0.5 and absf(local.z) <= size.z * 0.5 and absf(local.y + size.y * 0.12) < 0.001, "hail originates inside the actual cloud volume")
-	var deadline := Time.get_ticks_msec() + 5000
-	while manual.size() < 4 and Time.get_ticks_msec() < deadline:
-		await physics_frame
-	for note in [21, 60, 61, 108]:
-		check(manual.count(note) == 1, "manual cloud hail physically strikes intended MIDI note %d once" % note)
-	instrument.clear_hail()
-	instrument.struck.disconnect(on_strike)
-
 	var chord := PackedByteArray()
 	for note in range(21, 109):
 		chord.append_array(event(0, [144, note, 100]))
@@ -264,7 +238,12 @@ func test_clouds(scene: Node, capture: AudioEffectCapture) -> void:
 	impacts.clear()
 	capture.clear_buffer()
 	check(score.play().is_empty(), "the cloud can choreograph an 88-note chord")
-	check(editor.create_button.disabled and not editor.position_inputs[0].editable and controls.source.disabled, "cloud geometry and source selection lock during cloud MIDI")
+	check(not editor.create_button.disabled and not editor.position_inputs[0].editable and editor.midi_target.disabled, "the playing cloud's geometry locks without preventing new performers")
+	await ticks(1)
+	for stone in instrument.hail:
+		var local: Vector3 = chosen.to_local(stone.global_position)
+		var size: Vector3 = chosen.get_node("Volume").mesh.size
+		check(absf(local.x) <= size.x * 0.5 and absf(local.z) <= size.z * 0.5 and absf(local.y) <= size.y * 0.5, "MIDI hail starts inside its cloud's volume")
 	await ticks(3)
 	var before: Array = clouds.settings_snapshot()
 	editor._place()
@@ -277,7 +256,7 @@ func test_clouds(scene: Node, capture: AudioEffectCapture) -> void:
 	score.set_paused(false)
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty():
-		instrument.focus_camera()
+		instrument.focus_camera(-1, chosen)
 		await ticks(35)
 		await RenderingServer.frame_post_draw
 		check(root.get_texture().get_image().save_png(args[0].path_join("cloud-hail-in-flight.png")) == OK, "capture real airborne cloud hail")
@@ -330,22 +309,23 @@ func test_clouds(scene: Node, capture: AudioEffectCapture) -> void:
 	score.stop()
 
 	if not args.is_empty():
-		instrument.focus_camera()
-		controls.dialog.hide()
+		instrument.focus_camera(-1, chosen)
+		editor.dialog.hide()
 		await process_frame
 		await RenderingServer.frame_post_draw
 		check(root.get_texture().get_image().save_png(args[0].path_join("cloud-instrument.png")) == OK, "capture the actual cloud and instrument together")
-		controls.pressed.emit()
+		editor.pressed.emit()
+		editor.tabs.current_tab = 1
 		await process_frame
 		await RenderingServer.frame_post_draw
 		check(root.get_texture().get_image().save_png(args[0].path_join("cloud-instrument-controls.png")) == OK, "capture cloud source controls")
-		controls.dialog.hide()
+		editor.dialog.hide()
 		await process_frame
 
 	var location: Vector3 = chosen.global_position
 	clouds.move_cloud(0, fitted - instrument.global_basis.z * 20.0)
 	var unsafe_indices: Array[int] = [98 - instrument.FIRST_NOTE]
-	var unsafe: Dictionary = instrument.plan_hail(unsafe_indices, 1.0 / Engine.physics_ticks_per_second, 9.8)
+	var unsafe: Dictionary = instrument.plan_hail(unsafe_indices, 1.0 / Engine.physics_ticks_per_second, 9.8, chosen)
 	check(str(unsafe.get("error", "")).contains("crosses"), "a ballistic path blocked by a raised neighboring bar is rejected before hail is launched")
 	clouds.move_cloud(0, Vector3(location.x, instrument.global_position.y, location.z))
 	check(not score.play().is_empty() and not score.active, "a cloud below the strike region fails before launching hail")
@@ -354,11 +334,90 @@ func test_clouds(scene: Node, capture: AudioEffectCapture) -> void:
 	clouds.move_cloud(0, location + Vector3.UP * 1000)
 	check(score.play().contains("6 seconds") and not score.active, "cloud flight cannot exceed the physical stone lifetime")
 	clouds.move_cloud(0, location)
-	check(score.play().is_empty(), "restart before removing the source cloud")
+
+
+func test_concurrent_clouds(scene: Node) -> void:
+	var clouds = scene.get_node("Clouds")
+	var editor = scene.cloud_controls
+	var instrument = scene.xylophone
+	var first = editor.emitter()
+	var phrase := event(0, [144, 96, 32])
+	phrase.append_array(event(480, [108, 110]))
+	phrase.append_array(event(480, [255, 47, 0]))
+	var path := write_midi("independent performers.mid", [phrase])
+	check(first.load_file(path).is_empty() and first.set_playback_options(true, false, 0, 0).is_empty(), "configure the first cloud's independent loop")
+	first.ignore_velocity = false
+	editor._create()
+	var second = editor.emitter()
+	second.ignore_velocity = true
+	check(second.load_file(path).is_empty() and second.place_above_target().is_empty() and second.set_playback_options(true, false, 0, 0).is_empty(), "configure a second cloud targeting the same instrument")
+	var first_hits: Array[float] = []
+	var second_hits: Array[float] = []
+	first.impact.connect(func(_expected, actual, _note, _velocity): first_hits.append(actual))
+	second.impact.connect(func(_expected, actual, _note, _velocity): second_hits.append(actual))
+	editor._select(0)
+	editor.midi_play.pressed.emit()
+	editor._select(1)
+	var crowded := PackedByteArray()
+	for index in 191:
+		crowded.append_array(event(0, [144, 96, 100]))
+	crowded.append_array(event(4800, [255, 47, 0]))
+	check(second.load_file(write_midi("shared budget.mid", [crowded])).is_empty() and second.play().contains("shared") and first.active and not second.active, "preflight reserves the shared body budget across concurrent clouds without stopping the first")
+	check(second.load_file(path).is_empty(), "restore the second cloud's ordinary phrase")
+	editor.midi_play.pressed.emit()
+	check(first.active and second.active, "starting another cloud does not stop the first")
+	var manual_burst: Array[int] = []
+	for index in 191:
+		manual_burst.append(0)
+	check(instrument.drop(manual_burst).contains("limit") and first.active and second.active, "manual drops respect active clouds' reserved body budget instead of disrupting their future notes")
+	await ticks(8)
+	var first_stone: RigidBody3D
+	var second_stone: RigidBody3D
+	for stone in instrument.hail:
+		if clouds.MidiHail.owner_of(stone) == first:
+			first_stone = stone
+		elif clouds.MidiHail.owner_of(stone) == second:
+			second_stone = stone
+	check(is_instance_valid(first_stone) and is_instance_valid(second_stone), "concurrent clouds own separate real hail bodies")
+	if not is_instance_valid(first_stone) or not is_instance_valid(second_stone):
+		clouds.stop_all()
+		return
+	first.set_paused(true)
+	check(not instrument.paused and not second_stone.freeze, "per-cloud pause does not globally pause the instrument")
+	var position := first_stone.global_position
+	var second_clock: float = second.clock
+	var age: float = first_stone.get_meta("age")
+	await ticks(100)
+	check(first_stone.freeze and first_stone.global_position.is_equal_approx(position) and first_stone.get_meta("age") == age and second.clock > second_clock and not second_hits.is_empty() and first_hits.is_empty(), "pausing one cloud freezes only its clock, hail and lifetime while another continues to sound")
+	first.set_paused(false)
+	await ticks(125)
+	check(not first_hits.is_empty() and second_hits.size() >= 3, "both clouds deliver real impacts independently after resuming: first=%s (%s), second=%s (%s)" % [first_hits, first.status, second_hits, second.status])
+	first.stop()
+	var before := second_hits.size()
+	check(second.active, "stopping one cloud leaves the other playing")
+	for stone in instrument.hail:
+		check(clouds.MidiHail.owner_of(stone) != first, "stop clears only the stopped cloud's hail")
+	await ticks(65)
+	check(second_hits.size() > before, "the other cloud keeps sounding after the first stops")
+	var one := event(0, [144, 108, 100])
+	one.append_array(event(0, [255, 47, 0]))
+	check(first.load_file(write_midi("isolated ringout.mid", [one])).is_empty() and first.set_playback_options(false, true, 0, 0.2).is_empty() and first.play().is_empty(), "start a short custom piece beside a continuously sounding cloud")
+	await wait_finished(first)
+	check(first.status.begins_with("Finished") and second.active, "one cloud's ring-out and ending gap finish without waiting for another cloud's voices")
 	clouds.delete_cloud(0)
-	check(not score.active and instrument.source_cloud == null and instrument.hail.is_empty() and scene.status.text.contains("removed"), "removing the actual source stops MIDI, clears hail and explicitly reports its reset")
-	check(clouds.objects.is_empty() and controls.source.item_count == 1, "removed clouds disappear from the source picker")
-	check(not instrument.set_cloud_source(0).is_empty(), "unavailable saved cloud selections report an error")
+	check(clouds.emitters[0] == second and second.active, "deleting an earlier cloud preserves the remaining performer's identity and playback")
+	editor._select(0)
+	var saved: Dictionary = second.settings_snapshot()
+	second.stop()
+	check(second.settings_snapshot() == saved and second.ignore_velocity, "stopping preserves each cloud's independent MIDI options")
+	check(second.set_playback_options(false, true, 0, 0.2).is_empty() and second.play().is_empty(), "custom ending can run on a remaining cloud")
+	await wait_finished(second)
+	check(second.status.begins_with("Finished") and second.clock >= second.ring_end + 0.2 - second.step, "custom ring-out belongs to the cloud rather than the whole instrument")
+	check(second.set_target("").is_empty() and second.play().contains("target instrument") and second.set_target("xylophone").is_empty(), "a decorative cloud cannot play until it has an explicit supported target")
+	check(second.set_playback_options(true, false, 0, 0).is_empty() and second.play().is_empty(), "restart before deleting an active emitter")
+	clouds.delete_cloud(0)
+	check(instrument.hail.is_empty() and clouds.emitters.is_empty(), "deleting an active cloud removes its transport, stones and voices")
+	await process_frame
 
 
 func _run() -> void:
@@ -402,8 +461,10 @@ func _run() -> void:
 	root.add_child(scene)
 	await process_frame
 	var instrument = scene.xylophone
-	var controls = scene.xylophone_controls
-	var score = instrument.score
+	var mallet = scene.xylophone_controls
+	var controls = scene.cloud_controls
+	controls._create()
+	var score = controls.emitter()
 	scene._load_audio(path)
 	check(scene.audio_path.is_empty() and scene.music.stream == null, "the score fixture has no matching WAV")
 	controls.pressed.emit()
@@ -418,10 +479,11 @@ func _run() -> void:
 	controls.midi_dialog.confirmed.emit()
 	controls.midi_dialog.hide()
 	check(score.path == path and score.notes.size() == 7 and score.skipped_drums == 1 and score.skipped_range == 2, "external .midi selection reports filtered percussion and out-of-range notes")
-	check(not controls.enabled.button_pressed and controls.midi_play.disabled, "loading a score does not secretly enable the instrument")
-	controls.enabled.button_pressed = true
-	controls.sound.select(1)
-	controls.sound.item_selected.emit(1)
+	check(not mallet.enabled.button_pressed and controls.midi_play.disabled, "loading a score does not secretly enable the instrument")
+	mallet.enabled.button_pressed = true
+	check(score.place_above_target().is_empty(), "place the MIDI performer above its enabled target")
+	mallet.sound.select(1)
+	mallet.sound.item_selected.emit(1)
 	instrument.focus_camera(60 - 21)
 	controls.dialog.hide()
 	scene.get_node("Controls/Panel").hide()
@@ -433,7 +495,7 @@ func _run() -> void:
 	controls.midi_play.pressed.emit()
 	check(score.active and score.clock < 0 and not scene.music.playing, "MIDI starts with lookahead pre-roll and needs no matching WAV")
 	check(not score.set_percussion(true).is_empty() and not score.include_percussion, "playback cannot silently change its note filter mid-score")
-	check(controls.drop_button.disabled and not controls.height.editable, "manual drops and trajectory edits are locked while the score runs")
+	check(not mallet.drop_button.disabled and mallet.height.editable and not controls.drop_height.editable, "manual instrument controls stay available while the cloud locks its own trajectory settings")
 	await ticks(5)
 	check(not instrument.hail.is_empty() and instrument.hail[0] is RigidBody3D, "MIDI notes launch real gravity-driven rigid bodies")
 	var deadline := Time.get_ticks_msec() + 5000
@@ -471,11 +533,11 @@ func _run() -> void:
 	var stopped_clock: float = score.clock
 	var position: Vector3 = instrument.hail[0].global_position
 	await ticks(20)
-	check(score.paused and instrument.paused and score.clock == stopped_clock and instrument.hail[0].global_position.is_equal_approx(position), "score pause freezes both the transport and airborne hail")
+	check(score.paused and not instrument.paused and score.clock == stopped_clock and instrument.hail[0].global_position.is_equal_approx(position), "cloud pause freezes its transport and hail without pausing the instrument")
 	scene.preview_pause.pressed.emit()
 	await ticks(3)
 	scene.preview_pause.pressed.emit()
-	check(score.paused and instrument.paused and instrument.hail[0].global_position.is_equal_approx(position), "preview resume does not override an independently paused MIDI score")
+	check(score.paused and not instrument.paused and instrument.hail[0].global_position.is_equal_approx(position), "preview resume does not override an independently paused MIDI score")
 	controls.midi_pause.pressed.emit()
 	await wait_finished(score)
 	check_timing(score, 7)
@@ -485,16 +547,18 @@ func _run() -> void:
 	var single_path := write_midi("single.mid", [single])
 	check(score.load_file(single_path).is_empty(), "another arbitrary score can be loaded after playback")
 	for height in [0.5, 8.0]:
-		instrument.drop_height = height
+		score.drop_height = height
+		check(score.place_above_target().is_empty(), "place the cloud at the chosen emission clearance")
 		impacts.clear()
 		check(score.play().is_empty(), "score starts at drop height %.1f" % height)
 		await wait_finished(score)
 		check_timing(score, 1)
-	instrument.drop_height = 4.0
+	score.drop_height = 4.0
+	check(score.place_above_target().is_empty(), "restore normal cloud placement")
 	impacts.clear()
 	check(score.play().is_empty(), "score restarts")
 	await ticks(5)
-	controls.clear_button.pressed.emit()
+	mallet.clear_button.pressed.emit()
 	check(not score.active and instrument.hail.is_empty(), "Clear hail stops future MIDI launches and all ringing")
 	await ticks(70)
 	check(impacts.is_empty(), "stopped MIDI produces no delayed notes")
@@ -509,9 +573,9 @@ func _run() -> void:
 	scene._stop()
 	check(score.play().is_empty(), "score restarts before disabling")
 	await ticks(3)
-	controls.enabled.button_pressed = false
+	mallet.enabled.button_pressed = false
 	check(not score.active and instrument.hail.is_empty(), "disabling the instrument cancels the MIDI transport")
-	controls.enabled.button_pressed = true
+	mallet.enabled.button_pressed = true
 
 	impacts.clear()
 	check(score.play().is_empty(), "score starts before a physical miss")
@@ -532,6 +596,7 @@ func _run() -> void:
 	check(score.notes.size() == 8 and score.skipped_drums == 0, "the percussion option includes channel 10 explicitly")
 	controls._load_midi(directory.path_join("missing.mid"))
 	check(score.path.is_empty() and controls.midi_play.disabled and scene.status.text.contains("not found"), "invalid selection clears the old score and displays an actionable error")
+	await test_concurrent_clouds(scene)
 	AudioServer.remove_bus_effect(bus, 1)
 	scene.queue_free()
 	await process_frame
