@@ -125,6 +125,24 @@ func apply_at(time: float, scene: Node) -> String:
 	var a: Dictionary = frames[target]
 	var b: Dictionary = frames[mini(target + 1, frames.size() - 1)]
 	var weight := 0.0 if a == b else clampf((time - float(a.time)) / (float(b.time) - float(a.time)), 0.0, 1.0)
+	if a.has("instruments") and b.has("instruments"):
+		for item in b.instruments:
+			var receiver = scene.get_node("Instruments").get_instrument(item.id)
+			if receiver == null or not receiver.emergence.is_active() or item.get("emergence", {}).get("state") != receiver.emergence.state:
+				continue
+			var previous: Dictionary = {}
+			for candidate in a.instruments:
+				if candidate.id == item.id:
+					previous = candidate
+					break
+			if previous.is_empty():
+				continue
+			var position := Vector3(item.position[0], item.position[1], item.position[2])
+			var start := Vector3(previous.position[0], previous.position[1], previous.position[2])
+			receiver.global_position = start.lerp(position, weight)
+			receiver.emergence.effects_time = lerpf(previous.emergence.effects_time, item.emergence.effects_time, weight)
+			receiver.emergence.activity = lerpf(previous.emergence.activity, item.emergence.activity, weight)
+			receiver.emergence._update_effects()
 	var next_positions := {}
 	for item in b.hail:
 		next_positions[item[0]] = Vector3(item[1], item[2], item[3])

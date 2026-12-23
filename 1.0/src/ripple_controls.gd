@@ -13,15 +13,21 @@ extends Button
 @onready var radius: SpinBox = $Options/Layout/Radius/Value
 @onready var normal: SpinBox = $Options/Layout/Normal/Value
 @onready var location: Label = $Options/Layout/Location
+@onready var activity: Label = $Options/Layout/Activity
 
 
 func _ready() -> void:
 	pressed.connect(func(): dialog.popup_centered())
+	dialog.about_to_popup.connect(update_controls)
+	ripples.enabled_changed.connect(update_controls)
 	enabled.toggled.connect(_toggle)
 	automatic.toggled.connect(func(value): ripples.auto_drop = value)
 	drop_button.pressed.connect(_drop)
 	place_button.pressed.connect(_place)
-	clear_button.pressed.connect(func(): ripples.clear())
+	clear_button.pressed.connect(func():
+		ripples.clear()
+		app.status.text = "All ripples cleared."
+		_update_activity())
 	strength.value_changed.connect(func(value): ripples.strength = value)
 	radius.value_changed.connect(func(value): ripples.radius = value)
 	normal.value_changed.connect(func(value): ripples.set_normal_strength(value))
@@ -50,8 +56,20 @@ func _place() -> void:
 	update_controls()
 
 
+func _process(_delta: float) -> void:
+	if dialog.visible:
+		_update_activity()
+
+
+func _update_activity() -> void:
+	activity.text = "Active ripple tiles: %d / %d" % [ripples.simulation.tiles.size() if ripples.enabled else 0, ripples.RippleSim.MAX_TILES]
+	if ripples.enabled and ripples.simulation.capacity_limited:
+		activity.text += "\nAt capacity: existing waves continue; new spreading is limited."
+
+
 func update_controls() -> void:
 	var capture_active: bool = take_capture.active
+	enabled.set_pressed_no_signal(ripples.enabled)
 	enabled.disabled = capture_active
 	automatic.disabled = capture_active or not ripples.enabled
 	place_button.disabled = capture_active or not ripples.enabled
@@ -61,6 +79,7 @@ func update_controls() -> void:
 	normal.editable = not capture_active and ripples.enabled
 	drop_button.disabled = not ripples.enabled or app.preview_paused
 	location.text = "Drop position: %.1f, %.1f" % [ripples.center.x, ripples.center.y]
+	_update_activity()
 
 
 func settings_snapshot() -> Dictionary:

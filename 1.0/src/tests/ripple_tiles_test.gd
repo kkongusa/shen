@@ -103,11 +103,25 @@ func _run() -> void:
 	check(sim.tiles.is_empty(), "sub-micrometre waves retire their tiles instead of retaining GPU work")
 	var reported: Array[String] = []
 	sim.failed.connect(func(message: String): reported.append(message))
-	for i in sim.MAX_TILES:
-		check(sim.impact(Vector2(i * 64, 0), 0.4, 0.5).is_empty(), "reserve a distinct tile within the GPU budget")
-	check(not sim.impact(Vector2(-10000, 0), 0.4, 0.5).is_empty() and reported.size() == 1, "budget exhaustion reports an explicit error instead of erasing waves")
+	var capacity: Array[bool] = []
+	sim.capacity_changed.connect(func(limited: bool): capacity.append(limited))
+	for i in sim.MAX_TILES - 1:
+		check(sim.impact(Vector2(i * 64 + 12, 12), 0.4, 0.5).is_empty(), "reserve a distinct tile within the GPU budget")
+	var reserved: Dictionary = sim.tiles.duplicate()
+	check(sim.impact(Vector2(-10000, 16), 0.4, 0.5) == sim.CAPACITY_ERROR and capacity == [true], "a footprint that cannot fit reports capacity pressure")
+	check(sim.tiles == reserved and sim.runtime_error.is_empty() and reported.is_empty(), "capacity rejection is atomic and never poisons the simulation")
+	check(sim.impact(Vector2((sim.MAX_TILES - 1) * 64 + 12, 12), 0.4, 0.5).is_empty(), "a smaller footprint still fits after a rejected impact")
+	var before_steps: int = sim.steps
+	for i in 220:
+		sim.step()
+	check(sim.steps == before_steps + 220 and sim.runtime_error.is_empty() and sim.capacity_limited, "waves keep evolving when their next propagation tile cannot fit")
+	check(sim.tiles.size() <= sim.MAX_TILES and sim.impact(Vector2(12, 12), 0.4, 0.5).is_empty(), "local impacts still work at capacity without deleting existing waves")
+	peak = 0.0
+	for value in _region(sim, Vector2(11, 11), 16):
+		peak = maxf(peak, absf(value))
+	check(peak > 0.0001, "the full simulation retains measurable waves instead of clearing its field")
 	sim.clear()
-	check(sim.runtime_error.is_empty() and sim.impact(Vector2.ZERO, 0.4, 0.5).is_empty(), "clear recovers the simulation after budget exhaustion")
+	check(not sim.capacity_limited and capacity.back() == false and sim.impact(Vector2.ZERO, 0.4, 0.5).is_empty(), "clear resets capacity pressure and permits distant impacts again")
 	sim.queue_free()
 	await process_frame
 	print("Connected ripple tiles: ", "PASS" if failures == 0 else "FAIL")

@@ -143,8 +143,8 @@ text = "Ripples..."
 script = ExtResource("13")
 
 [node name="Options" type="AcceptDialog" parent="Controls/Panel/Layout/SettingsButtons/Ripples"]
-title = "Object impact ripples"
-size = Vector2i(430, 300)
+title = "Water impact ripples"
+size = Vector2i(540, 380)
 ok_button_text = "Close"
 
 [node name="Clouds" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
@@ -160,16 +160,25 @@ script = ExtResource("18")
 [node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options"]
 offset_left = 8.0
 offset_top = 8.0
-offset_right = 422.0
-offset_bottom = 250.0
+offset_right = 532.0
+offset_bottom = 330.0
 
 [node name="Enabled" type="CheckBox" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
 layout_mode = 2
 text = "Enable ripples"
 
+[node name="Activity" type="Label" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
+layout_mode = 2
+text = "Active ripple tiles: 0 / 128"
+
+[node name="Hint" type="Label" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
+layout_mode = 2
+text = "Includes hail and emergence. Clear removes all current ripples.
+The orange test-object controls below do not change emergence."
+
 [node name="Automatic" type="CheckBox" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
 layout_mode = 2
-text = "Drop automatically every 4 seconds"
+text = "Drop test object automatically every 4 seconds"
 
 [node name="Location" type="Label" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
 layout_mode = 2
@@ -179,7 +188,7 @@ layout_mode = 2
 
 [node name="Drop" type="Button" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Actions"]
 layout_mode = 2
-text = "Drop object"
+text = "Drop test object"
 
 [node name="Place" type="Button" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Actions"]
 layout_mode = 2
@@ -187,7 +196,7 @@ text = "Place drop ahead"
 
 [node name="Clear" type="Button" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Actions"]
 layout_mode = 2
-text = "Clear"
+text = "Clear all ripples"
 
 [node name="Strength" type="HBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout"]
 layout_mode = 2
@@ -195,7 +204,7 @@ layout_mode = 2
 [node name="Label" type="Label" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Strength"]
 layout_mode = 2
 size_flags_horizontal = 3
-text = "Impact strength"
+text = "Test-object impact strength"
 
 [node name="Value" type="SpinBox" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Strength"]
 layout_mode = 2
@@ -210,7 +219,7 @@ layout_mode = 2
 [node name="Label" type="Label" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Radius"]
 layout_mode = 2
 size_flags_horizontal = 3
-text = "Impact radius (m)"
+text = "Test-object impact radius (m)"
 
 [node name="Value" type="SpinBox" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Radius"]
 layout_mode = 2

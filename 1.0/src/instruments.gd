@@ -5,6 +5,7 @@ signal struck(id: String, note: int, speed: float)
 
 const Mallet = preload("res://xylophone.gd")
 const Drum = preload("res://drum.gd")
+const Emergence = preload("res://instrument_emergence.gd")
 const PreferencesFile = preload("res://preferences_file.gd")
 const TYPES := {"mallet": Mallet, "drum": Drum}
 const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad"}
@@ -22,6 +23,9 @@ func _register(receiver: Node3D, id: String, kind: String, label: String) -> voi
 	receiver.instrument_id = id
 	receiver.instrument_type = kind
 	receiver.instrument_label = label
+	receiver.emergence = Emergence.new()
+	receiver.emergence.name = "OceanEmergence"
+	receiver.add_child(receiver.emergence)
 	receiver.impact_played.connect(func(note: int, speed: float): struck.emit(id, note, speed))
 	objects.append(receiver)
 
@@ -82,6 +86,7 @@ func remove_instrument(id: String) -> String:
 
 
 func _remove(receiver: Node3D) -> void:
+	receiver.emergence.cancel("Instrument removed.")
 	receiver.set_enabled(false)
 	objects.erase(receiver)
 	get_parent().remove_child(receiver)
@@ -98,6 +103,7 @@ func settings_snapshot() -> Array:
 			"quiet_threshold_db": receiver.quiet_threshold_db, "quiet_hold_seconds": receiver.quiet_hold_seconds,
 			"position": [receiver.global_position.x, receiver.global_position.y, receiver.global_position.z],
 			"rotation": [receiver.global_rotation.x, receiver.global_rotation.y, receiver.global_rotation.z],
+			"emergence": receiver.emergence.settings_snapshot(),
 		}
 		if receiver.instrument_type == "mallet":
 			data.sound = receiver.sound_bank
@@ -127,6 +133,10 @@ static func validate_settings(data: Variant) -> String:
 		for key in ["position", "rotation"]:
 			if not _vector(item.get(key), -1000000.0, 1000000.0):
 				return "Invalid instrument pose."
+		if item.has("emergence"):
+			var error := Emergence.validate_settings(item.emergence)
+			if not error.is_empty():
+				return error
 		if not _number(item.get("volume"), 0, 1) or not _number(item.get("drop_height"), 0.5, 8.0):
 			return "Invalid instrument volume or manual drop height."
 		if not item.get("quiet_tail_override", false) is bool:
@@ -189,6 +199,7 @@ func apply_settings(data: Array) -> String:
 			receiver = null
 		if receiver == null:
 			receiver = _append(item.type, item.id, item.label)
+		receiver.emergence.cancel("Ocean emergence replaced by saved settings.")
 		receiver.instrument_label = item.label
 		receiver.set_volume(item.volume)
 		receiver.drop_height = item.drop_height
@@ -209,6 +220,7 @@ func apply_settings(data: Array) -> String:
 			return error
 		receiver.global_position = Vector3(item.position[0], item.position[1], item.position[2])
 		receiver.global_rotation = Vector3(item.rotation[0], item.rotation[1], item.rotation[2])
+		receiver.emergence.restore_settings(item.get("emergence", {}), get_node("../Hail").replaying)
 		ordered.append(receiver)
 	objects = ordered
 	changed.emit()

@@ -36,6 +36,9 @@ var quiet_hold: SpinBox
 var last_hit: Label
 var play_hint: Label
 var position_inputs: Array[SpinBox] = []
+var emergence_inputs: Dictionary = {}
+var emergence_buttons: Dictionary = {}
+var emergence_status: Label
 
 
 func _ready() -> void:
@@ -110,6 +113,35 @@ func _ready() -> void:
 	var tail_hint := Label.new()
 	tail_hint.text = "Unchecked: use gear > MIDI defaults. Applies to actual collisions.\nGlobal full sample ring-out takes precedence over these overrides."
 	layout.add_child(tail_hint)
+	var emergence_title := Label.new()
+	emergence_title.text = "Ocean emergence (selected instance)"
+	layout.add_child(emergence_title)
+	for key in ["duration", "clearance", "submerged_margin", "droplet_amount"]:
+		var row := HBoxContainer.new()
+		layout.add_child(row)
+		var label := Label.new()
+		label.text = {"duration": "Rise / lower duration (s)", "clearance": "Surface clearance above mean water (m)", "submerged_margin": "Submerged margin below mean water (m)", "droplet_amount": "Water droplets (%, 0 = off)"}[key]
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var input := SpinBox.new()
+		var limits: Array = instruments.Emergence.RANGES[key]
+		input.min_value = limits[0]
+		input.max_value = limits[1]
+		input.step = 1.0 if key == "droplet_amount" else 0.1
+		if key == "droplet_amount":
+			input.tooltip_text = "0%: off; 100%: original amount; 200%: twice as many. Does not change water ripples."
+		input.custom_minimum_size.x = 130
+		row.add_child(input)
+		emergence_inputs[key] = input
+		input.value_changed.connect(func(value): instrument.emergence.set(key, value))
+	var emergence_actions := HBoxContainer.new()
+	layout.add_child(emergence_actions)
+	for action in ["prepare_submerged", "rise", "lower", "cancel"]:
+		var title: String = {"prepare_submerged": "Prepare submerged", "rise": "Rise", "lower": "Lower", "cancel": "Cancel motion"}[action]
+		emergence_buttons[action] = _button(emergence_actions, title, func(): _emergence(action))
+	emergence_status = Label.new()
+	emergence_status.text = "Controlled vertical motion, not buoyancy. Increase clearance for rough seas."
+	layout.add_child(emergence_status)
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_button = _button(placement, "Place ahead", _place)
@@ -295,6 +327,24 @@ func _drop(indices: Array[int]) -> void:
 		last_hit.text = error
 
 
+func _emergence(action: String) -> void:
+	if action == "cancel":
+		instrument.emergence.cancel()
+		app.status.text = "Ocean emergence cancelled."
+	else:
+		var error: String = instrument.emergence.call(action)
+		app.status.text = "Ocean emergence: " + (action.replace("_", " ") if error.is_empty() else error)
+	update_controls()
+
+
+func _process(_delta: float) -> void:
+	if instrument != null and dialog.visible:
+		emergence_status.text = "Ocean emergence: " + instrument.emergence.state
+		if instrument.emergence.is_active():
+			for axis in 3:
+				position_inputs[axis].set_value_no_signal(instrument.global_position[axis])
+
+
 func update_controls() -> void:
 	if instrument == null:
 		selected_id = instruments.objects[0].instrument_id if not instruments.objects.is_empty() else ""
@@ -307,6 +357,8 @@ func update_controls() -> void:
 	var exists := instrument != null
 	var mallet: bool = exists and instrument.instrument_type == "mallet"
 	var available: bool = exists and instrument.enabled
+	var moving: bool = exists and instrument.emergence.is_active()
+	var playable: bool = available and instrument.emergence.is_playable()
 	choices.disabled = not exists
 	create_button.disabled = instruments.objects.size() >= instruments.MAX_INSTRUMENTS
 	delete_button.disabled = not exists
@@ -334,10 +386,22 @@ func update_controls() -> void:
 	notes.disabled = octaves.disabled
 	for button in [view_button, drop_button, place_button]:
 		button.disabled = not available or app.preview_paused
+	drop_button.disabled = not playable or app.preview_paused
+	place_button.disabled = not available or moving or app.preview_paused
 	for button in [octave_button, chord_button]:
 		button.disabled = not available or not mallet or app.preview_paused
+	chord_button.disabled = not playable or not mallet or app.preview_paused
+	for key in emergence_inputs:
+		emergence_inputs[key].editable = exists and (not moving or key == "droplet_amount") and not app.get_node("OfflineExport").active
+		if exists:
+			emergence_inputs[key].set_value_no_signal(instrument.emergence.get(key))
+	for action in emergence_buttons:
+		emergence_buttons[action].disabled = not available or app.preview_paused or (not moving if action == "cancel" else moving) or app.get_node("OfflineExport").active
+	if exists:
+		emergence_buttons.rise.disabled = emergence_buttons.rise.disabled or instrument.emergence.state == "surface"
+		emergence_buttons.lower.disabled = emergence_buttons.lower.disabled or instrument.emergence.state == "submerged"
 	for axis in 3:
-		position_inputs[axis].editable = exists
+		position_inputs[axis].editable = exists and not moving
 		position_inputs[axis].set_value_no_signal(instrument.global_position[axis] if exists else 0.0)
 	height.editable = exists
 	volume.editable = exists

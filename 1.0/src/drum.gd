@@ -11,12 +11,15 @@ var pad_bounds := AABB(Vector3(-17, 0.3, -18), Vector3(34, 0.2, 19))
 
 
 func set_enabled(value: bool) -> String:
+	if not value and emergence != null:
+		emergence.cancel("Instrument disabled.")
 	if value and body == null:
 		_rebuild()
 	enabled = value
 	visible = value
 	if body != null:
 		body.collision_layer = HailSystem.RECEIVER_LAYER if value else 0
+	refresh_hail_collisions()
 	return ""
 
 
@@ -60,6 +63,8 @@ func hail_placement(clearance: float) -> Vector3:
 func drop(_indices: Array[int] = []) -> String:
 	if not enabled:
 		return "Enable this drum pad before dropping hail."
+	if emergence != null and not emergence.is_playable():
+		return "Finish raising the instrument before dropping hail."
 	var locations: Array[Vector3] = [hail_placement(drop_height)]
 	return hail_system.drop(locations)
 

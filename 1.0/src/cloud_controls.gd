@@ -402,8 +402,9 @@ func update_controls() -> void:
 			target_index = midi_target.item_count - 1
 			midi_target.set_item_metadata(target_index, score.target_id)
 	var playing: bool = score != null and score.active
-	var reference_available: bool = score != null and is_instance_valid(score.instrument) and score.instrument.enabled
-	var available: bool = score != null and (not score.launch_map.is_empty() or reference_available)
+	var reference_ready: bool = score == null or not is_instance_valid(score.instrument) or score.instrument.emergence == null or score.instrument.emergence.is_playable()
+	var reference_available: bool = score != null and is_instance_valid(score.instrument) and score.instrument.enabled and reference_ready
+	var available: bool = score != null and reference_ready and (not score.launch_map.is_empty() or reference_available)
 	for control in [midi_target, midi_choose, midi_drums, midi_aimed, midi_loop, midi_custom_silence]:
 		control.disabled = score == null or locked
 	ignore_velocity.disabled = score == null

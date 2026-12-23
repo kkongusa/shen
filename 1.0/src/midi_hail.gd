@@ -197,6 +197,8 @@ func calibrate() -> String:
 		return "Stop this cloud before recalibrating its launch map."
 	if not is_instance_valid(instrument) or not instrument.enabled:
 		return "Enable the reference instrument to calibrate a launch map."
+	if instrument.emergence != null and not instrument.emergence.is_playable():
+		return "Finish raising the reference instrument before calibrating its launch map."
 	launch_map = instrument.launch_points()
 	launch_origin = instrument.hail_placement(0.0)
 	launch_basis = cloud.global_basis.orthonormalized()
@@ -242,6 +244,8 @@ func place_above_target() -> String:
 		return "Stop this cloud before placing it."
 	if not is_instance_valid(instrument) or not instrument.enabled:
 		return "Enable and choose the launch-map reference first."
+	if instrument.emergence != null and not instrument.emergence.is_playable():
+		return "Finish raising the reference instrument before placing the cloud."
 	stop()
 	var size: Vector3 = cloud.get_node("Volume").mesh.size
 	var orientation := instrument.global_basis.orthonormalized()
@@ -319,6 +323,8 @@ func play() -> String:
 		return "The MIDI score is already playing."
 	if not is_instance_valid(cloud) or not cloud.is_inside_tree():
 		return "Choose an existing cloud before playing MIDI."
+	if is_instance_valid(instrument) and instrument.emergence != null and not instrument.emergence.is_playable():
+		return "Finish raising the reference instrument before playing MIDI."
 	if launch_map.is_empty():
 		var error := calibrate()
 		if not error.is_empty():

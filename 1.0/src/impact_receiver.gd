@@ -13,6 +13,7 @@ const VOICES := 128
 var instrument_id := ""
 var instrument_type := ""
 var instrument_label := ""
+var emergence: Node
 var drop_height := 4.0
 var enabled := false
 var volume := 0.7
@@ -140,10 +141,20 @@ func set_volume(value: float) -> void:
 
 
 func move_receiver(location: Vector3) -> void:
+	if emergence != null:
+		emergence.reset("Ocean emergence cancelled by manual placement.")
 	global_position = location
 
 
+func refresh_hail_collisions() -> void:
+	var playable: bool = enabled and (emergence == null or emergence.is_playable())
+	for body in find_children("*", "StaticBody3D", true, false):
+		body.collision_layer = HailSystem.RECEIVER_LAYER if playable else 0
+
+
 func place_ahead() -> void:
+	if emergence != null:
+		emergence.reset("Ocean emergence cancelled by manual placement.")
 	var direction := -camera.global_basis.z
 	direction.y = 0.0
 	if direction.length_squared() < 0.0001:

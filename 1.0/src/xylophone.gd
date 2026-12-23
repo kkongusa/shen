@@ -56,6 +56,8 @@ static func note_name(note: int) -> String:
 func set_enabled(value: bool) -> String:
 	if value == enabled:
 		return ""
+	if not value and emergence != null:
+		emergence.cancel("Instrument disabled.")
 	if value and bars.is_empty():
 		var error := samples.load_library()
 		if not error.is_empty():
@@ -66,6 +68,7 @@ func set_enabled(value: bool) -> String:
 	visible = value
 	for bar in bars:
 		bar.collision_layer = BAR_LAYER if value else 0
+	refresh_hail_collisions()
 	return ""
 
 
@@ -185,6 +188,8 @@ func focus_camera(index: int = -1, source_cloud: Node3D = null) -> void:
 func drop(indices: Array[int]) -> String:
 	if not enabled:
 		return "Enable the xylophone prototype first."
+	if emergence != null and not emergence.is_playable():
+		return "Finish raising the instrument before dropping hail."
 	if indices.is_empty():
 		return "Choose at least one bar."
 	var locations: Array[Vector3] = []

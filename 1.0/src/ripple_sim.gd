@@ -1,6 +1,7 @@
 extends Node
 
 signal failed(message: String)
+signal capacity_changed(limited: bool)
 
 const RESOLUTION := 256
 const PATCH_SIZE := 32.0
@@ -11,7 +12,9 @@ const MAX_STEPS := 4
 const MAX_TILES := 128
 const LOOKUP_SIZE := 64
 const ACTIVITY_INTERVAL := 8
-const QUIET_HEIGHT := 0.000001
+const QUIET_HEIGHT := 0.0001
+const LEGACY_QUIET_HEIGHT := 0.000001
+const CAPACITY_ERROR := "Ripple GPU budget is full. Existing ripples continue; use Ripples > Clear all ripples or reduce simultaneous impacts."
 
 var context: RenderingContext
 var textures: Array[RenderingContext.Descriptor] = []
@@ -30,6 +33,8 @@ var damping := 0.995
 var paused := false
 var initialization_error := ""
 var runtime_error := ""
+var capacity_limited := false
+var quiet_height := QUIET_HEIGHT
 var steps := 0
 var layer_count := 0
 var blank := PackedByteArray()
@@ -91,10 +96,19 @@ func impact(world_position: Vector2, strength: float, radius: float) -> String:
 	var extent := Vector2.ONE * (radius * 3.0 + 2.0)
 	var first := tile_at(world_position - extent)
 	var last := tile_at(world_position + extent)
+	var required: Array[Vector2i] = []
 	for z in range(first.y, last.y + 1):
 		for x in range(first.x, last.x + 1):
-			if not _add_tile(Vector2i(x, z)):
-				return runtime_error
+			var coordinate := Vector2i(x, z)
+			if not tiles.has(coordinate):
+				required.append(coordinate)
+	if required.size() > MAX_TILES - tiles.size():
+		_set_capacity_limited(true)
+		return CAPACITY_ERROR
+	for coordinate in required:
+		if not _add_tile(coordinate):
+			_publish_tiles()
+			return runtime_error
 	_publish_tiles()
 	pending.append(Vector4(world_position.x, world_position.y, radius, strength))
 	return ""
@@ -114,6 +128,7 @@ func clear() -> void:
 	layer_count = 0
 	steps = 0
 	runtime_error = ""
+	_set_capacity_limited(false)
 	context.device.buffer_update(activity.rid, 0, blank_activity.size(), blank_activity)
 	_publish_tiles()
 
@@ -124,7 +139,7 @@ func capture_state() -> Dictionary:
 	var activity_data := context.device.buffer_get_data(activity.rid)
 	if activity_data.size() != MAX_TILES * 8:
 		return {"error": "Could not read the initial ripple activity."}
-	var data := {"tiles": [], "steps": steps, "accumulator": accumulator, "pending": [],
+	var data := {"tiles": [], "steps": steps, "accumulator": accumulator, "quiet_height": quiet_height, "pending": [],
 		"activity": Marshalls.raw_to_base64(activity_data)}
 	for coordinate: Vector2i in tiles:
 		var layer: int = tiles[coordinate]
@@ -145,6 +160,8 @@ static func validate_state(data: Variant) -> String:
 		return "Invalid initial ripple clock."
 	if not data.get("activity") is String or Marshalls.base64_to_raw(data.activity).size() != MAX_TILES * 8:
 		return "Invalid initial ripple activity."
+	if not _number(data.get("quiet_height", LEGACY_QUIET_HEIGHT), LEGACY_QUIET_HEIGHT, QUIET_HEIGHT):
+		return "Invalid initial ripple retirement threshold."
 	var layers := {}
 	var coordinates := {}
 	for tile in data.tiles:
@@ -184,6 +201,7 @@ func restore_state(data: Dictionary) -> String:
 	if not error.is_empty():
 		return error
 	clear()
+	quiet_height = float(data.get("quiet_height", LEGACY_QUIET_HEIGHT))
 	for tile in data.tiles:
 		var coordinate := Vector2i(tile.position[0], tile.position[1])
 		var layer := int(tile.layer)
@@ -231,10 +249,6 @@ func _add_tile(coordinate: Vector2i) -> bool:
 	var layer := 0
 	while slots.has(layer) and layer < MAX_TILES:
 		layer += 1
-	if layer == MAX_TILES:
-		runtime_error = "Ripple simulation reached its %d active-tile GPU budget. Clear ripples or reduce simultaneous impacts." % MAX_TILES
-		failed.emit(runtime_error)
-		return false
 	for texture in textures:
 		var error := context.device.texture_update(texture.rid, layer, blank)
 		if error != OK:
@@ -245,6 +259,12 @@ func _add_tile(coordinate: Vector2i) -> bool:
 	slots[layer] = coordinate
 	layer_count = maxi(layer_count, layer + 1)
 	return true
+
+
+func _set_capacity_limited(value: bool) -> void:
+	if capacity_limited != value:
+		capacity_limited = value
+		capacity_changed.emit(value)
 
 
 func _publish_tiles() -> void:
@@ -282,7 +302,7 @@ func _expand_and_retire() -> void:
 	var quiet: Array[Vector2i] = []
 	for coordinate: Vector2i in tiles:
 		var layer: int = tiles[coordinate]
-		if data.decode_float(layer * 8) < QUIET_HEIGHT:
+		if data.decode_float(layer * 8) < quiet_height:
 			quiet.append(coordinate)
 		var edges := data.decode_u32(layer * 8 + 4)
 		var directions: Array[Vector2i] = []
@@ -316,13 +336,17 @@ func _expand_and_retire() -> void:
 			changed = true
 	for coordinate: Vector2i in needed:
 		if not tiles.has(coordinate):
+			if tiles.size() >= MAX_TILES:
+				break
 			if not _add_tile(coordinate):
+				_publish_tiles()
 				return
 			changed = true
 	while layer_count > 0 and not slots.has(layer_count - 1):
 		layer_count -= 1
 	if changed:
 		_publish_tiles()
+	_set_capacity_limited(tiles.size() >= MAX_TILES)
 
 
 func _dispatch(event: Vector4, clear_state: bool) -> void:
@@ -331,7 +355,7 @@ func _dispatch(event: Vector4, clear_state: bool) -> void:
 	var cell_size := PATCH_SIZE / RESOLUTION
 	var factor := pow(WAVE_SPEED * STEP / cell_size, 2.0)
 	var constants := RenderingContext.create_push_constant([
-		factor, damping, event.x, event.y, event.z, event.w, float(clear_state), QUIET_HEIGHT,
+		factor, damping, event.x, event.y, event.z, event.w, float(clear_state), quiet_height,
 		PATCH_SIZE, GRID_ORIGIN.x, GRID_ORIGIN.y, 0.0
 	])
 	var list := context.compute_list_begin()

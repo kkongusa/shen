@@ -230,8 +230,12 @@ the FFT ocean. Ripples are off by default. Enabling places the test object's
 drop position 12 metres ahead of the camera; **Place drop ahead** moves that
 position without clearing existing waves. Waves remain fixed in world coordinates as
 the camera moves. Click **Drop object** or enable automatic drops, and adjust
-impact strength, radius and ripple normal strength. **Clear** removes the
-current waves. Preview pause also pauses the object and ripple simulation.
+test-object impact strength/radius and global ripple normal strength.
+**Clear all ripples** removes the current waves, including hail and emergence
+ripples. Preview pause also pauses the object and ripple simulation.
+The dialog shows the active tile count and updates automatically when hail or
+emergence enables ripples. The orange test object's automatic-drop controls
+do not control instrument emergence or MIDI hail.
 
 This is the sandbox experiment integrated into the app: the test object strikes
 the *mean* sea level, not the animated wave surface. It does not simulate
@@ -241,11 +245,18 @@ small ripples. Connected 32 × 32 metre GPU tiles retain the original 0.125 metr
 cell spacing and numerical wave equation. Tiles exchange neighboring heights;
 new tiles are activated before a wave reaches an unallocated edge. Ocean height
 and normal filtering also cross tile seams. There is no rectangular edge fade
-or single-patch cutoff. Waves decay through damping, and tiles below one
-micrometre of displacement are recycled. The two height-field arrays reserve
+or single-patch cutoff in normal operation. Waves decay through damping, and
+tiles below 0.1 mm of displacement are recycled rather than retaining
+imperceptible tails indefinitely. The two height-field arrays reserve
 128 MiB for up to 128 simultaneously active tiles, plus small lookup/activity
-buffers; an exhausted budget is reported in the status bar rather than silently
-clearing earlier impacts. **Clear** resets the field and allows it to resume.
+buffers. At capacity, a status-bar warning and the tile counter report limited
+spreading; existing waves keep evolving and naturally free tiles. New impacts
+that need unavailable tiles are rejected atomically, while impacts inside the
+existing field remain available. No existing waves are silently erased, and
+emergence motion continues if only its decorative ripples cannot fit.
+**Clear all ripples** immediately frees the field. Genuine GPU errors still
+report failures. Older captured numerical fields retain their original
+retirement threshold; new captures save the threshold for repeatable replay.
 The GPU simulation uses fixed steps and can slow under sustained low frame rates.
 
 Real-time recording includes ripples. Offline takes snapshot the existing
@@ -419,8 +430,8 @@ may briefly pause the UI.
 Both **Real time recording** and **Offline > Capture take** include the live
 experiment and actual collision audio.
 
-Manual drops, MIDI file choreography, existing-cloud emission and saved instrument
-defaults are supported; emergence animation is not yet included.
+Manual drops, MIDI file choreography, existing-cloud emission, ocean emergence
+and saved instrument defaults are supported.
 Start a take at any point in a performance, including with enabled receivers,
 active cloud MIDI, airborne hail, or ringing notes. Capture does not restart
 playback, change trajectories, or clear existing ripples. Manual hail, MIDI
@@ -428,6 +439,87 @@ transport, and instrument/cloud controls remain available during capture.
 Instrument movement, enable state, creation/deletion, airborne trajectories,
 and mallet hit flashes are recorded for offline playback. Audio comes from the
 actual live mix; export does not rerun collisions or synthesize notes again.
+
+#### Ocean emergence and script-facing commands
+
+Select an enabled mallet or drum in **Instruments...** and use its **Ocean
+emergence** controls:
+
+- **Prepare submerged:** retain the configured surface pose and move the entire
+  model below mean sea level. This is setup, not an animated lowering.
+- **Rise:** smoothly raise it to its surface pose. On a previously unmanaged
+  instrument, this first prepares it below water automatically.
+- **Lower:** smoothly return beneath the water. Start this after MIDI finishes.
+- **Cancel motion:** stop at the current pose and report cancellation. A
+  partially emerged instrument remains unplayable until Rise completes.
+- **Rise / lower duration:** 0.2-60 seconds, default 4.
+- **Surface clearance:** minimum playing-point height above **mean** water,
+  0.5-30 m, default 4. Existing higher surface poses are retained.
+- **Submerged margin:** 0.5-10 m, default 1, measured from the highest part of
+  the model, not its origin.
+- **Water droplets (%, 0 = off):** per-instance spray density, adjustable during
+  motion. 0% disables droplets, 100% retains the original capacity (up to 96 droplets),
+  and 200% doubles it. This does not change ocean ripples, animation timing or
+  physical hail. **Save as default**, scene JSON and takes retain the amount;
+  older settings and takes without this field use 100%.
+
+Horizontal position and rotation are preserved. Thin, translucent water
+streaks (decorative droplets, not physical hail) shed from the actual mesh edges
+of individual bars, rails and legs, not an enclosing rectangle. Waterline
+spray and numerical ripple impulses follow the mesh's intersection with mean
+sea level, including rotated instruments and the gaps between their parts.
+Drops disappear below water instead of creating underwater spray.
+Effects enable ripples when needed, without
+clearing existing waves. This is a controlled vertical platform animation,
+not buoyancy, fluid displacement or GPU-wave collision. Increase clearance
+for rougher wave presets; individual wave crests are not tracked or bounded.
+
+The UI and future animation scripting use the same per-instance controller,
+[instrument_emergence.gd](instrument_emergence.gd), reached by persistent ID:
+
+```gdscript
+var receiver = app.get_node("Instruments").get_instrument("xylophone")
+var motion = receiver.emergence
+var error: String = motion.rise(4.0)
+if not error.is_empty():
+    push_error(error)
+    return
+var result: Array = await motion.finished
+if not result[1]:
+    push_error(result[2])
+    return
+# Sequence cloud positioning / MIDI only after successful emergence.
+```
+
+Public commands are `prepare_submerged() -> String`, `rise(seconds = -1) ->
+String`, `lower(seconds = -1) -> String`, and `cancel(reason = "...") -> void`.
+Omitting the duration uses the instance setting. Empty command results mean
+accepted; errors are explicit and produce no completion event.
+Each accepted rise/lower emits `started(action)` and exactly one
+`finished(action, completed, message)`, including cancellation. Actions are
+`"rising"` / `"lowering"`. `is_active()`, `is_playable()` and `state` permit
+inspection. Independent instance controllers support parallel motion; a
+future orchestrator should subscribe to all terminal signals before starting
+parallel commands, then join their results. No DSL or automatic performance
+sequencer is included yet.
+
+Overlapping commands on one instance are rejected. Stop its referencing MIDI
+before preparing, rising or lowering. Cloud placement/calibration, MIDI and
+manual hail wait while an emergence-controlled instrument is submerged,
+moving or cancelled; collisions are disabled during these states. After
+emergence, use **Place above reference** so a new cloud calibration matches the
+final surface pose. Existing patterns are never silently moved.
+Preview pause freezes motion and effects. Disabling/deleting an instrument,
+manual placement or scene import cancels its live operation; commands are
+blocked during offline replay/rendering.
+
+Scene JSON and instrument defaults retain emergence parameters, submerged
+poses and the surface destination. Reloading a mid-animation scene holds its
+current pose (no autoplay); Rise/Lower can continue from there. Older settings
+without emergence fields retain their original free-placement behavior.
+Real-time video and offline take capture support live emergence. Takes retain
+poses, ripple events and deterministic droplet state; offline replay restores
+and interpolates that visual state rather than rerunning the animation.
 
 #### MIDI-choreographed impacts
 
@@ -596,8 +688,8 @@ For video, start **Real time recording** before **Play MIDI** to include the
 selected lead-in and impact audio. MIDI paths, launch maps and playback choices
 are stored with clouds in scene JSON and **Clouds > Save as default**. Receiver
 mode, pose, sound and volume also round-trip through scene JSON; live physics events
-and playback positions are not saved or resumed. Live MIDI devices, playlists, seeking and ocean
-emergence remain later work.
+and playback positions are not saved or resumed. Live MIDI devices, playlists
+and seeking remain later work.
 
 #### Independent cloud performers
 
@@ -665,8 +757,8 @@ identities, so renumbering does not switch their MIDI settings. Missing score
 files produce explicit warnings and never start playback.
 Save both menus to preserve the same instrument associations after a restart.
 Old scene/default formats are not migrated.
-Real-time recording and offline takes include cloud hail and impact audio;
-ocean emergence and melting remain future work.
+Real-time recording and offline takes include cloud hail, impact audio and
+instrument ocean emergence. Melting remains future work.
 
 #### Water and physical performance limits
 
@@ -677,7 +769,8 @@ The drum sound is also synthesized locally; neither requires downloaded samples.
 Water hits automatically enable connected ripple tiles at their actual impact
 positions. Distant simultaneous splashes coexist without recentering or clearing
 older waves, subject to the active-tile GPU budget described above. This is not wave-following
-water collision, a fluid solver, buoyancy or splash particles.
+water collision, a fluid solver or buoyancy. Hail water contacts do not create
+spray particles; ocean emergence has its own decorative water droplets.
 
 Physically shifting a receiver can change pitches or create misses without
 changing MIDI or airborne stones. Because these bars use a piano-style layout

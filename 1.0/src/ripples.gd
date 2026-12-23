@@ -1,6 +1,7 @@
 extends Node3D
 
 signal event_occurred(kind: String, position: Vector2, strength: float, radius: float)
+signal enabled_changed
 
 const RippleSim = preload("res://ripple_sim.gd")
 const DROP_HEIGHT := 8.0
@@ -54,6 +55,7 @@ func set_enabled(value: bool) -> String:
 		if simulation != null:
 			simulation.queue_free()
 			simulation = null
+		enabled_changed.emit()
 		return ""
 	simulation = RippleSim.new()
 	add_child(simulation)
@@ -63,6 +65,7 @@ func set_enabled(value: bool) -> String:
 		simulation = null
 		return error
 	simulation.failed.connect(func(message: String): get_parent().status.text = message)
+	simulation.capacity_changed.connect(_capacity_changed)
 	material.set_shader_parameter("ripple_height", simulation.output)
 	material.set_shader_parameter("ripple_lookup", simulation.lookup)
 	material.set_shader_parameter("ripple_origin", simulation.GRID_ORIGIN)
@@ -71,7 +74,15 @@ func set_enabled(value: bool) -> String:
 	material.set_shader_parameter("ripple_enabled", true)
 	enabled = true
 	auto_time = 0.0
+	enabled_changed.emit()
 	return ""
+
+
+func _capacity_changed(limited: bool) -> void:
+	if limited:
+		get_parent().status.text = RippleSim.CAPACITY_ERROR
+	elif get_parent().status.text.ends_with(RippleSim.CAPACITY_ERROR):
+		get_parent().status.text = "Ripple capacity available again."
 
 
 func set_center(value: Vector2) -> void:
@@ -119,7 +130,6 @@ func hail_impact(position: Vector2, impact_strength: float, impact_radius: float
 		var error := set_enabled(true)
 		if not error.is_empty():
 			return error
-		get_parent().get_node("Controls/Panel/Layout/SettingsButtons/Ripples").enabled.set_pressed_no_signal(true)
 	var error: String = simulation.impact(position, impact_strength, impact_radius)
 	if not error.is_empty():
 		return error
@@ -144,8 +154,9 @@ func _process(delta: float) -> void:
 			falling = false
 			ball.visible = false
 			var error: String = simulation.impact(center, strength, radius)
-			if error.is_empty():
-				event_occurred.emit("impact", center, strength, radius)
+			if not error.is_empty():
+				get_parent().status.text = error
+			event_occurred.emit("impact", center, strength, radius)
 
 
 func capture_state() -> Dictionary:

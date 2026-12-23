@@ -29,6 +29,14 @@ func _run() -> void:
 	camera.look_at(Vector3.ZERO)
 	check(not ripples.enabled and ripples.simulation == null, "ripples default off without a GPU simulation")
 	check(not water.material_override.get_shader_parameter("ripple_enabled"), "ocean shader defaults to its original path")
+	check(ripples.hail_impact(Vector2.ZERO, 0.12, 0.65).is_empty(), "an emergence-style splash automatically enables ripples")
+	check(controls.enabled.button_pressed and not controls.clear_button.disabled and not controls.automatic.disabled, "automatic enable immediately refreshes recovery controls without toggling or reopening")
+	controls.pressed.emit()
+	check(controls.activity.text.contains("1 / 128"), "the ripple dialog exposes actual active GPU tile usage")
+	controls.clear_button.pressed.emit()
+	check(ripples.simulation.tiles.is_empty() and ripples.simulation.pending.is_empty(), "the visible Clear all ripples button clears an automatically enabled simulation")
+	controls.dialog.hide()
+	controls.enabled.button_pressed = false
 	controls.enabled.button_pressed = true
 	check(ripples.enabled and ripples.simulation != null, "enabling creates the simulation")
 	if ripples.simulation == null:
@@ -51,6 +59,9 @@ func _run() -> void:
 	var disturbed: PackedByteArray = device.texture_get_data(sim.textures[sim.current].rid, 0)
 	check(disturbed.size() == blank.size() and disturbed != blank, "impact modifies the GPU height field")
 	var initial_field: Dictionary = sim.capture_state()
+	var invalid_field := initial_field.duplicate(true)
+	invalid_field.quiet_height = NAN
+	check(not sim.validate_state(invalid_field).is_empty(), "saved ripple retirement thresholds reject non-finite values")
 	for i in 8:
 		sim.step()
 	var continued: PackedByteArray = device.texture_get_data(sim.textures[sim.current].rid, 0)
@@ -59,6 +70,9 @@ func _run() -> void:
 	for i in 8:
 		sim.step()
 	check(device.texture_get_data(sim.textures[sim.current].rid, 0) == continued, "restored ripples evolve identically through tile activity updates")
+	var legacy_field := initial_field.duplicate(true)
+	legacy_field.erase("quiet_height")
+	check(sim.restore_state(legacy_field).is_empty() and sim.quiet_height == sim.LEGACY_QUIET_HEIGHT, "older captured fields retain their original numerical retirement threshold")
 	check(sim.restore_state(initial_field).is_empty(), "return to the original ripple field")
 	var original_center: Vector2 = ripples.center
 	check(ripples.hail_impact(original_center + Vector2(96, 96), 0.4, 1.0).is_empty(), "a distant physical water impact succeeds")
