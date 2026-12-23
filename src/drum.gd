@@ -3,23 +3,14 @@ extends "res://impact_receiver.gd"
 signal struck(speed: float)
 
 const ImpactSounds = preload("res://impact_sounds.gd")
+const FIRST_NOTE := 0
+const LAST_NOTE := 127
 var body: StaticBody3D
 var sample: AudioStreamWAV
 var pad_bounds := AABB(Vector3(-17, 0.3, -18), Vector3(34, 0.2, 19))
 
 
-func fit_to(instrument: Node3D) -> void:
-	global_transform = instrument.global_transform
-	var bounds: AABB = instrument.bar_bounds[0]
-	for bar in instrument.bar_bounds:
-		bounds = bounds.merge(bar)
-	pad_bounds = AABB(Vector3(bounds.position.x - 0.5, bounds.end.y - 0.2, bounds.position.z - 0.5), Vector3(bounds.size.x + 1.0, 0.2, bounds.size.z + 1.0))
-	_rebuild()
-
-
 func set_enabled(value: bool) -> String:
-	if take_capture.active:
-		return "Stop offline take capture before changing receivers."
 	if value and body == null:
 		_rebuild()
 	enabled = value
@@ -53,10 +44,38 @@ func _rebuild() -> void:
 	body.add_child(mesh)
 
 
+func launch_points() -> Dictionary:
+	var points := {}
+	var point := pad_bounds.get_center()
+	point.y = pad_bounds.end.y + HailSystem.RADIUS - 0.01
+	for note in 128:
+		points[note] = to_global(point)
+	return points
+
+
+func hail_placement(clearance: float) -> Vector3:
+	return to_global(Vector3(pad_bounds.get_center().x, pad_bounds.end.y + HailSystem.RADIUS + clearance, pad_bounds.get_center().z))
+
+
+func drop(_indices: Array[int] = []) -> String:
+	if not enabled:
+		return "Enable this drum pad before dropping hail."
+	var locations: Array[Vector3] = [hail_placement(drop_height)]
+	return hail_system.drop(locations)
+
+
+func focus_camera(_index: int = -1, _source_cloud: Node3D = null) -> void:
+	var target := to_global(pad_bounds.get_center())
+	var distance := pad_bounds.size.length() / sin(deg_to_rad(camera.fov) * 0.5)
+	camera.global_position = target + global_basis * Vector3(0, 0.8, 1).normalized() * distance
+	camera.look_at(target, Vector3.UP)
+
+
 func receive_hail(_body: Node, stone: RigidBody3D, speed: float, velocity: int) -> int:
 	if sample == null:
 		sample = ImpactSounds.synthesize(false)
 		build_audio("ShenDrum", 64)
 	play_impact({"stream": sample}, stone.global_position, stone, speed, velocity)
 	struck.emit(speed)
+	impact_played.emit(35, speed)
 	return 35

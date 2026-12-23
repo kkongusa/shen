@@ -1,10 +1,12 @@
 extends RefCounted
 
 const MAX_FILE_SIZE := 128 * 1024 * 1024
+const PerformanceTake = preload("res://performance_take.gd")
 
 var data: Dictionary
 var audio_path := ""
 var cursor := 0
+var performance: PerformanceTake
 
 
 func load_take(path: String, scene: Node) -> String:
@@ -19,8 +21,10 @@ func load_take(path: String, scene: Node) -> String:
 	if typeof(parser.data) != TYPE_DICTIONARY:
 		return "Take must be a JSON object."
 	var take: Dictionary = parser.data
-	if take.get("version") != 1 or not _number(take.get("duration"), 0.001, 86400.0):
+	if (take.get("version") != 1 and take.get("version") != 2) or not _number(take.get("duration"), 0.001, 86400.0):
 		return "Invalid take version or duration."
+	if take.version == 2 and (not take.has("performance") or not take.has("initial_ripples")):
+		return "Missing live performance or initial ripple state."
 	if typeof(take.get("settings")) != TYPE_DICTIONARY:
 		return "Take settings are missing."
 	var error: String = preload("res://settings_file.gd").new()._validate(take.settings, scene)
@@ -56,25 +60,39 @@ func load_take(path: String, scene: Node) -> String:
 	if take.has("ripple_events"):
 		if typeof(take.ripple_events) != TYPE_ARRAY:
 			return "Invalid ripple events."
-		if not take.ripple_events.is_empty() and not take.settings.get("ripples", {}).get("enabled", false):
+		if not take.ripple_events.is_empty() and not take.settings.get("ripples", {}).get("enabled", false) and not take.has("performance"):
 			return "Ripple events require enabled ripples."
 		previous_time = -1.0
 		for event in take.ripple_events:
 			if typeof(event) != TYPE_DICTIONARY or not _number(event.get("time"), 0.0, float(take.duration)) or float(event.time) < previous_time:
 				return "Invalid or unordered ripple event time."
-			if event.get("kind") not in ["drop", "impact"] or not _array(event.get("position"), 2, -1000000.0, 1000000.0):
+			if event.get("kind") not in ["drop", "impact", "splash"] or not _array(event.get("position"), 2, -1000000.0, 1000000.0):
 				return "Invalid ripple event."
 			if not _number(event.get("strength"), 0.05, 2.0) or not _number(event.get("radius"), 0.25, 3.0):
 				return "Invalid ripple impact parameters."
 			previous_time = float(event.time)
+	if take.has("performance"):
+		error = PerformanceTake.validate(take.performance, float(take.duration), scene, take.settings)
+		if not error.is_empty():
+			return error
+	if take.has("initial_ripples"):
+		error = preload("res://ripples.gd").validate_state(take.initial_ripples)
+		if not error.is_empty():
+			return error
 	data = take
 	audio_path = selected_audio
 	cursor = 0
+	performance = null
+	if take.has("performance"):
+		performance = PerformanceTake.new()
+		performance.frames = take.performance
 	return ""
 
 
-func apply_at(time: float, scene: Node) -> void:
+func apply_at(time: float, scene: Node) -> String:
 	var samples: Array = data.samples
+	if time < float(samples[cursor].time):
+		cursor = 0
 	while cursor + 1 < samples.size() - 1 and float(samples[cursor + 1].time) < time:
 		cursor += 1
 	var a: Dictionary = samples[cursor]
@@ -91,6 +109,7 @@ func apply_at(time: float, scene: Node) -> void:
 	for i in cascades.size():
 		cascades[i].displacement_scale = lerpf(a.waves[i][0], b.waves[i][0], weight)
 		cascades[i].foam_amount = lerpf(a.waves[i][1], b.waves[i][1], weight)
+	return performance.apply_at(time, scene) if performance != null else ""
 
 
 func _number(value: Variant, minimum: float, maximum: float) -> bool:

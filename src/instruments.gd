@@ -1,0 +1,202 @@
+extends Node
+
+signal changed
+signal struck(id: String, note: int, speed: float)
+
+const Mallet = preload("res://xylophone.gd")
+const Drum = preload("res://drum.gd")
+const TYPES := {"mallet": Mallet, "drum": Drum}
+const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad"}
+const MAX_INSTRUMENTS := 16
+
+var objects: Array[Node3D] = []
+
+
+func _ready() -> void:
+	_register(get_node("../Xylophone"), "xylophone", "mallet", "Mallet 1")
+	_register(get_node("../Drum"), "drum", "drum", "Drum 1")
+
+
+func _register(receiver: Node3D, id: String, kind: String, label: String) -> void:
+	receiver.instrument_id = id
+	receiver.instrument_type = kind
+	receiver.instrument_label = label
+	receiver.impact_played.connect(func(note: int, speed: float): struck.emit(id, note, speed))
+	objects.append(receiver)
+
+
+func get_instrument(id: String) -> Node3D:
+	for receiver in objects:
+		if receiver.instrument_id == id:
+			return receiver
+	return null
+
+
+func any_enabled() -> bool:
+	for receiver in objects:
+		if receiver.enabled:
+			return true
+	return false
+
+
+func create_instrument(kind: String) -> Dictionary:
+	if not TYPES.has(kind):
+		return {"error": "Unknown instrument type: " + kind}
+	if objects.size() >= MAX_INSTRUMENTS:
+		return {"error": "Instrument limit reached (%d)." % MAX_INSTRUMENTS}
+	var receiver := _append(kind, ResourceUID.id_to_text(ResourceUID.create_id()), "%s %d" % [TYPE_NAMES[kind], objects.size() + 1])
+	var error: String = receiver.set_enabled(true)
+	if not error.is_empty():
+		_remove(receiver)
+		return {"error": error}
+	receiver.place_ahead()
+	for attempt in objects.size():
+		var occupied := false
+		for other in objects:
+			if other != receiver and other.enabled and other.global_position.distance_to(receiver.global_position) < 40.0:
+				occupied = true
+				break
+		if not occupied:
+			break
+		receiver.global_position += receiver.camera.global_basis.x * 40.0
+	changed.emit()
+	return {"instrument": receiver}
+
+
+func _append(kind: String, id: String, label: String) -> Node3D:
+	var receiver: Node3D = TYPES[kind].new()
+	receiver.name = "Instrument"
+	get_parent().add_child(receiver, true)
+	_register(receiver, id, kind, label)
+	return receiver
+
+
+func remove_instrument(id: String) -> String:
+	var receiver := get_instrument(id)
+	if receiver == null:
+		return "The selected instrument no longer exists."
+	_remove(receiver)
+	changed.emit()
+	return ""
+
+
+func _remove(receiver: Node3D) -> void:
+	receiver.set_enabled(false)
+	objects.erase(receiver)
+	get_parent().remove_child(receiver)
+	receiver.queue_free()
+
+
+func settings_snapshot() -> Array:
+	var result: Array = []
+	for receiver in objects:
+		var data := {
+			"id": receiver.instrument_id, "type": receiver.instrument_type, "label": receiver.instrument_label,
+			"enabled": receiver.enabled, "volume": receiver.volume, "drop_height": receiver.drop_height,
+			"position": [receiver.global_position.x, receiver.global_position.y, receiver.global_position.z],
+			"rotation": [receiver.global_rotation.x, receiver.global_rotation.y, receiver.global_rotation.z],
+		}
+		if receiver.instrument_type == "mallet":
+			data.sound = receiver.sound_bank
+			data.note_labels = receiver.note_labels_visible
+			data.manual_note = receiver.manual_note
+		else:
+			data.size = [receiver.pad_bounds.size.x, receiver.pad_bounds.size.y, receiver.pad_bounds.size.z]
+			data.offset = [receiver.pad_bounds.position.x, receiver.pad_bounds.position.y, receiver.pad_bounds.position.z]
+		result.append(data)
+	return result
+
+
+static func validate_settings(data: Variant) -> String:
+	if not data is Array or data.size() > MAX_INSTRUMENTS:
+		return "Invalid instruments list (maximum %d)." % MAX_INSTRUMENTS
+	var ids: Dictionary = {}
+	for item in data:
+		if not item is Dictionary or not valid_id(item.get("id")) or ids.has(item.id):
+			return "Invalid or duplicate instrument identity."
+		ids[item.id] = true
+		if not item.get("type") is String or not TYPES.has(item.type):
+			return "Unknown instrument type."
+		if not item.get("label") is String or item.label.strip_edges().is_empty() or item.label.length() > 80 or "\n" in item.label or "\r" in item.label:
+			return "Invalid instrument label."
+		if not item.get("enabled") is bool:
+			return "Invalid instrument enable state."
+		for key in ["position", "rotation"]:
+			if not _vector(item.get(key), -1000000.0, 1000000.0):
+				return "Invalid instrument pose."
+		if not _number(item.get("volume"), 0, 1) or not _number(item.get("drop_height"), 0.5, 8.0):
+			return "Invalid instrument volume or manual drop height."
+		if item.type == "mallet":
+			if not _number(item.get("sound"), 0, Mallet.MalletSamples.BANK_NAMES.size() - 1) or float(item.sound) != floorf(float(item.sound)) or not item.get("note_labels") is bool:
+				return "Invalid mallet instrument sound or labels."
+			if not _number(item.get("manual_note"), Mallet.FIRST_NOTE, Mallet.LAST_NOTE) or float(item.manual_note) != floorf(float(item.manual_note)):
+				return "Invalid manual mallet note."
+		elif not _vector(item.get("size"), 0.1, 80.0) or not _vector(item.get("offset"), -1000000.0, 1000000.0):
+			return "Invalid drum dimensions."
+	return ""
+
+
+static func valid_id(value: Variant) -> bool:
+	return value is String and not value.is_empty() and value != "water" and value.length() <= 64 and not "\n" in value and not "\r" in value
+
+
+static func _number(value: Variant, minimum: float, maximum: float) -> bool:
+	return (value is float or value is int) and is_finite(float(value)) and value >= minimum and value <= maximum
+
+
+static func _vector(value: Variant, minimum: float, maximum: float) -> bool:
+	if not value is Array or value.size() != 3:
+		return false
+	for number in value:
+		if not _number(number, minimum, maximum):
+			return false
+	return true
+
+
+func apply_settings(data: Array) -> String:
+	if get_node("../TakeCapture").active:
+		return "Stop offline take capture before restoring instruments."
+	var error := validate_settings(data)
+	if not error.is_empty():
+		return error
+	for item in data:
+		if item.type == "mallet" and item.enabled:
+			error = Mallet.MalletSamples.new().load_library()
+			if not error.is_empty():
+				return error
+			break
+	var keep: Dictionary = {}
+	for item in data:
+		keep[item.id] = true
+	for receiver in objects.duplicate():
+		if not keep.has(receiver.instrument_id):
+			_remove(receiver)
+	var ordered: Array[Node3D] = []
+	for item in data:
+		var receiver := get_instrument(item.id)
+		if receiver != null and receiver.instrument_type != item.type:
+			_remove(receiver)
+			receiver = null
+		if receiver == null:
+			receiver = _append(item.type, item.id, item.label)
+		receiver.instrument_label = item.label
+		receiver.set_volume(item.volume)
+		receiver.drop_height = item.drop_height
+		if item.type == "mallet":
+			receiver.sound_bank = int(item.sound)
+			receiver.set_note_labels_visible(item.note_labels)
+			receiver.manual_note = int(item.manual_note)
+		else:
+			receiver.pad_bounds = AABB(Vector3(item.offset[0], item.offset[1], item.offset[2]), Vector3(item.size[0], item.size[1], item.size[2]))
+			if receiver.body != null:
+				receiver._rebuild()
+		error = receiver.set_enabled(item.enabled)
+		if not error.is_empty():
+			changed.emit()
+			return error
+		receiver.global_position = Vector3(item.position[0], item.position[1], item.position[2])
+		receiver.global_rotation = Vector3(item.rotation[0], item.rotation[1], item.rotation[2])
+		ordered.append(receiver)
+	objects = ordered
+	changed.emit()
+	return ""

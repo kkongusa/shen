@@ -16,6 +16,7 @@ const MAX_SIDEWAYS_SPEED := 20.0
 
 var bodies: Array[RigidBody3D] = []
 var preview_paused := false
+var replaying := false
 
 
 static func owner_of(node: Node) -> Node:
@@ -139,8 +140,6 @@ func spawn(location: Vector3, velocity: Vector3 = Vector3.ZERO, midi_velocity: i
 func drop(locations: Array[Vector3]) -> String:
 	if preview_paused:
 		return "Resume the preview before dropping hail."
-	if get_node("../TakeCapture").active:
-		return "Hail is unavailable during offline take capture."
 	if locations.is_empty():
 		return "Choose at least one drop location."
 	if reserved() + locations.size() > MAX_HAIL:
@@ -203,6 +202,8 @@ func set_paused(value: bool) -> void:
 
 
 func refresh_pause() -> void:
+	if replaying:
+		return
 	for stone in bodies:
 		var emitter := owner_of(stone)
 		var value: bool = preview_paused or (is_instance_valid(emitter) and emitter.paused)
@@ -218,6 +219,12 @@ func refresh_pause() -> void:
 			stone.angular_velocity = stone.get_meta("paused_angular")
 	for receiver in receivers():
 		receiver.refresh_pause()
+
+
+func begin_replay() -> void:
+	clear()
+	replaying = true
+	set_physics_process(false)
 
 
 func clear_emitter(emitter: Node) -> void:

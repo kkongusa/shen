@@ -56,11 +56,7 @@ func _ready() -> void:
 	_number(defaults, "ui_scale", "UI scale", 0.6, 1.4, 0.1)
 	_number(defaults, "ambient_volume", "Ocean / wind volume (0-1)", 0, 1, 0.01)
 	_number(defaults, "music_volume", "Music / WAV volume (0-1)", 0, 1, 0.01)
-	_choice(defaults, "sound_bank", "Mallet instrument", ["Xylophone", "Marimba"])
-	_check(defaults, "instrument_enabled", "Enable instrument by default")
-	_number(defaults, "instrument_volume", "Mallet volume (0-1)", 0, 1, 0.01)
-	_number(defaults, "drop_height", "Manual instrument drop height (m)", 0.5, 8, 0.5)
-	_check(defaults, "note_labels", "Show instrument note labels")
+	_note(defaults, "Save instrument instances in Instruments... > Save as default.\nEach cloud stores its own instrument reference and MIDI settings.")
 	var recording := _tab(tabs, "Recording")
 	_choice(recording, "record_mode", "Default recording mode", ["Real time", "Offline"])
 	_choice(recording, "resolution", "Offline resolution", ["854 x 480", "1280 x 720", "1920 x 1080", "3840 x 2160", "7680 x 4320"])
@@ -172,9 +168,9 @@ func _read() -> Dictionary:
 
 func _browse(key: String) -> void:
 	picker_field = key
-	var is_file := key in ["scene_file", "score_file"]
+	var is_file := key == "scene_file"
 	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE if is_file else FileDialog.FILE_MODE_OPEN_DIR
-	picker.filters = PackedStringArray(["*.json ; Scene settings JSON"]) if key == "scene_file" else PackedStringArray(["*.mid, *.midi ; MIDI score"]) if key == "score_file" else PackedStringArray()
+	picker.filters = PackedStringArray(["*.json ; Scene settings JSON"]) if is_file else PackedStringArray()
 	picker.title = "Choose " + PATH_LABELS[key]
 	var path: String = fields[key].text.strip_edges()
 	if is_file and FileAccess.file_exists(path):
@@ -212,19 +208,19 @@ func initialize() -> void:
 		return
 	values = result.values
 	menu_defaults = result.menus
-	var warnings := apply_defaults(false)
+	var warnings := apply_defaults()
 	if values.load_scene_on_start:
 		var error: String = app.SettingsFile.new().import_settings(app, values.scene_file)
 		if not error.is_empty():
 			warnings += ("\n" if not warnings.is_empty() else "") + "Startup scene import failed: " + error
-	for warning in [_restore_menus(), _apply_instrument_defaults()]:
-		if not warning.is_empty():
-			warnings += ("\n" if not warnings.is_empty() else "") + warning
+	var menu_warning := _restore_menus()
+	if not menu_warning.is_empty():
+		warnings += ("\n" if not warnings.is_empty() else "") + menu_warning
 	if not warnings.is_empty():
 		app.status.text = warnings
 
 
-func apply_defaults(restore_instrument: bool = true) -> String:
+func apply_defaults() -> String:
 	var warnings: Array[String] = []
 	for key in ["midi_directory", "audio_directory", "output_directory"]:
 		var path: String = values[key]
@@ -261,88 +257,7 @@ func apply_defaults(restore_instrument: bool = true) -> String:
 	app.resolution_choice.select(int(values.resolution))
 	app.fps_choice.select(int(values.frame_rate))
 	app._update_recording_controls()
-	if restore_instrument:
-		var error := _apply_instrument_defaults()
-		if not error.is_empty():
-			warnings.append(error)
 	return "\n".join(warnings)
-
-
-func _apply_instrument_defaults() -> String:
-	var warnings: Array[String] = []
-	app.xylophone.sound_bank = int(values.sound_bank)
-	app.xylophone.drop_height = values.drop_height
-	app.xylophone.set_volume(values.instrument_volume)
-	app.xylophone.set_note_labels_visible(values.note_labels)
-	var controls = app.xylophone_controls
-	controls.sound.select(int(values.sound_bank))
-	controls.height.set_value_no_signal(values.drop_height)
-	controls.volume.set_value_no_signal(values.instrument_volume)
-	controls.show_labels.set_pressed_no_signal(values.note_labels)
-	var error: String = app.xylophone.set_enabled(values.instrument_enabled)
-	if not error.is_empty():
-		warnings.append("Default instrument: " + error)
-	if values.drum_enabled:
-		error = app.xylophone.set_receiver_kind(true)
-		if not error.is_empty():
-			warnings.append("Default drum: " + error)
-	else:
-		app.get_node("Drum").set_enabled(false)
-	if not values.instrument_rotation.is_empty():
-		app.xylophone.global_rotation = Vector3(values.instrument_rotation[0], values.instrument_rotation[1], values.instrument_rotation[2])
-	var receiver_position: Vector3 = app.xylophone.global_position
-	if not values.instrument_position.is_empty():
-		receiver_position = Vector3(values.instrument_position[0], values.instrument_position[1], values.instrument_position[2])
-	app.xylophone.move_receiver(receiver_position)
-	error = _migrate_cloud_midi()
-	if not error.is_empty():
-		warnings.append("Default cloud MIDI: " + error)
-	controls.enabled.set_pressed_no_signal(app.xylophone.enabled)
-	controls.octaves.select(int(values.octave))
-	controls._fill_notes()
-	controls.notes.select(controls.notes.get_item_index(int(values.note) - app.xylophone.FIRST_NOTE))
-	controls.update_controls()
-	var cloud_errors: String = app.get_node("Clouds").take_restore_errors()
-	if not cloud_errors.is_empty():
-		warnings.append(cloud_errors)
-	return "\n".join(warnings)
-
-
-func _migrate_cloud_midi() -> String:
-	if values.score_file.is_empty() and values.hail_cloud.is_empty():
-		return ""
-	var manager = app.get_node("Clouds")
-	var selected := -1
-	for index in manager.configurations.size():
-		if manager.configurations[index].id == values.hail_cloud:
-			selected = index
-			break
-	if selected < 0 and not values.hail_cloud.is_empty():
-		return "Saved hail cloud unavailable. Restore its Clouds defaults or choose another cloud."
-	var created := selected < 0
-	if created:
-		selected = manager.create_cloud()
-		if selected < 0:
-			return "Cannot migrate MIDI defaults: cloud limit reached."
-	var score = manager.emitters[selected]
-	var error := ""
-	if score.get_meta("legacy_midi"):
-		error = score.apply_settings({
-			"target": "xylophone", "file": values.score_file, "include_percussion": values.include_percussion,
-			"loop": values.midi_loop, "custom_silence": values.custom_silence,
-			"silence_before": values.silence_before, "silence_after": values.silence_after,
-			"ignore_velocity": values.ignore_midi_velocity, "drop_height": values.drop_height,
-		})
-		score.set_meta("legacy_midi", false)
-		if created and app.xylophone.enabled:
-			var placement_error: String = score.place_above_target()
-			if not placement_error.is_empty():
-				error += ("\n" if not error.is_empty() else "") + placement_error
-		menu_defaults.clouds = manager.settings_snapshot()
-	for key in ["score_file", "hail_cloud", "include_percussion", "midi_loop", "custom_silence", "silence_before", "silence_after", "ignore_midi_velocity"]:
-		values[key] = PreferencesFile.DEFAULTS[key]
-	app.cloud_controls._select(selected)
-	return error
 
 
 func install_default_buttons() -> void:
@@ -403,22 +318,13 @@ func save_menu(scope: String, button: Button) -> void:
 	var menus := menu_defaults.duplicate(true)
 	if app.take_capture.active or app.offline_export.active or app.recorder.state != app.recorder.State.IDLE:
 		error = "Stop recording or offline rendering before saving defaults."
-	elif scope == "instrument":
-		data.merge({
-			"sound_bank": app.xylophone.sound_bank, "instrument_volume": app.xylophone.volume,
-			"drop_height": app.xylophone.drop_height, "note_labels": app.xylophone.note_labels_visible,
-			"instrument_enabled": app.xylophone.enabled,
-			"instrument_position": [app.xylophone.global_position.x, app.xylophone.global_position.y, app.xylophone.global_position.z],
-			"instrument_rotation": [app.xylophone.global_rotation.x, app.xylophone.global_rotation.y, app.xylophone.global_rotation.z],
-			"drum_enabled": app.get_node("Drum").enabled,
-			"octave": app.xylophone_controls.octaves.get_selected_id(),
-			"note": app.xylophone_controls.notes.get_selected_id() + app.xylophone.FIRST_NOTE,
-		}, true)
 	elif scope == "recording":
 		data.record_mode = app.record_mode.selected
 		data.resolution = app.resolution_choice.selected
 		data.frame_rate = app.fps_choice.selected
 	else:
+		if scope == "instrument":
+			scope = "instruments"
 		if scope == "island_assets":
 			scope = "island"
 		var settings := SettingsFile.new()

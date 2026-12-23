@@ -55,10 +55,8 @@ application restarts.
 - **Startup import:** optionally import that scene JSON when Shen starts.
   This is **off by default**; choosing a file or saving preferences does not
   import it into the current session. Offline take JSON is not a scene JSON.
-- **Defaults:** UI scale, ocean/wind and WAV volume, mallet instrument and
-  volume, manual drop height, note-label visibility and
-  whether the instrument is enabled at startup. It starts disabled unless
-  explicitly saved otherwise.
+- **Defaults:** UI scale and ocean/wind and WAV volume. Instrument instances
+  and their individual properties are saved from **Instruments...**.
 - **Recording:** real-time/offline mode and offline export resolution/frame
   rate. These do not change the live recorder's viewport-based capture quality.
 
@@ -85,8 +83,9 @@ Use **Save as default** in these locations:
   Clouds saves all cloud objects, positions, lights and independent MIDI/hail
   settings, including reference, calibrated drop pattern, trajectory mode, score,
   looping, silence, velocity override and placement clearance.
-- **Xylophone:** enabled state, sound, volume, manual drop height, labels and
-  selected octave/note, plus receiver position/rotation and bars/drum mode.
+- **Instruments:** the complete instrument collection, including each instance's
+  persistent identity, type, name, enabled state, pose, volume, manual drop
+  height, mallet sound/labels/note selection or drum dimensions.
   MIDI and spatial launch maps belong to clouds, independently of receivers.
 - **Offline recording options:** recording mode, resolution and frame rate.
 
@@ -102,10 +101,11 @@ startup JSON for that area; manual scene imports later in the session still
 apply normally. General volume preferences and saved main-menu volumes remain
 synchronized. Use **Settings > Restore standard defaults > Save as default**
 to clear all personal defaults.
-Instrument startup sound, volume and enabled/bars/drum state use personal
-instrument defaults after startup import; any saved instrument pose also wins.
-Use **Xylophone > Save as default** to retain the desired startup receiver.
-Manually importing a scene later applies that scene's receiver state immediately.
+Use **Instruments > Save as default** to retain the desired startup collection,
+and **Clouds > Save as default** to retain cloud-to-instance references.
+Manually importing a scene later applies that scene's complete collection.
+This refactor uses **scene settings version 3** and **preferences version 2**.
+Older files are rejected explicitly; save fresh defaults and scene exports.
 
 For **audio-reactive mode**, select **Audio reactive (WAV only)**, use **Choose WAV**
 and press **Play**. No MIDI file is needed. The prototype measures full-spectrum
@@ -188,12 +188,13 @@ buffers; an exhausted budget is reported in the status bar rather than silently
 clearing earlier impacts. **Clear** resets the field and allows it to resume.
 The GPU simulation uses fixed steps and can slow under sustained low frame rates.
 
-Real-time recording includes ripples. Starting an offline take clears existing
-ripples and cancels any falling test object so replay has a known initial state;
-subsequent drops and impacts are recorded. Ripple settings, drop placement and
-clear are locked until that take stops, but manual and automatic drops remain
-available. Offline replay uses the recorded events; pre-existing ripples are
-not captured. Settings export/import preserves ripple controls and drop
+Real-time recording includes ripples. Offline takes snapshot the existing
+numerical ripple field and any falling test object without clearing or interrupting
+them; subsequent drops and impacts are recorded, including hail that enables
+ripples during capture. Ripple settings, drop placement and clear are locked
+until that take stops, but manual and automatic drops remain available.
+Offline replay restores that field before applying recorded events.
+Settings export/import preserves ripple controls and drop
 position; older settings and takes without ripples continue to load.
 
 ### Cloud objects
@@ -242,16 +243,41 @@ or two. Empty scenes retain the original rendering settings and cost.
 
 Settings export/import and offline takes preserve all cloud positions, sizes,
 shapes, densities and lights. Older settings/takes without clouds load an empty
-cloud list. Cloud editing is locked during offline take capture and cloud MIDI
-playback; other real-time recordings can include live cloud edits.
+cloud list. Cloud geometry editing is locked while that cloud plays MIDI.
+Both offline takes and real-time recordings include live cloud edits.
 
-### Hail xylophone: 88-note instrument
+### Instrument instances
 
-Open **Xylophone...** and enable **88 bars (A0-C8)**. All MIDI pitches **21-108**
+Open **Instruments...** to select, name, enable or delete an instance. Choose
+**Mallet instrument** or **Drum pad** and click **Add instrument** to create
+another. Up to 16 instances can coexist, including multiple copies of either
+type. The initial mallet and drum are both disabled and can also be deleted.
+New instances are placed ahead of the camera with a sideways offset to avoid
+stacking new receivers on top of each other; **Place ahead** and X/Y/Z move only
+the selected instance.
+
+Each instance has independent volume, pose, enabled state and manual drop
+clearance. Mallet instances additionally choose **Xylophone** or **Marimba**,
+note-label visibility and a manual note. Drum pads are separate objects, not a
+mode of a mallet instrument. Multiple enabled instruments can physically
+intercept hail at the same time; the actual first collision chooses the sound.
+Deleting an instance stops only its own audio and removes its colliders; it
+does not delete airborne hail or redirect any cloud to a different instrument.
+
+In **Clouds... > MIDI - hail > Launch-map reference**, select the named
+instrument instance for that cloud. Any cloud can reference any instance,
+including multiple clouds referencing the same one. References are persistent
+IDs, not list indices or a canonical instrument. A deleted reference is shown
+as missing; an existing calibrated drop pattern can still play, but
+recalibration requires choosing an available instance.
+
+### Mallet instruments: 88 notes
+
+Select a mallet instance in **Instruments...** and enable it. All MIDI pitches **21-108**
 have individual bars and colliders, arranged as 52 natural notes with 36 raised,
 recessed accidentals in a familiar piano-style layout. It is placed above mean
 sea level, starting 18 metres ahead of the camera.
-**View all** frames the full instrument; choose an **Octave** and **View octave**
+**View selected** frames the full instrument; choose an **Octave** and **View octave**
 for a closer playing view. Both hide the dialog and main panel.
 **Left-click a bar** to release hail above it; **Ctrl+U** restores the main
 controls. Right mouse still controls flight. Cloud move mode takes precedence
@@ -276,17 +302,16 @@ The dialog also offers:
   including when the instrument is disabled and re-enabled.
 - An octave/note picker and **Drop hail**, plus **Chord: C4 E4 G4** for simultaneous
   drops. The partial end octaves expose only A0-B0 and C8; the default is C4.
-- A **Sound** selector for sampled **Xylophone** or **Marimba**, with the selected
-  instrument's recorded range displayed. Marimba offers a warmer bass option.
+- A **Mallet sound** selector for sampled **Xylophone** or **Marimba**.
+  Marimba offers a warmer bass option.
 - **Manual drop height** of 0.5-8 metres above the bars; default 4 metres, taking about
   0.9 seconds to reach a bar. Sound does **not** start when the button is clicked.
 - A separate **Instrument volume** slider, independent of WAV and ocean volume.
 - **Position X/Y/Z** and **Place ahead** move the receiver without moving or
   cancelling airborne hail, changing cloud calibration or stopping MIDI.
-- **Replace with drum pad** swaps the bars for a wide, physically collidable
-  percussion pad; **Restore bars** switches back. Both work during playback.
-  The volume slider controls either instrument. The pad has its own synthesized
-  drum sound, not a mallet sample selected by the scheduled MIDI pitch.
+- To intercept falling hail with percussion instead, enable or move a separate
+  drum pad into its path and move/disable the mallet instance. The pad plays its
+  own synthesized sound, not a sample selected by the scheduled MIDI pitch.
 - **Clear all hail** stops every cloud, removes all stones and collision
   audio, and clears bar highlights.
 - The last actual impact's bar, MIDI pitch number and approximate incoming speed.
@@ -331,14 +356,18 @@ Preview pause freezes hail and pauses ringing; resuming restores its motion.
 Disabling a receiver leaves airborne hail and existing ringing alone. Bars
 default off and only build geometry and load sounds when first enabled, which
 may briefly pause the UI.
-Use **Real time recording** to record the live experiment and collision audio.
+Both **Real time recording** and **Offline > Capture take** include the live
+experiment and actual collision audio.
 
 Manual drops, MIDI file choreography, existing-cloud emission and saved instrument
 defaults are supported; emergence animation is not yet included.
-Offline take capture is explicitly rejected while bars/drum are enabled,
-cloud MIDI is active, or any physical hail remains, because replay does not yet
-store these physics events. Disable receivers and stop/clear hail before taking
-an ordinary offline take.
+Start a take at any point in a performance, including with enabled receivers,
+active cloud MIDI, airborne hail, or ringing notes. Capture does not restart
+playback, change trajectories, or clear existing ripples. Manual hail, MIDI
+transport, and instrument/cloud controls remain available during capture.
+Instrument movement, enable state, creation/deletion, airborne trajectories,
+and mallet hit flashes are recorded for offline playback. Audio comes from the
+actual live mix; export does not rerun collisions or synthesize notes again.
 
 #### MIDI-choreographed impacts
 
@@ -347,9 +376,9 @@ for arbitrary local `.mid` / `.midi` scores, including files outside the Shen
 project. **No matching WAV is required.** This is separate from the main panel's
 older **MIDI notes + matching WAV** ocean-reactivity mode.
 
-1. Enable the instrument in **Xylophone...** and choose its **Sound** and volume.
+1. Select/enable an instance in **Instruments...** and configure its sound and volume.
 2. In **Clouds...**, create/select a cloud and open **MIDI - hail**.
-   Choose its **Launch-map reference**, set **Placement drop clearance** and click
+   Choose the desired named instance as its **Launch-map reference**, set **Placement drop clearance** and click
    **Place above reference**. This positions the cloud and captures the reference's
    layout as a cloud-relative drop pattern, also retaining world positions for
    optional aimed playback. Then **Choose MIDI...**.
@@ -488,19 +517,25 @@ emergence remain later work.
 Each cloud owns a MIDI scheduler, calibration reference, drop pattern, trajectory mode, placement clearance,
 percussion filtering, looping, silence and velocity override. Multiple clouds
 can play concurrently, including different MIDI files using the same launch region.
-**Xylophone/Marimba** are two sounds of one mallet receiver, not separate objects. Its sound,
-volume, geometry and manual testing controls remain instrument properties.
+**Xylophone/Marimba** are two timbres available independently to every mallet
+instance. Different instances can use different timbres simultaneously. Their
+sound, volume, geometry and manual testing controls remain instrument properties.
 The reference supplies calibration geometry only. The shared `Hail` runtime owns
 all physical bodies; receiver colliders dispatch their actual contacts through
 `receive_hail`, and each receiver selects its own sound/effect. Adding a receiver
 does not require changing cloud playback. **None** leaves an uncalibrated cloud decorative.
 
+The [instrument registry](instruments.gd) owns instance creation, persistent
+identity, collection settings and deletion. The factory's `TYPES`/`TYPE_NAMES`
+tables define the available types; type-specific settings validation/restoration
+and controls must be extended when adding another configurable type.
 New scene-level receivers can extend [impact_receiver.gd](impact_receiver.gd),
 put their colliders on `HailSystem.RECEIVER_LAYER`, and set each collider's
 `hail_receiver` metadata to themselves. Implement
 `receive_hail(collider, stone, speed, velocity)` to play audio/apply effects and
 return the actual MIDI pitch, or -1 for an unpitched response. The base provides
-voice ownership, pause and cleanup across concurrent clouds. `launch_points()`
+voice ownership, pause and cleanup across concurrent clouds. Emit `impact_played`
+for the selected-instance impact display. `launch_points()`
 is needed only to expose a new calibration reference; it is not consulted
 during an existing performance.
 
@@ -537,16 +572,14 @@ Removing a cloud clears only its hail, voices and transport.
 Pausing/stopping one cloud does not affect the others, and custom ending silence
 waits only for that cloud's own voices. The shared body and voice limits still apply.
 
-Save **Clouds > Save as default** for all performers and **Xylophone > Save as
-default** for sound/volume/manual instrument preferences. Clouds have persistent
+Save **Clouds > Save as default** for all performers and **Instruments > Save as
+default** for the complete instrument collection. Clouds and instruments have persistent
 identities, so renumbering does not switch their MIDI settings. Missing score
 files produce explicit warnings and never start playback.
-Legacy instrument MIDI defaults migrate to their saved cloud, or to a new cloud
-when the old mode was **Above bars**; nothing auto-plays. Save cloud defaults to
-retain the migrated configuration. Older scene files without MIDI settings remain
-valid and produce idle decorative clouds until configured.
-Real-time recording includes cloud hail and impact audio; offline instrument
-replay, ocean emergence and melting remain future work.
+Save both menus to preserve the same instrument associations after a restart.
+Old scene/default formats are not migrated.
+Real-time recording and offline takes include cloud hail and impact audio;
+ocean emergence and melting remain future work.
 
 #### Water and physical performance limits
 
@@ -783,9 +816,11 @@ in the recording status. Audio and visuals can have some playback/capture latenc
 For smoother results, choose **Offline**:
 
 1. Set up the scene, camera, music, and volume controls. Click **Capture take** and
-   choose a `.json` filename. Capture starts immediately.
+   choose a `.json` filename. Capture starts immediately, even in the middle of
+   live MIDI/hail playback. Resume the preview first if it is paused.
 2. Press **Play** when desired and move the camera normally. The take records your
-   camera movement, music-driven wave displacement and foam, and the mixed audio,
+   camera movement, instruments/clouds, physical hail and impact visuals,
+   music-driven wave displacement and foam, and the mixed audio,
    including volume changes, muting, and music starting or stopping. Click **Stop
    take** when finished. The capture lasts from start to stop, including any silence.
 3. Click **Render take**, choose the saved JSON, select a resolution and frame rate,
@@ -793,15 +828,22 @@ For smoother results, choose **Offline**:
    cancellation. A separate Godot window may appear during rendering.
 
 The JSON is human-readable and stores timed camera positions, rotations, field of
-view, wave values and the initial scene settings. A separate WAV file is saved beside
+view, wave values, timed performance state and the initial scene settings.
+Pre-existing ripples are stored as compressed numerical tile data.
+A separate WAV file is saved beside
 it; keep both files together when moving or sharing the take. The WAV contains the
 actual mixed sound, so you can render the same take again without the original music
-file. Reusing the same JSON filename creates a new WAV; older WAVs are not removed.
+or cloud MIDI files. Live instruments can be edited/deleted after capture without
+changing the saved performance. Reusing the same JSON filename creates a new WAV;
+older WAVs are not removed.
 The JSON is limited to 128 MiB and the float WAV to just under 4 GiB.
 
-Scene appearance, island, and advanced ocean settings are captured **at the start
-of the take**; changes to these settings during capture are not replayed. Camera
-and wave values are interpolated between recorded samples. The ocean is simulated
+Island, mood, and advanced ocean settings are captured **at the start
+of the take**; changes to these settings during capture are not replayed.
+Instrument/cloud changes and impact flashes are replayed from timed samples.
+Camera, hail positions, and wave values are interpolated between recorded samples.
+Hail is replayed visually rather than resimulated, so export speed cannot change
+the recorded collisions or double-play their sound. The ocean is simulated
 again at export, so individual wave and spray details may differ from the live view.
 The camera cannot be steered live during the offline export: record a new take to
 change its path. Very low live frame rates can still limit the fidelity of captured

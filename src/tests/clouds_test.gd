@@ -86,14 +86,17 @@ func _run() -> void:
 	check(scene.xylophone.set_enabled(true).is_empty(), "enable a reference to calibrate a persistent launch map")
 	scene.xylophone.global_rotation = Vector3(0, 0.35, 0)
 	scene.xylophone.move_receiver(Vector3(-3.2, 6.1, 14.4))
-	check(score.calibrate().is_empty() and scene.xylophone.set_receiver_kind(true).is_empty(), "calibrate the bars and replace them with a drum without changing the map")
+	check(score.calibrate().is_empty(), "calibrate a specific mallet instance")
+	scene.get_node("Drum").global_transform = scene.xylophone.global_transform
+	scene.xylophone.set_enabled(false)
+	scene.get_node("Drum").set_enabled(true)
 	check(score.set_aimed_trajectories(true).is_empty(), "explicitly select optional aimed trajectories for the round-trip check")
 	var path := "user://cloud-settings-%d.json" % scene.get_instance_id()
 	var expected: Array = clouds.settings_snapshot()
 	var error: String = settings.export_settings(scene, path)
 	check(error.is_empty(), "export cloud settings: " + error)
 	scene.xylophone.move_receiver(Vector3(10, 4, 20))
-	check(scene.xylophone.set_receiver_kind(false).is_empty(), "change the live receiver before importing its saved state")
+	check(scene.get_node("Drum").set_enabled(false).is_empty() and scene.xylophone.set_enabled(true).is_empty(), "change the live receiver before importing its saved state")
 	controls._delete()
 	error = settings.import_settings(scene, path)
 	check(error.is_empty() and JSON.stringify(clouds.settings_snapshot()) == JSON.stringify(expected) and not clouds.any_active(), "cloud geometry, MIDI file, target and playback options round-trip without playing: " + error)
@@ -110,7 +113,7 @@ func _run() -> void:
 		check(not settings._validate(malformed, scene).is_empty(), "invalid cloud trajectory configuration is rejected: " + field)
 	for field in ["enabled", "position", "rotation", "sound", "volume"]:
 		var malformed := snapshot.duplicate(true)
-		malformed.receivers[field] = {"enabled": 1, "position": [0, INF, 0], "rotation": [], "sound": 0.5, "volume": -1}[field]
+		malformed.instruments[0][field] = {"enabled": 1, "position": [0, INF, 0], "rotation": [], "sound": 0.5, "volume": -1}[field]
 		check(not settings._validate(malformed, scene).is_empty(), "malformed physical receiver state is rejected: " + field)
 	for launch_map in [{"060": [0, 1, 0]}, {"60": [0, INF, 0]}, {"60": [0, 1]}, {"128": [0, 1, 0]}]:
 		var malformed := snapshot.duplicate(true)
@@ -125,7 +128,7 @@ func _run() -> void:
 	check(settings._validate(legacy_cloud, scene).is_empty(), "legacy clouds without persistent identities remain importable")
 	for field in ["target", "file", "include_percussion", "silence_before", "drop_height"]:
 		var malformed := snapshot.duplicate(true)
-		malformed.clouds[0].midi[field] = {"target": "missing-instrument", "file": "relative.mid", "include_percussion": 1, "silence_before": -0.1, "drop_height": INF}[field]
+		malformed.clouds[0].midi[field] = {"target": "bad\nidentity", "file": "relative.mid", "include_percussion": 1, "silence_before": -0.1, "drop_height": INF}[field]
 		check(not settings._validate(malformed, scene).is_empty(), "malformed cloud MIDI setting is rejected: " + field)
 	for invalid in [null, {}, "clouds", [null]]:
 		var data: Dictionary = snapshot.duplicate(true)
@@ -139,9 +142,9 @@ func _run() -> void:
 	controls.update_controls()
 	var before: Array = clouds.settings_snapshot()
 	controls._create()
+	check(clouds.objects.size() == before.size() + 1, "offline capture permits creating a cloud")
 	controls._delete()
-	controls._place()
-	check(controls.create_button.disabled and not controls.brightness.editable and clouds.settings_snapshot() == before, "offline capture locks cloud creation, deletion and editing")
+	check(not controls.create_button.disabled and controls.brightness.editable and clouds.settings_snapshot() == before, "offline capture permits cloud creation, deletion and editing")
 	scene.take_capture.active = false
 	controls.update_controls()
 	var legacy: Dictionary = snapshot.duplicate(true)

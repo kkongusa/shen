@@ -4,6 +4,7 @@ signal status_changed(message: String)
 
 const SettingsFile = preload("res://settings_file.gd")
 const TakeFile = preload("res://take_file.gd")
+const PerformanceTake = preload("res://performance_take.gd")
 const MAX_AUDIO_BYTES := 4294967259
 const FLIGHT_SAMPLE_INTERVAL := 1.0 / 60.0
 
@@ -24,19 +25,24 @@ var settings: Dictionary
 var wave_phase: Array = []
 var samples: Array = []
 var ripple_events: Array = []
+var performance: PerformanceTake
+var initial_ripples: Dictionary = {}
 
 
 func start(path: String, scene: Node) -> String:
 	if active:
 		return "A take is already being captured."
-	if scene.xylophone.enabled or scene.get_node("Drum").enabled or scene.get_node("Clouds").any_active() or not scene.get_node("Hail").bodies.is_empty():
-		return "Disable live instruments and stop/clear hail before capturing an offline take. Use Real time recording for hail impacts."
+	if scene.preview_paused:
+		return "Resume the preview before capturing a take."
 	if not path.to_lower().ends_with(".json"):
 		return "Choose a take filename ending in .json."
 	var snapshot: Dictionary = SettingsFile.new()._snapshot(scene)
 	var error: String = SettingsFile.new()._validate(snapshot, scene)
 	if not error.is_empty():
 		return "Cannot capture current settings: " + error
+	initial_ripples = scene.ripples.capture_state()
+	if initial_ripples.has("error"):
+		return "Cannot capture ripples: " + initial_ripples.error
 	var token := "%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
 	var base := path.get_file().get_basename()
 	audio_path = path.get_base_dir().path_join("%s-audio-%s.wav" % [base, token])
@@ -59,8 +65,7 @@ func start(path: String, scene: Node) -> String:
 		wave_phase.append(cascade.time)
 	samples.clear()
 	ripple_events.clear()
-	if scene.ripples.enabled:
-		scene.ripples.clear()
+	performance = PerformanceTake.new()
 	audio_frames = 0
 	last_status_second = -1
 	sample_rate = int(AudioServer.get_mix_rate())
@@ -74,7 +79,7 @@ func start(path: String, scene: Node) -> String:
 	flight.about_to_start.connect(_flight_transition)
 	flight.about_to_stop.connect(_flight_transition)
 	_capture_until(start_usec)
-	status_changed.emit("Capturing take 00:00" + (" (ripples cleared)" if scene.ripples.enabled else ""))
+	status_changed.emit("Capturing take 00:00")
 	return ""
 
 
@@ -115,14 +120,18 @@ func stop() -> void:
 	_disconnect_flight()
 	_disconnect_ripples()
 	if error.is_empty():
+		error = PerformanceTake.validate(performance.frames, duration, app, settings)
+	if error.is_empty():
 		var data := {
-			"version": 1,
+			"version": 2,
 			"duration": duration,
 			"audio_file": audio_path.get_file(),
 			"settings": settings,
 			"wave_phase": wave_phase,
 			"samples": samples,
 			"ripple_events": ripple_events,
+			"initial_ripples": initial_ripples,
+			"performance": performance.frames,
 		}
 		var content := JSON.stringify(data, "\t") + "\n"
 		if content.to_utf8_buffer().size() > TakeFile.MAX_FILE_SIZE:
@@ -204,6 +213,7 @@ func _capture_until(timestamp: int) -> void:
 			samples.append(_sample(sample_time, flight.pose_at_usec(sample_usec), interpolated))
 			sample_time += FLIGHT_SAMPLE_INTERVAL
 	samples.append(_sample(time, transform, waves))
+	performance.capture(time, app)
 
 
 func _flight_transition() -> void:

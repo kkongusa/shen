@@ -443,12 +443,13 @@ func test_physical_receivers(scene: Node) -> void:
 	check(score.play().is_empty(), "launch another C4 stone before replacing the receiver")
 	await ticks(4)
 	stone = hail.bodies[0]
-	check(instrument.set_receiver_kind(true).is_empty() and pad.enabled and not instrument.enabled and score.active and hail.bodies.has(stone), "replacing bars with a drum pad keeps the active transport and existing stone")
+	pad.global_transform = instrument.global_transform
+	check(instrument.set_enabled(false).is_empty() and pad.set_enabled(true).is_empty() and score.active and hail.bodies.has(stone), "independently enabling a drum below airborne hail keeps the active transport and existing stone")
 	await wait_finished(score)
 	check(impacts.size() == 1 and impacts[0].note == 35 and pad.sample != null and not pad.voices.is_empty() and pad.voices[(pad.next_voice - 1 + pad.voices.size()) % pad.voices.size()].stream == pad.sample, "the actual drum collider, not the scheduled C4 note, selects synthesized drum audio")
 	check(has_audio(drum_capture), "a real drum collision produces non-silent audio on its receiver bus")
 	AudioServer.remove_bus_effect(drum_bus, 1)
-	check(instrument.set_receiver_kind(false).is_empty(), "restore bars without recalibrating the cloud")
+	check(pad.set_enabled(false).is_empty() and instrument.set_enabled(true).is_empty(), "restore bars without recalibrating the cloud")
 	instrument.global_transform = original
 
 	var splashes: Array[Vector2] = []
@@ -461,7 +462,7 @@ func test_physical_receivers(scene: Node) -> void:
 	AudioServer.add_bus_effect(water_bus, water_capture)
 	scene.ripple_controls.enabled.button_pressed = false
 	var on_ripple := func(kind, position, _strength, _radius):
-		if kind == "impact":
+		if kind == "splash":
 			splashes.append(position)
 	var on_contact := func(body, receiver, _note):
 		if receiver == scene.get_node("WaterReceiver"):

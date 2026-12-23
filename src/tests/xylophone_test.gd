@@ -315,13 +315,6 @@ func _run() -> void:
 	check(actual_notes.size() == 88, "every natural and accidental bar is reachable by falling hail")
 	for index in actual_notes.size():
 		check(actual_notes[index] == index + 21, "full-range contact selects MIDI note %d without neighboring-bar interference" % (index + 21))
-	var take_path := "user://xylophone-must-not-capture.json"
-	error = scene.take_capture.start(take_path, scene)
-	check(error.contains("Real time") and not scene.take_capture.active and not FileAccess.file_exists(take_path), "unsupported offline capture is rejected before creating any files")
-	scene.take_capture.active = true
-	controls.update_controls()
-	check(controls.enabled.disabled and not instrument.set_enabled(false).is_empty(), "an existing offline take cannot enable or alter the prototype")
-	scene.take_capture.active = false
 	controls.update_controls()
 	controls.volume.value = 0.0
 	check(AudioServer.is_bus_mute(bus), "instrument volume zero fully mutes its dedicated bus")
@@ -335,17 +328,18 @@ func _run() -> void:
 	var body_count: int = instrument.bars.size()
 	controls.enabled.button_pressed = false
 	check(not instrument.enabled and instrument.hail_system.bodies.size() == 1, "disabling hides the receiver but does not delete independently falling hail")
-	check(scene.take_capture.start(take_path, scene).contains("Real time") and not scene.take_capture.active, "offline capture also rejects independently falling hail after its instrument is disabled")
 	check(not drop(instrument, [0]).is_empty(), "disabled drops fail explicitly")
 	controls.enabled.button_pressed = true
 	check(instrument.bars.size() == body_count, "re-enabling reuses bars and cached tones")
 	for label in instrument.note_labels:
 		check(not label.visible, "re-enabling the instrument preserves hidden note labels")
 	instrument.clear_hail()
-	controls._receiver_kind(true)
-	check(scene.take_capture.start(take_path, scene).contains("Real time") and not scene.take_capture.active, "an enabled drum pad cannot silently enter unsupported offline capture")
-	await ticks(3)
 	var pad = scene.get_node("Drum")
+	pad.global_transform = instrument.global_transform
+	instrument.set_enabled(false)
+	pad.set_enabled(true)
+	controls.select_instance(pad.instrument_id)
+	await ticks(3)
 	click.pressed = true
 	click.position = camera.unproject_position(pad.body.global_position + Vector3.UP * 0.11)
 	root.push_input(click, true)
@@ -358,9 +352,10 @@ func _run() -> void:
 	for axis in 3:
 		moved_position[axis] = snappedf(moved_position[axis], 0.01)
 		controls.position_inputs[axis].value = moved_position[axis]
-	check(instrument.global_position.is_equal_approx(moved_position) and pad.global_transform.is_equal_approx(instrument.global_transform), "all three live position controls move the active drum receiver on the correct axes")
+	check(pad.global_position.is_equal_approx(moved_position) and not pad.global_position.is_equal_approx(instrument.global_position), "all three live position controls move only the selected drum, independently of the mallet")
 	instrument.clear_hail()
-	controls._receiver_kind(false)
+	pad.set_enabled(false)
+	instrument.set_enabled(true)
 	AudioServer.remove_bus_effect(bus, 1)
 	scene.queue_free()
 	await process_frame

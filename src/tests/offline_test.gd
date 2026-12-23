@@ -112,7 +112,7 @@ func _run() -> void:
 	scene._start_take(take_path)
 	check(capture.active and scene.record_start.disabled and not scene.record_stop.disabled and scene.preview_pause.disabled, "take starts through application controls and prevents pausing")
 	check(scene.island_controls.get_node("Parameters/Generate").disabled and scene.island_controls.get_node("Parameters/Randomize").disabled, "capturing a take prevents population regeneration")
-	check(scene.cloud_controls.create_button.disabled and not scene.cloud_controls.brightness.editable, "capturing a take locks cloud objects and their lights")
+	check(not scene.cloud_controls.create_button.disabled and scene.cloud_controls.brightness.editable, "capturing a take leaves live cloud controls available")
 	if not capture.active:
 		quit(1)
 		return
@@ -309,6 +309,9 @@ func _run() -> void:
 		last_sample.time = 0.1
 		short_take.duration = 0.1
 		short_take.samples = [short_take.samples[0], last_sample]
+		var last_performance: Dictionary = short_take.performance[0].duplicate(true)
+		last_performance.time = 0.1
+		short_take.performance = [short_take.performance[0], last_performance]
 		var short_file := FileAccess.open(short_take_path, FileAccess.WRITE)
 		short_file.store_string(JSON.stringify(short_take))
 		short_file.close()

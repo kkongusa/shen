@@ -118,6 +118,95 @@ func clear() -> void:
 	_publish_tiles()
 
 
+func capture_state() -> Dictionary:
+	if not runtime_error.is_empty():
+		return {"error": runtime_error}
+	var activity_data := context.device.buffer_get_data(activity.rid)
+	if activity_data.size() != MAX_TILES * 8:
+		return {"error": "Could not read the initial ripple activity."}
+	var data := {"tiles": [], "steps": steps, "accumulator": accumulator, "pending": [],
+		"activity": Marshalls.raw_to_base64(activity_data)}
+	for coordinate: Vector2i in tiles:
+		var layer: int = tiles[coordinate]
+		var bytes := context.device.texture_get_data(textures[current].rid, layer)
+		if bytes.size() != blank.size():
+			return {"error": "Could not read the initial ripple field."}
+		data.tiles.append({"position": [coordinate.x, coordinate.y], "layer": layer,
+			"data": Marshalls.raw_to_base64(bytes.compress(FileAccess.COMPRESSION_DEFLATE))})
+	for event in pending:
+		data.pending.append([event.x, event.y, event.z, event.w])
+	return data
+
+
+static func validate_state(data: Variant) -> String:
+	if not data is Dictionary or not data.get("tiles") is Array or data.tiles.size() > MAX_TILES:
+		return "Invalid initial ripple tiles."
+	if not _number(data.get("steps"), 0, 1000000000) or float(data.steps) != floorf(float(data.steps)) or not _number(data.get("accumulator"), 0, STEP * MAX_STEPS):
+		return "Invalid initial ripple clock."
+	if not data.get("activity") is String or Marshalls.base64_to_raw(data.activity).size() != MAX_TILES * 8:
+		return "Invalid initial ripple activity."
+	var layers := {}
+	var coordinates := {}
+	for tile in data.tiles:
+		if not tile is Dictionary or not _number(tile.get("layer"), 0, MAX_TILES - 1) or float(tile.layer) != floorf(float(tile.layer)) or layers.has(int(tile.layer)):
+			return "Invalid initial ripple layer."
+		if not tile.get("position") is Array or tile.position.size() != 2:
+			return "Invalid initial ripple coordinate."
+		for value in tile.position:
+			if not _number(value, -1000000, 1000000) or float(value) != floorf(float(value)):
+				return "Invalid initial ripple coordinate."
+		var coordinate := Vector2i(tile.position[0], tile.position[1])
+		if coordinates.has(coordinate) or not tile.get("data") is String:
+			return "Invalid or duplicate initial ripple tile."
+		var compressed := Marshalls.base64_to_raw(tile.data)
+		if compressed.is_empty() or compressed.decompress(RESOLUTION * RESOLUTION * 8, FileAccess.COMPRESSION_DEFLATE).size() != RESOLUTION * RESOLUTION * 8:
+			return "Invalid initial ripple field."
+		layers[int(tile.layer)] = true
+		coordinates[coordinate] = true
+	if not data.get("pending") is Array:
+		return "Invalid pending ripple impacts."
+	for event in data.pending:
+		if not event is Array or event.size() != 4:
+			return "Invalid pending ripple impact."
+		for axis in 4:
+			var limits: Array = [[-1000000, 1000000], [-1000000, 1000000], [0.25, 3.0], [0.05, 2.0]][axis]
+			if not _number(event[axis], limits[0], limits[1]):
+				return "Invalid pending ripple impact."
+	return ""
+
+
+static func _number(value: Variant, minimum: float, maximum: float) -> bool:
+	return (value is float or value is int) and is_finite(float(value)) and value >= minimum and value <= maximum
+
+
+func restore_state(data: Dictionary) -> String:
+	var error := validate_state(data)
+	if not error.is_empty():
+		return error
+	clear()
+	for tile in data.tiles:
+		var coordinate := Vector2i(tile.position[0], tile.position[1])
+		var layer := int(tile.layer)
+		var bytes := Marshalls.base64_to_raw(tile.data).decompress(RESOLUTION * RESOLUTION * 8, FileAccess.COMPRESSION_DEFLATE)
+		for texture in textures:
+			var result := context.device.texture_update(texture.rid, layer, bytes)
+			if result != OK:
+				return "Cannot restore ripple tile: " + error_string(result)
+		tiles[coordinate] = layer
+		slots[layer] = coordinate
+		layer_count = maxi(layer_count, layer + 1)
+	steps = int(data.steps)
+	accumulator = float(data.accumulator)
+	var activity_data := Marshalls.base64_to_raw(data.activity)
+	var activity_error := context.device.buffer_update(activity.rid, 0, activity_data.size(), activity_data)
+	if activity_error != OK:
+		return "Cannot restore ripple activity: " + error_string(activity_error)
+	for event in data.pending:
+		pending.append(Vector4(event[0], event[1], event[2], event[3]))
+	_publish_tiles()
+	return ""
+
+
 func _process(delta: float) -> void:
 	if paused or context == null or not runtime_error.is_empty():
 		return

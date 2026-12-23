@@ -1,11 +1,17 @@
 extends Node3D
 
+signal impact_played(note: int, speed: float)
+
 const HailSystem = preload("res://hail_system.gd")
 const VOICES := 128
 
 @onready var hail_system = $"../Hail"
-@onready var take_capture = $"../TakeCapture"
+@onready var camera: Camera3D = $"../Ocean/Camera"
 
+var instrument_id := ""
+var instrument_type := ""
+var instrument_label := ""
+var drop_height := 4.0
 var enabled := false
 var volume := 0.7
 var audio_bus := ""
@@ -79,6 +85,21 @@ func set_volume(value: float) -> void:
 		var bus := AudioServer.get_bus_index(audio_bus)
 		AudioServer.set_bus_mute(bus, value <= 0.0)
 		AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(value, 0.0001)))
+
+
+func move_receiver(location: Vector3) -> void:
+	global_position = location
+
+
+func place_ahead() -> void:
+	var direction := -camera.global_basis.z
+	direction.y = 0.0
+	if direction.length_squared() < 0.0001:
+		direction = Vector3.FORWARD
+	direction = direction.normalized()
+	global_position = camera.global_position + direction * 18.0
+	global_position.y = hail_system.water.global_position.y + 4.5
+	look_at(global_position + direction, Vector3.UP)
 
 
 func _exit_tree() -> void:

@@ -75,7 +75,12 @@ func _run() -> void:
 	if not _begin("apply_settings"):
 		_finish()
 		return
-	failure = SettingsFile.new()._apply(scene, take.data.settings, {}, {})
+	var replay_settings: Dictionary = take.data.settings.duplicate(true)
+	if take.data.has("performance"):
+		for cloud in replay_settings.get("clouds", []):
+			if cloud.has("midi"):
+				cloud.midi.file = ""
+	failure = SettingsFile.new()._apply(scene, replay_settings, {}, {})
 	if not _end("apply_settings", -1, {"island_resolution": scene.get_node("Island").resolution}):
 		_finish()
 		return
@@ -88,7 +93,10 @@ func _run() -> void:
 	var water = scene.ocean.get_node("Water")
 	water.set_process(false)
 	water.wave_generator.set_process(false)
-	scene.ripples.begin_replay(take.data.get("ripple_events", []))
+	failure = scene.ripples.begin_replay(take.data.get("ripple_events", []), take.data.get("initial_ripples", {}))
+	if not failure.is_empty():
+		_finish()
+		return
 	scene.ocean.should_render_imgui = false
 	scene.get_node("Controls").visible = false
 	AudioServer.set_bus_mute(0, true)
@@ -158,7 +166,9 @@ func _run() -> void:
 			break
 		if not _begin("apply_take", index):
 			break
-		take.apply_at(float(index) / int(job.fps), scene)
+		failure = take.apply_at(float(index) / int(job.fps), scene)
+		if not failure.is_empty():
+			break
 		var ripple_error: String = scene.ripples.replay_to(float(index) / int(job.fps))
 		if not _end("apply_take", index):
 			break

@@ -123,7 +123,7 @@ func hail_impact(position: Vector2, impact_strength: float, impact_radius: float
 	var error: String = simulation.impact(position, impact_strength, impact_radius)
 	if not error.is_empty():
 		return error
-	event_occurred.emit("impact", position, impact_strength, impact_radius)
+	event_occurred.emit("splash", position, impact_strength, impact_radius)
 	return ""
 
 
@@ -148,14 +148,56 @@ func _process(delta: float) -> void:
 				event_occurred.emit("impact", center, strength, radius)
 
 
-func begin_replay(events: Array) -> void:
+func capture_state() -> Dictionary:
+	var position := ball.global_position
+	var data := {"enabled": enabled, "falling": falling, "fall_time": fall_time,
+		"ball": [position.x, position.y, position.z]}
+	if enabled:
+		data.simulation = simulation.capture_state()
+		if data.simulation.has("error"):
+			return {"error": data.simulation.error}
+	return data
+
+
+static func validate_state(data: Variant) -> String:
+	if not data is Dictionary or not data.get("enabled") is bool or not data.get("falling") is bool:
+		return "Invalid initial ripple state."
+	if not RippleSim._number(data.get("fall_time"), 0, 86400) or not data.get("ball") is Array or data.ball.size() != 3:
+		return "Invalid initial ripple drop."
+	for value in data.ball:
+		if not RippleSim._number(value, -1000000, 1000000):
+			return "Invalid initial ripple drop position."
+	return RippleSim.validate_state(data.get("simulation")) if data.enabled else ""
+
+
+func begin_replay(events: Array, initial: Dictionary = {}) -> String:
 	set_process(false)
 	replay_events = events
 	replay_cursor = 0
 	replay_time = 0.0
+	if not initial.is_empty():
+		var error := validate_state(initial)
+		if not error.is_empty():
+			return error
+	if not enabled and (not events.is_empty() or initial.get("enabled", false)):
+		var error := set_enabled(true)
+		if not error.is_empty():
+			return error
 	if enabled:
 		simulation.set_process(false)
 		clear()
+		if initial.get("enabled", false):
+			var error: String = simulation.restore_state(initial.simulation)
+			if not error.is_empty():
+				return error
+			replay_time = -float(initial.simulation.accumulator)
+	if not initial.is_empty():
+		falling = initial.falling
+		fall_time = initial.fall_time
+		replay_drop_time = -fall_time
+		ball.global_position = Vector3(initial.ball[0], initial.ball[1], initial.ball[2])
+		ball.visible = falling
+	return ""
 
 
 func replay_to(time: float) -> String:
@@ -185,8 +227,9 @@ func _replay_events_until(time: float) -> void:
 			ball.global_position = Vector3(position.x, water.global_position.y + DROP_HEIGHT, position.y)
 			ball.visible = true
 		else:
-			falling = false
-			ball.visible = false
+			if event.kind == "impact":
+				falling = false
+				ball.visible = false
 			simulation.impact(position, event.strength, event.radius)
 		replay_cursor += 1
 

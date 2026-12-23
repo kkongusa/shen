@@ -1,4 +1,4 @@
-[gd_scene load_steps=24 format=3]
+[gd_scene load_steps=25 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -23,6 +23,7 @@
 [ext_resource type="Script" path="res://hail_system.gd" id="21"]
 [ext_resource type="Script" path="res://water_receiver.gd" id="22"]
 [ext_resource type="Script" path="res://drum.gd" id="23"]
+[ext_resource type="Script" path="res://instruments.gd" id="24"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -58,6 +59,9 @@ script = ExtResource("15")
 [node name="Xylophone" type="Node3D" parent="."]
 visible = false
 script = ExtResource("17")
+
+[node name="Instruments" type="Node" parent="."]
+script = ExtResource("24")
 
 [node name="AutoFlight" type="Node" parent="."]
 script = ExtResource("10")
@@ -144,7 +148,7 @@ script = ExtResource("16")
 
 [node name="Xylophone" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
 layout_mode = 2
-text = "Xylophone..."
+text = "Instruments..."
 script = ExtResource("18")
 
 [node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options"]

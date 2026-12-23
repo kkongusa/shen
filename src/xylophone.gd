@@ -36,10 +36,8 @@ static func keyboard_depth() -> float:
 	return depth
 
 
-@onready var camera: Camera3D = $"../Ocean/Camera"
 @onready var water: Node3D = $"../Ocean/Water"
 
-var drop_height := 4.0
 var bars: Array[StaticBody3D] = []
 var note_labels: Array[Label3D] = []
 var note_labels_visible := true
@@ -48,6 +46,7 @@ var materials: Array[StandardMaterial3D] = []
 var flashes: Array[float] = []
 var samples := MalletSamples.new()
 var sound_bank := 0
+var manual_note := 60
 
 
 static func note_name(note: int) -> String:
@@ -55,8 +54,6 @@ static func note_name(note: int) -> String:
 
 
 func set_enabled(value: bool) -> String:
-	if take_capture.active:
-		return "Stop capturing the offline take before changing the xylophone."
 	if value == enabled:
 		return ""
 	if value and bars.is_empty():
@@ -70,30 +67,6 @@ func set_enabled(value: bool) -> String:
 	for bar in bars:
 		bar.collision_layer = BAR_LAYER if value else 0
 	return ""
-
-
-func set_receiver_kind(drum: bool) -> String:
-	var pad = get_node("../Drum")
-	if take_capture.active:
-		return "Stop offline take capture before replacing an instrument."
-	var error := set_enabled(true)
-	if not error.is_empty():
-		return error
-	if drum:
-		pad.fit_to(self)
-		pad.set_volume(volume)
-		error = pad.set_enabled(true)
-		if error.is_empty():
-			set_enabled(false)
-	else:
-		error = pad.set_enabled(false)
-	return error
-
-
-func move_receiver(location: Vector3) -> void:
-	global_position = location
-	if get_node("../Drum").enabled:
-		get_node("../Drum").global_transform = global_transform
 
 
 func set_note_labels_visible(value: bool) -> void:
@@ -182,17 +155,6 @@ func _build_stand(material: Material) -> void:
 				count += 1
 
 
-func place_ahead() -> void:
-	var direction := -camera.global_basis.z
-	direction.y = 0.0
-	if direction.length_squared() < 0.0001:
-		direction = Vector3.FORWARD
-	direction = direction.normalized()
-	global_position = camera.global_position + direction * 18.0
-	global_position.y = water.global_position.y + 4.5
-	look_at(global_position + direction, Vector3.UP)
-
-
 func focus_camera(index: int = -1, source_cloud: Node3D = null) -> void:
 	var bounds := AABB()
 	var first := true
@@ -221,7 +183,7 @@ func focus_camera(index: int = -1, source_cloud: Node3D = null) -> void:
 
 
 func drop(indices: Array[int]) -> String:
-	if not enabled and not get_node("../Drum").enabled:
+	if not enabled:
 		return "Enable the xylophone prototype first."
 	if indices.is_empty():
 		return "Choose at least one bar."
@@ -257,6 +219,7 @@ func receive_hail(body: Node, stone: RigidBody3D, speed: float, velocity: int) -
 	play_impact(sample, bars[index].global_position, stone, speed, velocity)
 	flashes[index] = 0.22
 	struck.emit(index, FIRST_NOTE + index, speed)
+	impact_played.emit(FIRST_NOTE + index, speed)
 	return FIRST_NOTE + index
 
 

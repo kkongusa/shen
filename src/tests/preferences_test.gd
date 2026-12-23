@@ -25,7 +25,7 @@ func _run() -> void:
 	invalid.ui_scale = 1.05
 	check(not model.validate(invalid).is_empty(), "off-step numeric preferences are rejected")
 	invalid.ui_scale = 1.0
-	invalid.note_labels = "yes"
+	invalid.load_scene_on_start = "yes"
 	check(not model.validate(invalid).is_empty(), "invalid checkbox values are rejected")
 	check(not model.save_preferences(folder.path_join("missing/preferences.cfg"), PreferencesFile.DEFAULTS).is_empty(), "write errors are explicit")
 
@@ -48,8 +48,7 @@ func _run() -> void:
 	data.merge({
 		"midi_directory": folder.path_join("MIDI files"), "audio_directory": folder,
 		"output_directory": folder, "scene_file": json_path, "ui_scale": 1.1,
-		"ambient_volume": 0.23, "music_volume": 0.45, "sound_bank": 1,
-		"instrument_volume": 0.55, "drop_height": 6.0, "note_labels": false,
+		"ambient_volume": 0.23, "music_volume": 0.45,
 		"record_mode": 1, "resolution": 0, "frame_rate": 1,
 	}, true)
 	settings._fill(data)
@@ -61,22 +60,22 @@ func _run() -> void:
 	check(scene.audio_dialog.current_dir == folder and scene.import_settings_dialog.current_path == json_path, "WAV and scene import pickers use their configured defaults")
 	check(scene.record_dialog.current_dir == folder and scene.record_dialog.current_file == "ocean.mp4" and scene.take_save_dialog.current_file == "ocean-take.json", "output paths apply without losing suggested save filenames")
 	check(is_equal_approx(root.content_scale_factor, 1.1) and is_equal_approx(scene.ambient_volume_slider.value, 0.23), "UI and audio defaults apply immediately")
-	check(not scene.xylophone.enabled and scene.xylophone.sound_bank == 1 and scene.xylophone.drop_height == 6 and not scene.xylophone.note_labels_visible, "instrument defaults apply without secretly enabling it")
+	check(not scene.xylophone.enabled and scene.xylophone.sound_bank == 0 and scene.xylophone.drop_height == 4, "general settings do not rewrite independent instrument instances")
 	check(scene.record_mode.selected == 1 and scene.resolution_choice.selected == 0 and scene.fps_choice.selected == 1, "recording defaults update the actual export controls")
 	settings.pressed.emit()
-	settings.fields.drop_height.value = 8.0
+	settings.fields.ui_scale.value = 1.4
 	settings.dialog.get_cancel_button().pressed.emit()
 	await process_frame
-	check(scene.xylophone.drop_height == 6.0 and model.load_preferences(config_path).values.drop_height == 6.0, "Cancel discards edits without changing live or saved defaults")
+	check(is_equal_approx(root.content_scale_factor, 1.1) and model.load_preferences(config_path).values.ui_scale == 1.1, "Cancel discards edits without changing live or saved defaults")
 	settings.pressed.emit()
 	settings.tabs.current_tab = 1
 	await process_frame
-	var pending_edit: LineEdit = settings.fields.drop_height.get_line_edit()
+	var pending_edit: LineEdit = settings.fields.ui_scale.get_line_edit()
 	pending_edit.grab_focus()
-	pending_edit.text = "7.5"
+	pending_edit.text = "1.2"
 	settings.dialog.confirmed.emit()
 	await process_frame
-	check(scene.xylophone.drop_height == 7.5, "Save commits an in-progress numeric edit")
+	check(is_equal_approx(root.content_scale_factor, 1.2), "Save commits an in-progress numeric edit")
 	settings.pressed.emit()
 	settings._fill(data)
 	await process_frame
@@ -108,7 +107,7 @@ func _run() -> void:
 	root.add_child(restarted)
 	await process_frame
 	check(is_equal_approx(restarted.smoothing_slider.value, 4.2), "a new session imports the configured scene JSON only when requested")
-	check(restarted.xylophone.drop_height == 6 and restarted.xylophone.sound_bank == 1 and restarted.resolution_choice.selected == 0, "personal defaults survive a new session and scene import")
+	check(is_equal_approx(root.content_scale_factor, 1.1) and restarted.resolution_choice.selected == 0, "personal defaults survive a new session and scene import")
 	check(is_equal_approx(restarted.ambient_volume_slider.value, 0.1), "scene-specific volumes intentionally override startup volume defaults")
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty():
@@ -122,7 +121,7 @@ func _run() -> void:
 		await process_frame
 	DirAccess.remove_absolute(data.midi_directory)
 	restarted.general_settings.initialize()
-	check(restarted.status.text.contains("unavailable") and restarted.xylophone.drop_height == 6, "missing removable folders warn without discarding other preferences")
+	check(restarted.status.text.contains("unavailable") and is_equal_approx(root.content_scale_factor, 1.1), "missing removable folders warn without discarding other preferences")
 	var file := FileAccess.open(json_path, FileAccess.WRITE)
 	file.store_string("{not JSON}")
 	file.close()

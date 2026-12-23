@@ -9,15 +9,17 @@ const HailSystem = preload("res://hail_system.gd")
 const HIT_LINGER := HailSystem.HIT_LINGER
 const MAX_SILENCE := 3600.0
 const DEFAULTS := {
-	"target": "xylophone", "file": "", "include_percussion": false,
+	"target": "", "file": "", "include_percussion": false,
 	"loop": false, "custom_silence": false, "silence_before": 0.0, "silence_after": 0.0,
 	"ignore_velocity": false, "drop_height": 4.0,
 }
 
-var instrument: Node3D
+var instrument: Node3D:
+	get:
+		return manager.target(target_id)
 var cloud: Node3D
 var manager: Node
-var target_id := "xylophone"
+var target_id := ""
 var selected_path := ""
 var ignore_velocity := false
 var drop_height := 4.0
@@ -80,8 +82,8 @@ static func validate_settings(data: Variant) -> String:
 				return "Invalid cloud MIDI " + key
 		elif not value is String:
 			return "Invalid cloud MIDI " + key
-		elif key == "target" and value not in ["", "xylophone", "water"]:
-			return "Unknown launch-map reference."
+		elif key == "target" and (value.length() > 64 or "\n" in value or "\r" in value):
+			return "Invalid launch-map reference identity."
 		elif key == "file" and ("\n" in value or "\r" in value or (not value.is_empty() and (not value.is_absolute_path() or value.begins_with("res://") or value.begins_with("user://") or value.get_extension().to_lower() not in ["mid", "midi"]))):
 			return "Use an absolute .mid or .midi path for cloud MIDI."
 	if data.has("launch_map"):
@@ -127,7 +129,6 @@ func apply_settings(data: Dictionary) -> String:
 	if not error.is_empty():
 		return error
 	target_id = data.target
-	instrument = manager.target(target_id)
 	ignore_velocity = data.ignore_velocity
 	drop_height = data.drop_height
 	include_percussion = data.include_percussion
@@ -164,13 +165,12 @@ func apply_settings(data: Dictionary) -> String:
 func set_target(id: String) -> String:
 	if active:
 		return "Stop this cloud before changing its launch-map reference."
-	if id not in ["", "xylophone", "water"]:
+	if not id.is_empty() and manager.target(id) == null:
 		return "Unknown launch-map reference."
 	if id == target_id:
 		return ""
 	stop()
 	target_id = id
-	instrument = manager.target(id)
 	launch_map.clear()
 	launch_origin = Vector3.ZERO
 	_filter_notes()
@@ -183,8 +183,8 @@ func geometry() -> Dictionary:
 
 
 func calibrate() -> String:
-	if active or manager.get_parent().get_node("TakeCapture").active:
-		return "Stop this cloud or offline take capture before recalibrating its launch map."
+	if active:
+		return "Stop this cloud before recalibrating its launch map."
 	if not is_instance_valid(instrument) or not instrument.enabled:
 		return "Enable the reference instrument to calibrate a launch map."
 	launch_map = instrument.launch_points()
@@ -195,8 +195,8 @@ func calibrate() -> String:
 
 
 func set_aimed_trajectories(value: bool) -> String:
-	if active or manager.get_parent().get_node("TakeCapture").active:
-		return "Stop this cloud or offline take capture before changing its trajectory mode."
+	if active:
+		return "Stop this cloud before changing its trajectory mode."
 	aimed_trajectories = value
 	status_changed.emit()
 	return ""
@@ -227,8 +227,8 @@ func focus_camera() -> String:
 
 
 func place_above_target() -> String:
-	if active or manager.get_parent().get_node("TakeCapture").active:
-		return "Stop this cloud or offline take capture before placing it."
+	if active:
+		return "Stop this cloud before placing it."
 	if not is_instance_valid(instrument) or not instrument.enabled:
 		return "Enable and choose the launch-map reference first."
 	stop()
@@ -247,8 +247,6 @@ func _status(message: String) -> void:
 func load_file(filename: String) -> String:
 	if active:
 		return "Stop MIDI playback before selecting another file."
-	if manager.get_parent().get_node("TakeCapture").active:
-		return "Stop capturing the offline take before loading MIDI."
 	selected_path = filename
 	var result := MidiFile.new().load_file(filename)
 	path = ""
@@ -316,8 +314,6 @@ func play() -> String:
 			return error
 	if physics.preview_paused:
 		return "Resume the preview before playing MIDI."
-	if manager.get_parent().get_node("TakeCapture").active:
-		return "MIDI hail is unavailable during offline take capture."
 	if notes.is_empty():
 		return "Choose a MIDI file with notes in the launch map's range, or include percussion."
 	gravity = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)

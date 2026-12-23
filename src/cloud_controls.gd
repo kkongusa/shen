@@ -2,8 +2,7 @@ extends Button
 
 @onready var app = get_node("../../../../..")
 @onready var clouds = app.get_node("Clouds")
-@onready var take_capture = app.get_node("TakeCapture")
-@onready var instrument = app.get_node("Xylophone")
+@onready var instruments = app.get_node("Instruments")
 
 var dialog: AcceptDialog
 var choices: OptionButton
@@ -95,6 +94,7 @@ func _ready() -> void:
 		_refresh()
 	)
 	clouds.playback_changed.connect(update_controls)
+	instruments.changed.connect(update_controls)
 	_refresh()
 
 
@@ -108,12 +108,9 @@ func _build_midi_tab() -> void:
 	tabs.add_child(layout)
 	var target_row := _row(layout, "Launch-map reference")
 	midi_target = OptionButton.new()
-	midi_target.add_item("None")
-	midi_target.add_item("88-key mallet instrument (Xylophone / Marimba)")
-	midi_target.add_item("Water (flat mean-level surface)")
 	target_row.add_child(midi_target)
 	midi_target.item_selected.connect(func(index):
-		var error: String = emitter().set_target(["", "xylophone", "water"][index])
+		var error: String = emitter().set_target(midi_target.get_item_metadata(index))
 		_report(error)
 	)
 	drop_height = SpinBox.new()
@@ -297,12 +294,10 @@ func _vector_row(parent: Node, title: String, minimum: float, maximum: float, in
 
 
 func _locked() -> bool:
-	return take_capture.active or (emitter() != null and emitter().active)
+	return emitter() != null and emitter().active
 
 
 func _create() -> void:
-	if take_capture.active:
-		return
 	selected = clouds.create_cloud()
 	if selected == -1:
 		app.status.text = "Cloud limit reached (%d). Delete a cloud before creating another." % clouds.MAX_CLOUDS
@@ -375,7 +370,7 @@ func update_controls() -> void:
 	if locked:
 		_stop_moving()
 	var editable := selected >= 0 and not locked
-	create_button.disabled = take_capture.active or clouds.objects.size() >= clouds.MAX_CLOUDS
+	create_button.disabled = clouds.objects.size() >= clouds.MAX_CLOUDS
 	delete_button.disabled = not editable
 	place_button.disabled = not editable
 	move_button.disabled = not editable
@@ -384,26 +379,45 @@ func update_controls() -> void:
 		input.editable = editable
 	color.disabled = not editable
 	hint.modulate = Color(1, 0.8, 0.5) if locked else Color.WHITE
-	hint.text = "Stop cloud MIDI playback or offline take capture to edit clouds." if locked else "Create a cloud near the camera, then drag it or edit X/Y/Z.\nX/Z: ground position; Y: altitude. Size: width/height/depth."
+	hint.text = "Stop this cloud's MIDI playback to edit its geometry." if locked else "Create a cloud near the camera, then drag it or edit X/Y/Z.\nX/Z: ground position; Y: altitude. Size: width/height/depth."
 	var score := emitter()
+	midi_target.clear()
+	midi_target.add_item("None")
+	midi_target.set_item_metadata(0, "")
+	for receiver in instruments.objects:
+		midi_target.add_item(receiver.instrument_label)
+		midi_target.set_item_metadata(midi_target.item_count - 1, receiver.instrument_id)
+	midi_target.add_item("Water (flat mean-level surface)")
+	midi_target.set_item_metadata(midi_target.item_count - 1, "water")
+	var target_index := 0
+	if score != null:
+		target_index = -1
+		for index in midi_target.item_count:
+			if midi_target.get_item_metadata(index) == score.target_id:
+				target_index = index
+				break
+		if target_index < 0:
+			midi_target.add_item("Missing reference: " + score.target_id)
+			target_index = midi_target.item_count - 1
+			midi_target.set_item_metadata(target_index, score.target_id)
 	var playing: bool = score != null and score.active
 	var reference_available: bool = score != null and is_instance_valid(score.instrument) and score.instrument.enabled
 	var available: bool = score != null and (not score.launch_map.is_empty() or reference_available)
 	for control in [midi_target, midi_choose, midi_drums, midi_aimed, midi_loop, midi_custom_silence]:
 		control.disabled = score == null or locked
-	ignore_velocity.disabled = score == null or take_capture.active
+	ignore_velocity.disabled = score == null
 	drop_height.editable = score != null and not locked
 	place_target.disabled = not reference_available or locked
 	calibrate_button.disabled = not reference_available or locked
-	view_target.disabled = not available or instrument.paused
-	midi_play.disabled = not available or locked or instrument.paused or score.notes.is_empty()
-	midi_pause.disabled = not playing or instrument.preview_paused
-	midi_stop.disabled = score == null or take_capture.active
+	view_target.disabled = not available or app.preview_paused
+	midi_play.disabled = not available or locked or app.preview_paused or score.notes.is_empty()
+	midi_pause.disabled = not playing or app.preview_paused
+	midi_stop.disabled = score == null
 	midi_before.editable = score != null and not locked and score.custom_silence
 	midi_after.editable = midi_before.editable
 	midi_pause.text = "Resume" if playing and score.paused else "Pause"
 	if score != null:
-		midi_target.select(["", "xylophone", "water"].find(score.target_id))
+		midi_target.select(target_index)
 		drop_height.set_value_no_signal(score.drop_height)
 		midi_drums.set_pressed_no_signal(score.include_percussion)
 		midi_aimed.set_pressed_no_signal(score.aimed_trajectories)

@@ -522,7 +522,7 @@ func run() -> void:
 	file.store_string(JSON.stringify(legacy_data))
 	file.close()
 	scene._import_settings(invalid_path)
-	check(scene.status.text.begins_with("Settings imported:") and not island.visible and not island_controls.enabled.button_pressed, "version 1 settings import and hide the island")
+	check(scene.status.text.begins_with("Settings import failed:") and island.visible and island_controls.enabled.button_pressed, "unsupported old settings are rejected without changing the scene")
 	var legacy_island: Dictionary = settings_data.duplicate(true)
 	for field in scene.SettingsFile.ISLAND_DETAIL_FIELDS:
 		legacy_island.island.erase(field)

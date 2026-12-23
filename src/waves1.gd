@@ -38,7 +38,10 @@ enum Mode { MIDI, AUDIO }
 @onready var ripples = $Ripples
 @onready var ripple_controls = $Controls/Panel/Layout/SettingsButtons/Ripples
 @onready var cloud_controls = $Controls/Panel/Layout/SettingsButtons/Clouds
-@onready var xylophone = $Xylophone
+@onready var instruments = $Instruments
+var xylophone: Node3D:
+	get:
+		return get_node("Instruments").get_instrument("xylophone")
 @onready var xylophone_controls = $Controls/Panel/Layout/SettingsButtons/Xylophone
 @onready var general_settings = $Controls/Panel/Layout/Header/GeneralSettings
 @onready var import_settings_dialog: FileDialog = $Controls/ImportSettingsDialog

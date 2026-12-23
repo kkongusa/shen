@@ -57,11 +57,12 @@ func _run() -> void:
 	controls.octaves.select(5)
 	controls.octaves.item_selected.emit(5)
 	controls.notes.select(controls.notes.get_item_index(79 - scene.xylophone.FIRST_NOTE))
+	controls.notes.item_selected.emit(controls.notes.selected)
 	var score_path := ProjectSettings.globalize_path("res://demo.mid")
 	check(cloud_controls.emitter().load_file(score_path).is_empty(), "load a cloud score without starting it")
 	settings.default_buttons.instrument.pressed.emit()
 	var saved: Dictionary = model.load_preferences(path)
-	check(saved.values.instrument_enabled and saved.values.sound_bank == 1 and saved.values.score_file.is_empty() and saved.menus.flight.duration == 91, "instrument defaults preserve sound settings without claiming cloud MIDI settings")
+	check(saved.menus.instruments[0].enabled and saved.menus.instruments[0].sound == 1 and saved.menus.flight.duration == 91, "instrument collection defaults preserve sound settings without claiming cloud MIDI settings")
 
 	scene.record_mode.select(1)
 	scene.resolution_choice.select(0)
@@ -92,7 +93,7 @@ func _run() -> void:
 	scene.music_volume_slider.value = 0.65
 	settings.default_buttons.main.pressed.emit()
 	saved = model.load_preferences(path)
-	check(saved.menus.size() == 6 and saved.menus.island.radius == 73 and saved.menus.clouds.size() == 1, "saving main defaults preserves all independent menu snapshots")
+	check(saved.menus.size() == 7 and saved.menus.island.radius == 73 and saved.menus.clouds.size() == 1, "saving main defaults preserves all independent menu snapshots")
 	settings.pressed.emit()
 	settings.fields.midi_directory.text = folder
 	settings.fields.ambient_volume.value = 0.21
@@ -154,9 +155,12 @@ func _run() -> void:
 		restarted.xylophone_controls.dialog.hide()
 		await process_frame
 
-	check(restarted.xylophone.set_receiver_kind(true).is_empty(), "choose the drum receiver for saved defaults")
+	var saved_pad = restarted.get_node("Drum")
+	saved_pad.global_transform = restarted.xylophone.global_transform
+	check(saved_pad.set_enabled(true).is_empty() and restarted.xylophone.set_enabled(false).is_empty(), "enable a separate drum instance for saved defaults")
 	var saved_receiver_position: Vector3 = restarted.xylophone.global_position + Vector3(1, 0.3, 2)
 	restarted.xylophone.move_receiver(saved_receiver_position)
+	saved_pad.move_receiver(saved_receiver_position)
 	restarted.general_settings.default_buttons.instrument.pressed.emit()
 	saved = model.load_preferences(path)
 	saved.menus.flight.duration = -20
@@ -174,7 +178,7 @@ func _run() -> void:
 	await process_frame
 	invalid.general_settings.dialog.confirmed.emit()
 	await process_frame
-	check(model.load_preferences(path).menus.is_empty() and not model.load_preferences(path).values.instrument_enabled, "restoring standard defaults clears saved menu overrides")
+	check(model.load_preferences(path).menus.is_empty(), "restoring standard defaults clears saved menu overrides")
 	invalid.queue_free()
 	await process_frame
 	var standard = load("res://waves1.tscn").instantiate()
@@ -184,47 +188,9 @@ func _run() -> void:
 	check(not standard.xylophone.enabled and standard.mood.preset.selected == 0 and standard.general_settings.menu_defaults.is_empty(), "cleared defaults remain cleared on the next restart")
 	standard.queue_free()
 	await process_frame
-	var missing_cloud := PreferencesFile.DEFAULTS.duplicate()
-	missing_cloud.hail_cloud = "missing-cloud"
-	check(model.save_preferences(path, missing_cloud).is_empty(), "prepare a saved cloud choice whose scene clouds are missing")
-	var unavailable = load("res://waves1.tscn").instantiate()
-	unavailable.preferences_path = path
-	root.add_child(unavailable)
-	await process_frame
-	check(unavailable.status.text.contains("Default cloud MIDI") and unavailable.status.text.contains("unavailable") and unavailable.get_node("Clouds").objects.is_empty() and not unavailable.get_node("Clouds").any_active(), "missing saved clouds warn without secretly creating an emitter or starting playback")
-	unavailable.queue_free()
-	await process_frame
-	var legacy := PreferencesFile.DEFAULTS.duplicate()
-	legacy.score_file = score_path
-	legacy.instrument_enabled = true
-	legacy.ignore_midi_velocity = true
-	legacy.midi_loop = true
-	legacy.silence_before = 0.3
-	check(model.save_preferences(path, legacy).is_empty(), "prepare pre-cloud instrument MIDI defaults")
-	var migrated = load("res://waves1.tscn").instantiate()
-	migrated.preferences_path = path
-	root.add_child(migrated)
-	await process_frame
-	var migrated_clouds = migrated.get_node("Clouds")
-	check(migrated_clouds.emitters.size() == 1 and migrated_clouds.emitters[0].path == score_path and migrated_clouds.emitters[0].ignore_velocity and migrated_clouds.emitters[0].loop_enabled and not migrated_clouds.any_active(), "legacy Above bars MIDI settings migrate to a real cloud without starting playback")
-	migrated.general_settings.default_buttons.clouds.pressed.emit()
-	check(model.load_preferences(path).menus.clouds[0].midi.file == score_path and model.load_preferences(path).values.score_file.is_empty(), "saving migrated cloud defaults replaces legacy instrument MIDI ownership")
-	var migrated_snapshot: Array = migrated_clouds.settings_snapshot()
-	migrated_snapshot[0].erase("midi")
-	legacy.hail_cloud = migrated_snapshot[0].id
-	check(model.save_preferences(path, legacy, {"clouds": migrated_snapshot}).is_empty(), "prepare a legacy selected cloud and instrument-owned MIDI defaults")
-	migrated.queue_free()
-	await process_frame
-	var rebound = load("res://waves1.tscn").instantiate()
-	rebound.preferences_path = path
-	root.add_child(rebound)
-	await process_frame
-	check(rebound.get_node("Clouds").objects.size() == 1 and rebound.get_node("Clouds").emitters[0].path == score_path and rebound.get_node("Clouds").emitters[0].ignore_velocity, "legacy MIDI migrates to the matching saved cloud rather than creating a duplicate")
-	var missing_score: Array = rebound.get_node("Clouds").settings_snapshot()
+	var missing_score: Array = saved.menus.clouds.duplicate(true)
 	missing_score[0].midi.file = folder.path_join("unavailable.mid")
 	check(model.save_preferences(path, PreferencesFile.DEFAULTS, {"clouds": missing_score}).is_empty(), "prepare a cloud whose external MIDI has moved")
-	rebound.queue_free()
-	await process_frame
 	var missing = load("res://waves1.tscn").instantiate()
 	missing.preferences_path = path
 	root.add_child(missing)

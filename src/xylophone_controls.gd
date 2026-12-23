@@ -1,10 +1,20 @@
 extends Button
 
-@onready var app = get_node("../../../../..")
-@onready var instrument = app.get_node("Xylophone")
-@onready var take_capture = app.get_node("TakeCapture")
+const Mallet = preload("res://xylophone.gd")
 
+@onready var app = get_node("../../../../..")
+@onready var instruments = app.get_node("Instruments")
+
+var selected_id := "xylophone"
+var instrument: Node3D:
+	get:
+		return instruments.get_instrument(selected_id)
 var dialog: AcceptDialog
+var choices: OptionButton
+var type_choice: OptionButton
+var create_button: Button
+var delete_button: Button
+var label_input: LineEdit
 var enabled: CheckBox
 var show_labels: CheckBox
 var octaves: OptionButton
@@ -22,37 +32,56 @@ var sound_info: Label
 var last_hit: Label
 var play_hint: Label
 var position_inputs: Array[SpinBox] = []
-var drum_button: Button
-var bars_button: Button
 
 
 func _ready() -> void:
 	dialog = AcceptDialog.new()
-	dialog.title = "Hail xylophone - 88 notes"
+	dialog.title = "Instrument instances"
 	dialog.ok_button_text = "Close"
 	add_child(dialog)
 	var layout := VBoxContainer.new()
 	dialog.add_child(layout)
+	var instances := HBoxContainer.new()
+	layout.add_child(instances)
+	choices = OptionButton.new()
+	choices.custom_minimum_size.x = 210
+	choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	instances.add_child(choices)
+	choices.item_selected.connect(func(index): select_instance(choices.get_item_metadata(index)))
+	delete_button = _button(instances, "Delete selected", _delete)
+	var creation := HBoxContainer.new()
+	layout.add_child(creation)
+	type_choice = OptionButton.new()
+	for kind in instruments.TYPES:
+		type_choice.add_item(instruments.TYPE_NAMES[kind])
+		type_choice.set_item_metadata(type_choice.item_count - 1, kind)
+	type_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	creation.add_child(type_choice)
+	create_button = _button(creation, "Add instrument", _create)
+	label_input = LineEdit.new()
+	label_input.placeholder_text = "Instance name"
+	label_input.max_length = 80
+	layout.add_child(label_input)
+	label_input.text_submitted.connect(func(_text): _rename())
+	label_input.focus_exited.connect(_rename)
 	var toggles := HBoxContainer.new()
 	layout.add_child(toggles)
 	enabled = CheckBox.new()
-	enabled.text = "Enable 88 bars (A0-C8)"
+	enabled.text = "Enable selected instrument"
 	toggles.add_child(enabled)
 	enabled.toggled.connect(_enable)
 	show_labels = CheckBox.new()
 	show_labels.text = "Show note labels"
-	show_labels.button_pressed = instrument.note_labels_visible
 	toggles.add_child(show_labels)
-	show_labels.toggled.connect(instrument.set_note_labels_visible)
+	show_labels.toggled.connect(func(value): instrument.set_note_labels_visible(value))
 	var sound_row := HBoxContainer.new()
 	layout.add_child(sound_row)
 	var sound_label := Label.new()
-	sound_label.text = "Sound"
+	sound_label.text = "Mallet sound"
 	sound_row.add_child(sound_label)
 	sound = OptionButton.new()
-	for name in instrument.MalletSamples.BANK_NAMES:
-		sound.add_item(name)
-	sound.tooltip_text = "CC0 VCSL recordings by Versilian Studios / Sam Gossner. Marimba offers a warmer bass extension."
+	for bank in Mallet.MalletSamples.BANK_NAMES:
+		sound.add_item(bank)
 	sound.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sound_row.add_child(sound)
 	sound.item_selected.connect(func(index): instrument.sound_bank = index; update_controls())
@@ -61,10 +90,8 @@ func _ready() -> void:
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_button = _button(placement, "Place ahead", _place)
-	drum_button = _button(placement, "Replace with drum pad", func(): _receiver_kind(true))
-	bars_button = _button(placement, "Restore bars", func(): _receiver_kind(false))
-	view_button = _button(placement, "View all", _view)
-	view_button.tooltip_text = "Focus the camera and hide the panels. Left-click bars to drop hail. Ctrl+U restores controls."
+	view_button = _button(placement, "View selected", _view)
+	chord_button = _button(placement, "Chord: C4 E4 G4", func(): _drop([39, 43, 46]))
 	var actions := HBoxContainer.new()
 	layout.add_child(actions)
 	octaves = OptionButton.new()
@@ -75,11 +102,15 @@ func _ready() -> void:
 	notes = OptionButton.new()
 	actions.add_child(notes)
 	_fill_notes()
-	octaves.item_selected.connect(func(_index): _fill_notes())
+	octaves.item_selected.connect(func(_index):
+		_fill_notes()
+		if instrument != null and instrument.instrument_type == "mallet":
+			instrument.manual_note = notes.get_selected_id() + Mallet.FIRST_NOTE
+	)
+	notes.item_selected.connect(func(_index): instrument.manual_note = notes.get_selected_id() + Mallet.FIRST_NOTE)
 	drop_button = _button(actions, "Drop hail", func(): _drop([notes.get_selected_id()]))
 	octave_button = _button(actions, "View octave", func(): _view(true))
-	chord_button = _button(placement, "Chord: C4 E4 G4", func(): _drop([60 - instrument.FIRST_NOTE, 64 - instrument.FIRST_NOTE, 67 - instrument.FIRST_NOTE]))
-	clear_button = _button(actions, "Clear all hail", func(): instrument.clear_hail())
+	clear_button = _button(actions, "Clear all hail", func(): app.get_node("Hail").clear())
 	var position_row := HBoxContainer.new()
 	layout.add_child(position_row)
 	for axis in 3:
@@ -100,44 +131,45 @@ func _ready() -> void:
 	var height_row := HBoxContainer.new()
 	layout.add_child(height_row)
 	var height_label := Label.new()
-	height_label.text = "Manual drop height above bars (m)"
+	height_label.text = "Manual drop clearance (m)"
 	height_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	height_row.add_child(height_label)
 	height = SpinBox.new()
 	height.min_value = 0.5
 	height.max_value = 8.0
 	height.step = 0.5
-	height.value = instrument.drop_height
 	height_row.add_child(height)
 	height.value_changed.connect(func(value): instrument.drop_height = value)
 	var volume_row := HBoxContainer.new()
 	layout.add_child(volume_row)
 	var volume_label := Label.new()
-	volume_label.text = "Instrument volume"
+	volume_label.text = "Selected instrument volume"
 	volume_row.add_child(volume_label)
 	volume = HSlider.new()
 	volume.min_value = 0.0
 	volume.max_value = 1.0
 	volume.step = 0.01
-	volume.value = instrument.volume
 	volume.custom_minimum_size.x = 200
 	volume.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	volume_row.add_child(volume)
-	volume.value_changed.connect(func(value): instrument.set_volume(value); app.get_node("Drum").set_volume(value))
+	volume.value_changed.connect(func(value): instrument.set_volume(value))
 	last_hit = Label.new()
 	last_hit.text = "No impacts yet."
 	layout.add_child(last_hit)
 	var explanation := Label.new()
-	explanation.text = "Actual collisions choose the sound. Move X/Y/Z or swap\nreceivers while hail falls; launch maps do not follow.\nSet up MIDI in Clouds... > MIDI - hail.\nClear all hail stops all clouds. Use Real time recording."
+	explanation.text = "Each cloud can reference any instrument instance in Clouds... > MIDI - hail.\nActual collisions choose the sound; moving or deleting an instrument\nnever redirects airborne hail. Takes include live hail and instrument audio."
 	layout.add_child(explanation)
 	play_hint = Label.new()
 	play_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	play_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	play_hint.text = "Xylophone: left-click a bar to drop hail. Ctrl+U restores/hides controls."
+	play_hint.text = "Left-click any instrument to drop hail. Ctrl+U restores/hides controls."
 	call_deferred("_attach_play_hint")
 	pressed.connect(func(): update_controls(); dialog.popup_centered())
-	instrument.struck.connect(func(_index, note, speed): last_hit.text = "Impact: %s (MIDI %d), %.1f m/s" % [instrument.note_name(note), note, speed])
-	app.get_node("Drum").struck.connect(func(speed): last_hit.text = "Drum impact: %.1f m/s" % speed)
+	instruments.changed.connect(update_controls)
+	instruments.struck.connect(func(id: String, note: int, speed: float):
+		if id == selected_id:
+			last_hit.text = "%s: MIDI %d, %.1f m/s" % [instrument.instrument_label, note, speed]
+	)
 	update_controls()
 
 
@@ -148,11 +180,44 @@ func _attach_play_hint() -> void:
 	play_hint.offset_bottom = -12
 
 
+func select_instance(id: String) -> void:
+	selected_id = id
+	last_hit.text = "No impacts yet."
+	update_controls()
+
+
+func _create() -> void:
+	var result: Dictionary = instruments.create_instrument(type_choice.get_item_metadata(type_choice.selected))
+	if result.has("error"):
+		app.status.text = result.error
+		return
+	select_instance(result.instrument.instrument_id)
+
+
+func _delete() -> void:
+	var error: String = instruments.remove_instrument(selected_id)
+	if not error.is_empty():
+		app.status.text = error
+
+
+func _rename() -> void:
+	if instrument == null:
+		return
+	var label := label_input.text.strip_edges()
+	if label.is_empty():
+		app.status.text = "An instrument name cannot be empty."
+		label_input.text = instrument.instrument_label
+		return
+	if label != instrument.instrument_label:
+		instrument.instrument_label = label
+		instruments.changed.emit()
+
+
 func _fill_notes() -> void:
 	notes.clear()
 	var octave := octaves.get_selected_id()
-	for note in range(maxi(instrument.FIRST_NOTE, (octave + 1) * 12), mini(instrument.LAST_NOTE + 1, (octave + 2) * 12)):
-		notes.add_item(instrument.note_name(note), note - instrument.FIRST_NOTE)
+	for note in range(maxi(Mallet.FIRST_NOTE, (octave + 1) * 12), mini(Mallet.LAST_NOTE + 1, (octave + 2) * 12)):
+		notes.add_item(Mallet.note_name(note), note - Mallet.FIRST_NOTE)
 
 
 func _button(parent: Node, title: String, action: Callable) -> Button:
@@ -166,31 +231,18 @@ func _button(parent: Node, title: String, action: Callable) -> Button:
 func _enable(value: bool) -> void:
 	var error: String = instrument.set_enabled(value)
 	if not error.is_empty():
-		enabled.set_pressed_no_signal(instrument.enabled)
 		app.status.text = error
-	elif value:
-		app.get_node("Drum").set_enabled(false)
-	update_controls()
-	app.get_node("Controls/Panel/Layout/SettingsButtons/Clouds").update_controls()
+	instruments.changed.emit()
 
 
 func _place() -> void:
-	app.auto_flight.stop("Flight stopped: placing the xylophone.")
+	app.auto_flight.stop("Flight stopped: placing an instrument.")
 	instrument.place_ahead()
-	instrument.move_receiver(instrument.global_position)
-	update_controls()
-
-
-func _receiver_kind(drum: bool) -> void:
-	var error: String = instrument.set_receiver_kind(drum)
-	if not error.is_empty():
-		app.status.text = error
-	enabled.set_pressed_no_signal(instrument.enabled)
 	update_controls()
 
 
 func _view(selected_octave: bool = false) -> void:
-	app.auto_flight.stop("Flight stopped: playing the xylophone.")
+	app.auto_flight.stop("Flight stopped: viewing an instrument.")
 	app.cloud_controls._stop_moving()
 	instrument.focus_camera(notes.get_selected_id() if selected_octave else -1)
 	dialog.hide()
@@ -205,48 +257,67 @@ func _drop(indices: Array[int]) -> void:
 
 
 func update_controls() -> void:
-	var available: bool = (instrument.enabled or app.get_node("Drum").enabled) and not take_capture.active
-	enabled.disabled = take_capture.active
-	show_labels.disabled = take_capture.active
-	sound.disabled = not instrument.enabled or take_capture.active
-	sound_info.text = "CC0 sampled instruments. Credit: Versilian Studios / Sam Gossner."
-	if available:
-		var recorded: Vector2i = instrument.samples.recorded_range(instrument.sound_bank)
-		sound_info.text = "Recorded range %s-%s; outer notes are pitch-extended." % [instrument.note_name(recorded.x), instrument.note_name(recorded.y)]
-	octaves.disabled = not available
-	notes.disabled = not available
-	for button in [view_button, octave_button]:
-		button.disabled = not available or instrument.paused
-	for button in [drop_button, chord_button, place_button]:
-		button.disabled = not available or instrument.paused
-	clear_button.disabled = take_capture.active
-	drum_button.disabled = not available or app.get_node("Drum").enabled
-	bars_button.disabled = not available or instrument.enabled
+	if instrument == null:
+		selected_id = instruments.objects[0].instrument_id if not instruments.objects.is_empty() else ""
+	choices.clear()
+	for receiver in instruments.objects:
+		choices.add_item(receiver.instrument_label + (" (off)" if not receiver.enabled else ""))
+		choices.set_item_metadata(choices.item_count - 1, receiver.instrument_id)
+		if receiver.instrument_id == selected_id:
+			choices.select(choices.item_count - 1)
+	var exists := instrument != null
+	var mallet: bool = exists and instrument.instrument_type == "mallet"
+	var available: bool = exists and instrument.enabled
+	choices.disabled = not exists
+	create_button.disabled = instruments.objects.size() >= instruments.MAX_INSTRUMENTS
+	delete_button.disabled = not exists
+	label_input.editable = exists
+	label_input.text = instrument.instrument_label if exists else ""
+	enabled.disabled = not exists
+	enabled.set_pressed_no_signal(exists and instrument.enabled)
+	show_labels.disabled = not mallet
+	sound.disabled = not mallet
+	if mallet:
+		show_labels.set_pressed_no_signal(instrument.note_labels_visible)
+		sound.select(instrument.sound_bank)
+		octaves.select(instrument.manual_note / 12 - 1)
+		_fill_notes()
+		notes.select(notes.get_item_index(instrument.manual_note - Mallet.FIRST_NOTE))
+	sound_info.text = "CC0 mallet samples: Versilian Studios / Sam Gossner." if mallet else "Original synthesized drum sound."
+	octaves.disabled = not available or not mallet
+	notes.disabled = octaves.disabled
+	for button in [view_button, drop_button, place_button]:
+		button.disabled = not available or app.preview_paused
+	for button in [octave_button, chord_button]:
+		button.disabled = not available or not mallet or app.preview_paused
 	for axis in 3:
-		position_inputs[axis].editable = available
-		position_inputs[axis].set_value_no_signal(instrument.global_position[axis])
-	height.editable = available
-	height.tooltip_text = "Manual test drops only. Each cloud controls its own MIDI emission altitude."
-	volume.editable = available
-	play_hint.visible = instrument.enabled or app.get_node("Drum").enabled
-	play_hint.text = ("Drum pad: left-click the pad" if app.get_node("Drum").enabled else "Xylophone: left-click a bar") + " to drop hail. Ctrl+U restores/hides controls."
+		position_inputs[axis].editable = exists
+		position_inputs[axis].set_value_no_signal(instrument.global_position[axis] if exists else 0.0)
+	height.editable = exists
+	volume.editable = exists
+	if exists:
+		height.set_value_no_signal(instrument.drop_height)
+		volume.set_value_no_signal(instrument.volume)
+	play_hint.visible = instruments.any_enabled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if (not instrument.enabled and not app.get_node("Drum").enabled) or instrument.paused or take_capture.active or app.cloud_controls.moving:
+	if app.preview_paused or app.cloud_controls.moving:
 		return
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		return
 	var camera: Camera3D = app.ocean.get_node("Camera")
 	var origin := camera.project_ray_origin(event.position)
-	var query := PhysicsRayQueryParameters3D.create(origin, origin + camera.project_ray_normal(event.position) * camera.far, instrument.BAR_LAYER)
-	var hit: Dictionary = instrument.get_world_3d().direct_space_state.intersect_ray(query)
-	if not hit.is_empty() and hit.collider.has_meta("bar_index"):
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + camera.project_ray_normal(event.position) * camera.far, Mallet.BAR_LAYER)
+	var hit: Dictionary = camera.get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty() or not hit.collider.has_meta("hail_receiver"):
+		return
+	var receiver: Node3D = hit.collider.get_meta("hail_receiver")
+	if not instruments.objects.has(receiver):
+		return
+	select_instance(receiver.instrument_id)
+	if hit.collider.has_meta("bar_index"):
 		_drop([int(hit.collider.get_meta("bar_index"))])
-		get_viewport().set_input_as_handled()
-	elif not hit.is_empty() and hit.collider.has_meta("hail_receiver") and hit.collider.get_meta("hail_receiver") == app.get_node("Drum"):
-		var locations: Array[Vector3] = [hit.position + Vector3.UP * instrument.drop_height]
-		var error: String = app.get_node("Hail").drop(locations)
-		if not error.is_empty():
-			app.status.text = error
-		get_viewport().set_input_as_handled()
+	else:
+		_drop([])
+	get_viewport().set_input_as_handled()

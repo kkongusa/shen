@@ -25,9 +25,7 @@ func take_restore_errors() -> String:
 
 
 func target(id: String) -> Node3D:
-	if id == "xylophone":
-		return get_parent().get_node("Xylophone")
-	return get_parent().get_node("WaterReceiver") if id == "water" else null
+	return get_parent().get_node("WaterReceiver") if id == "water" else get_node("../Instruments").get_instrument(id)
 
 
 func any_active() -> bool:
@@ -52,11 +50,19 @@ func create_cloud() -> int:
 	for configuration in configurations:
 		next_seed = maxi(next_seed, int(configuration.seed) + 1)
 	var default_size := Vector3(Xylophone.KEYBOARD_WIDTH * 1.2, 12.0, Xylophone.keyboard_depth() * 1.2)
+	var midi := MidiHail.DEFAULTS.duplicate(true)
+	var instruments = get_node("../Instruments")
+	for receiver in instruments.objects:
+		if midi.target.is_empty() or receiver.enabled:
+			midi.target = receiver.instrument_id
+		if receiver.enabled:
+			break
 	return _append({
 		"position": [location.x, location.y, location.z],
 		"size": [default_size.x, default_size.y, default_size.z],
 		"density": 0.6, "seed": next_seed % 1000000,
 		"light_color": [1.0, 0.87, 0.68], "light_energy": 2.0, "light_range": 24.0,
+		"midi": midi,
 	})
 
 
@@ -84,8 +90,6 @@ func _append(configuration: Dictionary) -> int:
 	var emitter := MidiHail.new()
 	emitter.cloud = cloud
 	emitter.manager = self
-	emitter.instrument = target("xylophone")
-	emitter.set_meta("legacy_midi", not data.has("midi"))
 	cloud.add_child(emitter)
 	emitters.append(emitter)
 	var error := emitter.apply_settings(data.get("midi", MidiHail.DEFAULTS))

@@ -50,6 +50,16 @@ func _run() -> void:
 	await RenderingServer.frame_post_draw
 	var disturbed: PackedByteArray = device.texture_get_data(sim.textures[sim.current].rid, 0)
 	check(disturbed.size() == blank.size() and disturbed != blank, "impact modifies the GPU height field")
+	var initial_field: Dictionary = sim.capture_state()
+	for i in 8:
+		sim.step()
+	var continued: PackedByteArray = device.texture_get_data(sim.textures[sim.current].rid, 0)
+	check(sim.restore_state(initial_field).is_empty(), "restore compressed numerical ripple state")
+	check(device.texture_get_data(sim.textures[sim.current].rid, 0) == disturbed, "restored initial ripple field is byte-identical")
+	for i in 8:
+		sim.step()
+	check(device.texture_get_data(sim.textures[sim.current].rid, 0) == continued, "restored ripples evolve identically through tile activity updates")
+	check(sim.restore_state(initial_field).is_empty(), "return to the original ripple field")
 	var original_center: Vector2 = ripples.center
 	check(ripples.hail_impact(original_center + Vector2(96, 96), 0.4, 1.0).is_empty(), "a distant physical water impact succeeds")
 	await RenderingServer.frame_post_draw
@@ -108,7 +118,13 @@ func _run() -> void:
 		return
 	check(controls.enabled.disabled and controls.place_button.disabled and not controls.drop_button.disabled, "take locks ripple settings but allows drops")
 	ripples.drop()
-	await create_timer(1.9).timeout
+	var impact_deadline := Time.get_ticks_msec() + 10000
+	while ripples.falling and Time.get_ticks_msec() < impact_deadline:
+		await process_frame
+	check(not ripples.falling, "the recorded demo drop physically reaches water")
+	var tail_deadline := Time.get_ticks_msec() + 400
+	while Time.get_ticks_msec() < tail_deadline:
+		await process_frame
 	scene.take_capture.stop()
 	var take = preload("res://take_file.gd").new()
 	error = take.load_take(take_path, scene)
@@ -120,6 +136,8 @@ func _run() -> void:
 	check(take.data.ripple_events.size() == 2, "take records drop and impact events")
 	if take.data.ripple_events.size() == 2:
 		check(take.data.ripple_events[0].kind == "drop" and take.data.ripple_events[1].kind == "impact", "take preserves event order")
+	var impact_time: float = take.data.ripple_events.back().time
+	var comparison_time := minf(impact_time + 0.2, float(take.data.duration) - 0.1)
 	check(not controls.enabled.disabled and not controls.place_button.disabled, "take restores ripple settings controls")
 	var bad_take: Dictionary = take.data.duplicate(true)
 	bad_take.ripple_events[0].position = [999999.0, 999999.0]
@@ -140,9 +158,9 @@ func _run() -> void:
 	check(preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "older takes without ripple events remain valid")
 
 	ripples.begin_replay(take.data.ripple_events)
-	ripples.replay_to(0.5)
+	ripples.replay_to(impact_time * 0.5)
 	check(ripples.falling and ripples.ball.visible, "offline replay shows the falling object")
-	ripples.replay_to(1.8)
+	ripples.replay_to(comparison_time)
 	await RenderingServer.frame_post_draw
 	sim = ripples.simulation
 	disturbed = device.texture_get_data(sim.textures[sim.current].rid, 0)
@@ -167,8 +185,8 @@ func _run() -> void:
 		await _wait_export(exporter)
 		check(messages[0].begins_with("Saved ") and FileAccess.file_exists(output_without), "comparison export succeeds: " + messages[0])
 	if FileAccess.file_exists(output) and FileAccess.file_exists(output_without):
-		var first := _extract_frame(output, image_path)
-		var second := _extract_frame(output_without, image_without_path)
+		var first := _extract_frame(output, image_path, comparison_time)
+		var second := _extract_frame(output_without, image_without_path, comparison_time)
 		check(first and second, "offline frames decode")
 		if first and second:
 			var a := Image.load_from_file(image_path)
@@ -202,10 +220,10 @@ func _wait_export(exporter: Node) -> void:
 		exporter.cancel()
 
 
-func _extract_frame(video: String, image: String) -> bool:
+func _extract_frame(video: String, image: String, time: float) -> bool:
 	var output := []
 	var code := OS.execute("/usr/bin/flatpak-spawn", PackedStringArray([
-		"--host", "ffmpeg", "-v", "error", "-n", "-ss", "1.75", "-i", video,
+		"--host", "ffmpeg", "-v", "error", "-n", "-ss", "%.6f" % time, "-i", video,
 		"-frames:v", "1", image,
 	]), output, true)
 	return code == 0 and FileAccess.file_exists(image)
