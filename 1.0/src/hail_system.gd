@@ -2,6 +2,7 @@ extends Node3D
 
 signal collided(stone: RigidBody3D, receiver: Node3D, note: int)
 
+const PreferencesFile = preload("res://preferences_file.gd")
 const RECEIVER_LAYER := 1 << 8
 const HAIL_LAYER := 1 << 9
 const RADIUS := 0.09
@@ -10,6 +11,7 @@ const LIFETIME := 8.0
 const HIT_LINGER := 0.15
 const MAX_FLIGHT := 6.0
 const MAX_SIDEWAYS_SPEED := 20.0
+const TAIL_FADE_SECONDS := 0.05
 
 @onready var water: Node3D = $"../Ocean/Water"
 @onready var clouds = $"../Clouds"
@@ -17,6 +19,9 @@ const MAX_SIDEWAYS_SPEED := 20.0
 var bodies: Array[RigidBody3D] = []
 var preview_paused := false
 var replaying := false
+var full_ring_out: bool = PreferencesFile.DEFAULTS.full_ring_out
+var quiet_threshold_db: float = PreferencesFile.DEFAULTS.quiet_threshold_db
+var quiet_hold_seconds: float = PreferencesFile.DEFAULTS.quiet_hold_seconds
 
 
 static func owner_of(node: Node) -> Node:
@@ -43,7 +48,7 @@ func reserved(except: Node = null) -> int:
 	return count
 
 
-func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin: Vector3, aimed: bool = false) -> Dictionary:
+func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin: Vector3, aimed: bool = false, pattern_basis: Basis = Basis.IDENTITY) -> Dictionary:
 	var direction: Vector3 = ProjectSettings.get_setting("physics/3d/default_gravity_vector", Vector3.DOWN)
 	if points.is_empty():
 		return {"error": "Calibrate a launch map before playing MIDI."}
@@ -53,9 +58,10 @@ func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin
 	var paths := {}
 	var height := INF
 	var water_height := INF
+	var inverse_basis := pattern_basis.inverse()
 	for note in points:
 		var target: Vector3 = points[note]
-		var local := target - origin - Vector3.UP * size.y * 0.12
+		var local := inverse_basis * (target - origin) - Vector3.UP * size.y * 0.12
 		if aimed:
 			local = cloud.to_local(target)
 			local = Vector3(clampf(local.x, -size.x * 0.25, size.x * 0.25), -size.y * 0.12, clampf(local.z, -size.z * 0.25, size.z * 0.25))
@@ -179,6 +185,8 @@ func _contact(body: Node, stone: RigidBody3D) -> void:
 func _physics_process(delta: float) -> void:
 	if preview_paused:
 		return
+	for receiver in receivers():
+		receiver.update_fades(delta)
 	for index in range(bodies.size() - 1, -1, -1):
 		var stone := bodies[index]
 		if stone.freeze:
@@ -240,10 +248,34 @@ func clear_emitter(emitter: Node) -> void:
 
 func has_ringing(emitter: Node) -> bool:
 	for receiver in receivers():
-		for voice in receiver.voices:
-			if voice.playing and owner_of(voice) == emitter:
-				return true
+		if receiver.has_ringing(emitter):
+			return true
 	return false
+
+
+func ringing_peak(emitter: Node) -> float:
+	var peak := 0.0
+	for receiver in receivers():
+		peak += receiver.ringing_peak(emitter)
+	return peak
+
+
+func quiet_tail_state(emitter: Node) -> Dictionary:
+	var level := 0.0
+	var hold := 0.0
+	for receiver in receivers():
+		if not receiver.has_ringing(emitter):
+			continue
+		var threshold: float = receiver.quiet_threshold_db if receiver.quiet_tail_override else quiet_threshold_db
+		var seconds: float = receiver.quiet_hold_seconds if receiver.quiet_tail_override else quiet_hold_seconds
+		level += receiver.ringing_peak(emitter) / db_to_linear(threshold)
+		hold = maxf(hold, seconds)
+	return {"level": level, "hold": hold}
+
+
+func fade_emitter(emitter: Node) -> void:
+	for receiver in receivers():
+		receiver.fade_emitter(emitter, TAIL_FADE_SECONDS)
 
 
 func clear() -> void:
@@ -253,5 +285,6 @@ func clear() -> void:
 		stone.queue_free()
 	bodies.clear()
 	for receiver in receivers():
+		receiver.fades.clear()
 		for voice in receiver.voices:
 			voice.stop()

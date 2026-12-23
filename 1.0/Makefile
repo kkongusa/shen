@@ -9,6 +9,7 @@ run: all
 test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/prototype_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/preferences_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ocean_controls_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/menu_defaults_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/population_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/asset_gallery_test.gd

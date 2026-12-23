@@ -3,6 +3,8 @@ extends Node3D
 signal impact_played(note: int, speed: float)
 
 const HailSystem = preload("res://hail_system.gd")
+const AudioTail = preload("res://audio_tail.gd")
+const PreferencesFile = preload("res://preferences_file.gd")
 const VOICES := 128
 
 @onready var hail_system = $"../Hail"
@@ -14,9 +16,13 @@ var instrument_label := ""
 var drop_height := 4.0
 var enabled := false
 var volume := 0.7
+var quiet_tail_override := false
+var quiet_threshold_db: float = PreferencesFile.DEFAULTS.quiet_threshold_db
+var quiet_hold_seconds: float = PreferencesFile.DEFAULTS.quiet_hold_seconds
 var audio_bus := ""
 var voices: Array[AudioStreamPlayer3D] = []
 var next_voice := 0
+var fades: Dictionary = {}
 var paused: bool:
 	get:
 		return hail_system.preview_paused
@@ -51,11 +57,17 @@ func build_audio(prefix: String, count: int = VOICES) -> void:
 
 
 func play_impact(sample: Dictionary, location: Vector3, stone: RigidBody3D, speed: float, velocity: int) -> void:
+	var error := AudioTail.prepare(sample.stream)
+	if not error.is_empty():
+		push_error(error)
+		get_parent().status.text = "Impact audio failed: " + error
+		return
 	var emitter := HailSystem.owner_of(stone)
 	var playback_velocity: int = 127 if is_instance_valid(emitter) and emitter.ignore_velocity else velocity
 	var strength := float(playback_velocity) / 127.0 if stone.has_meta("midi_velocity") else clampf(speed / 9.0, 0.15, 1.0)
 	var voice := voices[next_voice]
 	next_voice = (next_voice + 1) % voices.size()
+	fades.erase(voice)
 	voice.stream = sample.stream
 	voice.pitch_scale = sample.get("pitch_scale", 1.0)
 	voice.global_position = location
@@ -69,8 +81,48 @@ func play_impact(sample: Dictionary, location: Vector3, stone: RigidBody3D, spee
 func clear_emitter(emitter: Node) -> void:
 	for voice in voices:
 		if HailSystem.owner_of(voice) == emitter:
+			fades.erase(voice)
 			voice.stop()
 			voice.remove_meta("emitter")
+
+
+func has_ringing(emitter: Node) -> bool:
+	for voice in voices:
+		if voice.playing and HailSystem.owner_of(voice) == emitter:
+			return true
+	return false
+
+
+func ringing_peak(emitter: Node) -> float:
+	var peak := 0.0
+	for voice in voices:
+		if voice.playing and HailSystem.owner_of(voice) == emitter:
+			peak += AudioTail.peak_after(voice.stream, voice.get_playback_position()) * db_to_linear(voice.volume_db)
+	return peak
+
+
+func fade_emitter(emitter: Node, seconds: float) -> void:
+	for voice in voices:
+		if voice.playing and HailSystem.owner_of(voice) == emitter and not fades.has(voice):
+			fades[voice] = {"remaining": seconds, "duration": seconds, "gain": voice.volume_db}
+
+
+func update_fades(delta: float) -> void:
+	for voice in fades.keys():
+		var emitter := HailSystem.owner_of(voice)
+		if paused or (is_instance_valid(emitter) and emitter.paused):
+			continue
+		if not voice.playing:
+			fades.erase(voice)
+			continue
+		var fade: Dictionary = fades[voice]
+		fade.remaining = maxf(0.0, float(fade.remaining) - delta)
+		if fade.remaining <= 0.000001:
+			voice.stop()
+			voice.remove_meta("emitter")
+			fades.erase(voice)
+		else:
+			voice.volume_db = float(fade.gain) + linear_to_db(float(fade.remaining) / float(fade.duration))
 
 
 func refresh_pause() -> void:

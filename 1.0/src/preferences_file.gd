@@ -5,12 +5,14 @@ const DEFAULTS := {
 	"scene_file": "", "load_scene_on_start": false,
 	"ui_scale": 1.0, "ambient_volume": 0.1, "music_volume": 1.0,
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
+	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
 }
-const MENU_SCOPES := ["main", "mood", "island", "flight", "ripples", "instruments", "clouds"]
+const MENU_SCOPES := ["main", "ocean", "mood", "island", "flight", "ripples", "instruments", "clouds"]
 const RANGES := {
 	"ui_scale": [0.6, 1.4, 0.1], "ambient_volume": [0.0, 1.0, 0.01],
 	"music_volume": [0.0, 1.0, 0.01],
 	"record_mode": [0, 1, 1], "resolution": [0, 4, 1], "frame_rate": [0, 2, 1],
+	"quiet_threshold_db": [-90.0, -20.0, 1.0], "quiet_hold_seconds": [0.05, 2.0, 0.05],
 }
 
 
@@ -55,8 +57,8 @@ func validate_menus(menus: Dictionary) -> String:
 				return "Invalid saved %s defaults." % scope
 		elif not menus[scope] is Dictionary:
 			return "Invalid saved menu defaults: " + scope
-		elif scope == "main" and (not menus[scope].get("playback") is Dictionary or not menus[scope].get("ocean") is Dictionary):
-			return "Saved main defaults require playback and ocean settings."
+		elif scope == "main" and (not menus[scope].get("playback") is Dictionary or (menus[scope].has("ocean") and not menus[scope].ocean is Dictionary)):
+			return "Saved main defaults require playback and valid optional ocean settings."
 	return ""
 
 

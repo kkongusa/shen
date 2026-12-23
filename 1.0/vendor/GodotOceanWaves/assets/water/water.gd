@@ -21,6 +21,11 @@ enum MeshQuality { LOW, HIGH }
 ## Recreates all compute piplines whenever a cascade is added or removed!
 @export var parameters : Array[WaveCascadeParameters] :
 	set(value):
+		# Godot 4.3 does not localize resources nested in exported arrays.
+		if not Engine.is_editor_hint():
+			value = value.duplicate()
+			for i in value.size():
+				if value[i]: value[i] = value[i].duplicate()
 		var new_size := len(value)
 		# All below logic is basically just required for using in the editor!
 		for i in range(new_size):

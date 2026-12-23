@@ -126,6 +126,7 @@ func _build_midi_tab() -> void:
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_target = _button(placement, "Place above reference", _place_target)
+	place_target.tooltip_text = "Match the reference's position and orientation, then capture its drop pattern. Hail still falls vertically."
 	calibrate_button = _button(placement, "Calibrate map", func(): _report(emitter().calibrate()))
 	calibrate_button.tooltip_text = "Capture the reference layout. Default drops follow the cloud, not the receiver. Optional aimed trajectories use the captured world positions."
 	view_target = _button(placement, "View launch map", _view_target)
@@ -229,7 +230,7 @@ func _place_target() -> void:
 	var error: String = emitter().place_above_target()
 	_report(error)
 	if error.is_empty():
-		app.status.text = "Cloud placed and pattern calibrated. Default drops follow the cloud, not the receiver."
+		app.status.text = "Cloud placed, rotation aligned and pattern calibrated. Default drops follow the cloud, not the receiver."
 
 
 func _view_target() -> void:

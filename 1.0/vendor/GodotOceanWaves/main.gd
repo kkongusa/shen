@@ -4,6 +4,7 @@ extends Node3D
 var clipmap_tile_size := 1.0 # Not the smallest tile size, but one that reduces the amount of vertex jitter.
 var previous_tile := Vector3i.MAX
 var should_render_imgui := not Engine.is_editor_hint()
+var legacy_controls_enabled := true
 
 @onready var viewport : Variant = Engine.get_singleton(&'EditorInterface').get_editor_viewport_3d(0) if Engine.is_editor_hint() else get_viewport()
 @onready var camera : Variant = viewport.get_camera_3d()
@@ -25,7 +26,7 @@ func _init() -> void:
 
 func _process(delta : float) -> void:
 	if not Engine.is_editor_hint():
-		if should_render_imgui:
+		if legacy_controls_enabled and should_render_imgui:
 			_render_imgui()
 		camera.enable_camera_movement = not (ImGui.IsWindowHovered(ImGui.HoveredFlags_AnyWindow) or ImGui.IsAnyItemActive())
 
@@ -44,7 +45,7 @@ func _physics_process(delta: float) -> void:
 	$WindAudioPlayer.volume_db = lerpf(5.0, -30.0, minf(total_wind_speed/15.0, 1.0))
 
 func _input(event: InputEvent) -> void:
-	if event.is_action_pressed(&'toggle_imgui'):
+	if legacy_controls_enabled and event.is_action_pressed(&'toggle_imgui'):
 		should_render_imgui = not should_render_imgui
 	elif event.is_action_pressed(&'toggle_fullscreen'):
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED else DisplayServer.WINDOW_MODE_WINDOWED)

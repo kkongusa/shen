@@ -62,6 +62,13 @@ func _ready() -> void:
 	_choice(recording, "resolution", "Offline resolution", ["854 x 480", "1280 x 720", "1920 x 1080", "3840 x 2160", "7680 x 4320"])
 	_choice(recording, "frame_rate", "Offline frame rate", ["24 fps", "30 fps", "60 fps"])
 	_note(recording, "These set the existing recording controls, not live capture quality.\nReal-time recordings continue to use the viewport size and timing.")
+	var midi := _tab(tabs, "MIDI")
+	_note(midi, "Custom MIDI endings and loop boundaries only.\nNormal MIDI timing and notes within a phrase are unchanged.")
+	_check(midi, "full_ring_out", "Wait for full sample ring-out")
+	_number(midi, "quiet_threshold_db", "Quiet tail threshold (dBFS)", -90, -20, 1)
+	_number(midi, "quiet_hold_seconds", "Quiet hold (seconds)", 0.05, 2.0, 0.05)
+	_note(midi, "Unchecked: fade quiet tails after the hold, then apply the cloud's\nAfter ringing delay. Lower thresholds preserve more of the decay.\nMeasured before instrument volume and camera attenuation;\nocean/wind and other clouds never affect this decision.")
+	fields.full_ring_out.toggled.connect(func(_value): _update_tail_controls())
 	message = Label.new()
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	message.custom_minimum_size.x = 540
@@ -146,6 +153,12 @@ func _fill(data: Dictionary) -> void:
 			field.select(int(data[key]))
 		elif field is CheckBox:
 			field.button_pressed = data[key]
+	_update_tail_controls()
+
+
+func _update_tail_controls() -> void:
+	for key in ["quiet_threshold_db", "quiet_hold_seconds"]:
+		fields[key].editable = not fields.full_ring_out.button_pressed
 
 
 func _read() -> Dictionary:
@@ -256,6 +269,10 @@ func apply_defaults() -> String:
 	app.record_mode.select(int(values.record_mode))
 	app.resolution_choice.select(int(values.resolution))
 	app.fps_choice.select(int(values.frame_rate))
+	var hail = app.get_node("Hail")
+	hail.full_ring_out = values.full_ring_out
+	hail.quiet_threshold_db = values.quiet_threshold_db
+	hail.quiet_hold_seconds = values.quiet_hold_seconds
 	app._update_recording_controls()
 	return "\n".join(warnings)
 
@@ -264,6 +281,7 @@ func install_default_buttons() -> void:
 	_inline_button(app.get_node("Controls/Panel/Layout/Header"), "main")
 	_inline_button(app.mood.get_node("Brightness"), "mood")
 	var windows := {
+		"ocean": app.ocean_controls.dialog,
 		"island": app.island_controls.advanced,
 		"flight": app.flight_controls.options,
 		"ripples": app.ripple_controls.dialog,
@@ -287,7 +305,7 @@ func install_default_buttons() -> void:
 func _inline_button(parent: Node, scope: String) -> void:
 	var button := Button.new()
 	button.text = "Save as default"
-	button.tooltip_text = "Save ocean parameters, music selection, audio volumes and wave response. Other menus are saved separately." if scope == "main" else "Save sky, mood, colors and sun brightness for the next launch."
+	button.tooltip_text = "Save music selection, audio volumes and wave response. Ocean and other menus are saved separately." if scope == "main" else "Save sky, mood, colors and sun brightness for the next launch."
 	parent.add_child(button)
 	default_buttons[scope] = button
 	button.pressed.connect(func(): save_menu(scope, button))
@@ -303,7 +321,8 @@ func _overlay(snapshot: Dictionary, scope: String, data: Variant) -> Dictionary:
 	var result := snapshot.duplicate(true)
 	if scope == "main":
 		result.playback = data.get("playback", {})
-		result.ocean = data.get("ocean", {})
+		if data.has("ocean"):
+			result.ocean = data.ocean
 	else:
 		result[scope] = data
 	return result
@@ -331,7 +350,11 @@ func save_menu(scope: String, button: Button) -> void:
 		var snapshot: Dictionary = settings._snapshot(app)
 		var selection: Variant
 		if scope == "main":
-			selection = {"playback": snapshot.playback, "ocean": snapshot.ocean}
+			selection = {"playback": snapshot.playback}
+			if not menus.has("ocean") and menus.get("main", {}).has("ocean"):
+				menus.ocean = menus.main.ocean.duplicate(true)
+		elif scope == "ocean":
+			selection = app.ocean_controls.defaults_snapshot()
 		elif scope == "island":
 			selection = app.island_controls.defaults_snapshot()
 		else:

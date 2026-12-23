@@ -40,6 +40,52 @@ dear_bindings, and PLY sources are vendored at pinned revisions; their provenanc
 and build changes are documented in [vendor/README.md](../vendor/README.md). The build does not depend
 on an adjacent GodotOceanWaves checkout or download dependency source.
 
+## Ocean configuration
+
+Open **Ocean...** in the main panel, or press **Ctrl+H**, for native Shen
+controls with the same styling and **Save as default** behavior as other menus.
+
+- **Waves:** separate pages for each cascade (overlapping wave layer), with
+  tile dimensions, displacement/normal scales, wind speed/direction, fetch,
+  swell, directional spread, high-frequency detail, whitecaps and base foam.
+  Tooltips explain the controls. Displacement and foam are the **unmodulated
+  baselines**, even while music is playing.
+- **Quality:** FFT/map resolution (128, 256, 512 or 1024), low/high mesh quality,
+  wave updates per second (0 means uncapped), and sea spray.
+- **Apply:** validate and apply only ocean settings. Changes do not stop MIDI
+  clouds or music, move the camera, reset instruments or change lighting.
+  Resolution changes rebuild GPU wave maps only on Apply, not while editing.
+  Applying unchanged settings does not rebuild the generator.
+- **Save as default:** atomically save the **staged** ocean settings for the
+  next launch, without applying them or saving unrelated playback settings.
+- **Restore standard defaults:** stage the original ocean configuration.
+  Choose Apply to use it now and/or Save as default to retain it.
+  Closing and reopening the dialog reloads the applied values; saved defaults
+  remain on disk.
+
+Stop real-time recording, take capture and offline rendering before applying
+or saving ocean changes. You can inspect and stage settings while those jobs
+run. Water/foam colors remain in the existing main-panel mood controls; use
+the mood **Save as default** button for colors and lighting.
+
+Ocean defaults override a startup scene's ocean settings. Old main-menu ocean
+snapshots remain a fallback, but explicit ocean defaults take precedence.
+New main-header saves contain playback settings only; resaving an old main
+snapshot preserves its ocean defaults in the separate scope. Scene JSON and offline
+takes continue to include the full applied ocean configuration, not pending
+edits; offline workers ignore personal defaults.
+
+The original ImGui panel is developer-only in Shen. To opt in after building,
+run this from the repository root, then press Ctrl+H:
+
+```sh
+sh 1.0/build_support/godot.sh --path 1.0/build/waves1 -- --legacy-ocean-controls
+```
+
+This diagnostic interface bypasses the native staged-edit workflow; do not
+use it to change ocean settings during capture. The ImGui dependency remains
+vendored; this UI refactor does not replace the wave simulation backend.
+
 ## Own music
 
 ### General settings and personal defaults
@@ -60,6 +106,16 @@ application restarts.
   and their individual properties are saved from **Instruments...**.
 - **Recording:** real-time/offline mode and offline export resolution/frame
   rate. These do not change the live recorder's viewport-based capture quality.
+- **MIDI:** custom-boundary quiet-tail threshold (**-60 dBFS** by default,
+  adjustable from -90 to -20) and hold (**0.15 s** by default, adjustable from
+  0.05 to 2 s). Enable **Wait for full sample ring-out** to preserve complete
+  sample playback instead; the unused threshold/hold controls become read-only.
+  These settings apply to all clouds, but each cloud's signal is evaluated
+  independently. Stop MIDI before saving changes.
+  **Instruments... > Override quiet-tail settings for this instance** enables
+  independent threshold/hold values for a mallet or drum instance. Unchecked
+  instances inherit the gear settings; global full sample ring-out still wins.
+  Overrides are stored in scene JSON, instrument defaults and recorded takes.
 
 **Save as default** validates paths, saves atomically and updates the current
 controls. Cancel discards edits. **Restore standard defaults** resets the form;
@@ -76,7 +132,9 @@ saved takes and test fixtures remain reproducible.
 
 Use **Save as default** in these locations:
 
-- **Main header:** ocean parameters, music selection, wave response and audio volumes.
+- **Main header:** music selection, wave response and audio volumes.
+- **Ocean...:** ocean quality and all wave cascades, including staged edits not
+  yet applied. These defaults are independent of playback and mood defaults.
 - **Beside Sun brightness:** sky, mood, colors and lighting.
 - **Island details** or **Island assets & materials:** terrain, population and
   gallery selections, including edited values not yet applied with Generate.
@@ -87,6 +145,7 @@ Use **Save as default** in these locations:
 - **Instruments:** the complete instrument collection, including each instance's
   persistent identity, type, name, enabled state, pose, volume, manual drop
   height, mallet sound/labels/note selection or drum dimensions.
+  Per-instance quiet-tail overrides are included.
   MIDI and spatial launch maps belong to clouds, independently of receivers.
 - **Offline recording options:** recording mode, resolution and frame rate.
 
@@ -380,7 +439,8 @@ older **MIDI notes + matching WAV** ocean-reactivity mode.
 1. Select/enable an instance in **Instruments...** and configure its sound and volume.
 2. In **Clouds...**, create/select a cloud and open **MIDI - hail**.
    Choose the desired named instance as its **Launch-map reference**, set **Placement drop clearance** and click
-   **Place above reference**. This positions the cloud and captures the reference's
+   **Place above reference**. This positions and rotates the cloud to match the
+   reference, then captures the reference's
    layout as a cloud-relative drop pattern, also retaining world positions for
    optional aimed playback. Then **Choose MIDI...**.
    The filename, playable-note
@@ -416,7 +476,11 @@ Older calibrations infer a pattern center from their saved points; use
 
 Use **Calibrate map** while stopped to recapture the reference layout and optional
 world targets without moving the cloud. **Place above reference** moves the cloud
-into alignment and also recalibrates. First Play
+into positional and rotational alignment and also recalibrates. The cloud's
+orientation and calibration frame are saved with scene JSON, cloud defaults and
+takes. Older scenes without these fields retain their original axis-aligned
+behavior; click **Place above reference** to realign them after rotating an
+instrument. First Play
 calibrates automatically only if no map exists. Moving a receiver never changes
 an existing pattern, including between loops or later plays. A saved pattern can play
 even with its original receiver disabled. Changing the reference clears the old
@@ -449,15 +513,37 @@ Enable **Custom silence (replace MIDI edge rests)** to set:
   they still make sound only on real contact.
 - **After this cloud's ringing (s):** interval after this cloud's actual collision
   sounds have finished, whether from bars, drum or water.
-  File trailing rests are removed; natural ringing is not cut off. MIDI note-offs
+  File trailing rests are removed. By default, sufficiently quiet sample tails
+  are faded out over 50 ms after the configured quiet hold, rather than waiting
+  through the entire recording. Use **gear > MIDI > Wait for full sample
+  ring-out** to preserve the original full-decay behavior. MIDI note-offs
   do not define the end of ringing. Other clouds can still be sounding; their
   voices do not delay this cloud's ending or next loop.
+
+Quiet-tail detection starts only after all this cloud's pending hail has
+collided or expired. It sums conservative peak bounds from the remaining PCM
+samples, including strike velocity, sample gain and transposition. A quiet
+section followed by a later transient cannot prematurely end the piece.
+Instrument volume/muting, camera distance and ocean/wind do not change the
+decision. A lower threshold retains more of the decay; a longer hold adds
+confirmation time. Neither setting truncates notes within the MIDI phrase or
+changes ordinary, non-custom loops. The ending delay starts after the fade has
+finished, so even a zero-delay loop does not abruptly stop an audible tail.
+
+Instance overrides follow the **actual receiving instrument**, not the cloud's
+launch-map reference. If one cloud strikes several instruments, each receiver's
+peak bound is divided by its effective threshold and these contributions are
+summed; the total must stay at or below 1 for the longest effective hold among
+that cloud's still-playing receivers. This preserves the combined-signal
+safeguard and global behavior when no overrides are enabled. Water splashes
+continue to use global defaults. Changes affect subsequent boundary checks;
+an already-started fade is allowed to finish.
 
 Both delays accept 0-3600 seconds in 0.1-second steps. Interior note spacing and
 tempo changes are preserved; trimming considers playable notes after drum/range
 filtering. For custom loops, the quiet interval between passes is
 **After ringing + Before first note**, without an extra hail preparation delay. Pause freezes
-both delays as well as falling hail and ringing. Loop/silence controls are locked
+both delays, quiet holds and fades as well as falling hail and ringing. Loop/silence controls are locked
 during playback; Stop to change them. **Save as default** remembers the options
 across restarts without automatically starting music.
 
@@ -771,7 +857,7 @@ and older island settings use the original shape and appearance defaults.
 
 Camera: hold right mouse button to look, W/A/S/D to move, Q/E up/down,
 Shift to speed up, mouse wheel to change speed. **Ctrl+U** hides or shows the
-prototype panel; **Ctrl+H** separately toggles the underlying ocean settings.
+prototype panel; **Ctrl+H** opens the native **Ocean...** settings dialog.
 **Ctrl+F** toggles fullscreen.
 
 The default window is 1440×900, subject to the available display size.
@@ -807,8 +893,9 @@ when visible. MIDI drives animation; its accompanying WAV supplies the audio.
 Capture and encoding run in real time, so slow hardware can produce repeated frames
 and visible stutter. The status reports how many frames were repeated; on the
 development machine more than half were repeated in a short test. For a smoother
-result, try lowering **Wave Resolution** or **Wave Mesh Quality** in the ocean
-controls (**Ctrl+H**), and close other GPU-intensive applications. During recording
+result, lower **Wave map / FFT resolution** or **Wave mesh quality** under
+**Ocean... > Quality** and click **Apply before recording**. Close other
+GPU-intensive applications. During recording
 the on-screen scene preview uses the 720p recording viewport, then returns to its
 normal resolution. The final file is created only after successful encoding; an
 existing destination is replaced only when finalization succeeds. Errors are shown

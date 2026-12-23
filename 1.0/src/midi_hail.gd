@@ -48,11 +48,14 @@ var flight_steps := 0
 var launch_cycle := 0
 var cycle_start := 0.0
 var ring_end := -1.0
+var quiet_since := -1.0
+var tail_fading := false
 var trajectory_plan: Dictionary = {}
 var source_geometry: Dictionary = {}
 var pending: Dictionary = {}
 var launch_map: Dictionary = {}
 var launch_origin := Vector3.ZERO
+var launch_basis := Basis.IDENTITY
 var aimed_trajectories := false
 var missed := 0
 var physics: Node3D:
@@ -97,6 +100,8 @@ static func validate_settings(data: Variant) -> String:
 				return "Invalid launch-map position."
 	if data.has("launch_origin") and not _valid_position(data.launch_origin):
 		return "Invalid launch-map origin."
+	if data.has("launch_rotation") and not _valid_position(data.launch_rotation):
+		return "Invalid launch-map rotation."
 	if data.has("aimed_trajectories") and not data.aimed_trajectories is bool:
 		return "Invalid aimed trajectories checkbox."
 	return ""
@@ -113,13 +118,15 @@ static func _valid_position(value: Variant) -> bool:
 
 func settings_snapshot() -> Dictionary:
 	var points := {}
+	var angles := launch_basis.get_euler()
 	for note in launch_map:
 		var point: Vector3 = launch_map[note]
 		points[str(note)] = [point.x, point.y, point.z]
 	return {"target": target_id, "file": selected_path, "include_percussion": include_percussion,
 		"loop": loop_enabled, "custom_silence": custom_silence, "silence_before": silence_before,
 		"silence_after": silence_after, 		"ignore_velocity": ignore_velocity, "drop_height": drop_height, "launch_map": points,
-		"launch_origin": [launch_origin.x, launch_origin.y, launch_origin.z], "aimed_trajectories": aimed_trajectories}
+		"launch_origin": [launch_origin.x, launch_origin.y, launch_origin.z],
+		"launch_rotation": [angles.x, angles.y, angles.z], "aimed_trajectories": aimed_trajectories}
 
 
 func apply_settings(data: Dictionary) -> String:
@@ -151,6 +158,8 @@ func apply_settings(data: Dictionary) -> String:
 	if data.has("launch_origin"):
 		var origin: Array = data.launch_origin
 		launch_origin = Vector3(origin[0], origin[1], origin[2])
+	var angles: Array = data.get("launch_rotation", [0.0, 0.0, 0.0])
+	launch_basis = Basis.from_euler(Vector3(angles[0], angles[1], angles[2]))
 	if not data.file.is_empty():
 		return load_file(data.file)
 	selected_path = ""
@@ -173,6 +182,7 @@ func set_target(id: String) -> String:
 	target_id = id
 	launch_map.clear()
 	launch_origin = Vector3.ZERO
+	launch_basis = Basis.IDENTITY
 	_filter_notes()
 	status_changed.emit()
 	return ""
@@ -189,6 +199,7 @@ func calibrate() -> String:
 		return "Enable the reference instrument to calibrate a launch map."
 	launch_map = instrument.launch_points()
 	launch_origin = instrument.hail_placement(0.0)
+	launch_basis = cloud.global_basis.orthonormalized()
 	_filter_notes()
 	status_changed.emit()
 	return ""
@@ -213,7 +224,7 @@ func focus_camera() -> String:
 	for point in launch_map.values():
 		var destination: Vector3 = point
 		if not aimed_trajectories:
-			destination = cloud.to_global(point - launch_origin)
+			destination = cloud.to_global(launch_basis.inverse() * (point - launch_origin))
 			destination.y = physics.water.global_position.y
 		bounds = bounds.expand(destination)
 	var viewport_size := camera.get_viewport().get_visible_rect().size
@@ -233,9 +244,9 @@ func place_above_target() -> String:
 		return "Enable and choose the launch-map reference first."
 	stop()
 	var size: Vector3 = cloud.get_node("Volume").mesh.size
-	var location: Vector3 = instrument.hail_placement(drop_height)
-	location.y += size.y * 0.12
-	manager.move_cloud(manager.objects.find(cloud), location)
+	var orientation := instrument.global_basis.orthonormalized()
+	var location: Vector3 = instrument.hail_placement(0.0) + Vector3.UP * drop_height + orientation.y * size.y * 0.12
+	manager.place_cloud(manager.objects.find(cloud), location, orientation)
 	return calibrate()
 
 
@@ -324,7 +335,7 @@ func play() -> String:
 	var points := {}
 	for note in notes:
 		points[int(note.note)] = launch_map[int(note.note)]
-	var plan: Dictionary = physics.plan(points, cloud, step, gravity, launch_origin, aimed_trajectories)
+	var plan: Dictionary = physics.plan(points, cloud, step, gravity, launch_origin, aimed_trajectories, launch_basis)
 	if plan.has("error"):
 		return plan.error
 	flight_steps = plan.steps
@@ -362,6 +373,8 @@ func play() -> String:
 	launch_cycle = 0
 	cycle_start = 0.0
 	ring_end = -1.0
+	quiet_since = -1.0
+	tail_fading = false
 	pending.clear()
 	if custom_silence:
 		_launch_due()
@@ -393,6 +406,8 @@ func stop(message: String = "MIDI stopped.") -> void:
 	launch_cycle = 0
 	cycle_start = 0.0
 	ring_end = -1.0
+	quiet_since = -1.0
+	tail_fading = false
 	pending.clear()
 	trajectory_plan.clear()
 	source_geometry.clear()
@@ -417,7 +432,7 @@ func _physics_process(delta: float) -> void:
 		return
 	if custom_silence and next_note == notes.size() and pending.is_empty():
 		if ring_end < 0:
-			if physics.has_ringing(self):
+			if not _ringing_finished():
 				return
 			ring_end = clock
 			physics.clear_emitter(self)
@@ -427,11 +442,30 @@ func _physics_process(delta: float) -> void:
 				launch_cycle += 1
 				next_note = 0
 				ring_end = -1.0
+				quiet_since = -1.0
+				tail_fading = false
 				_launch_due()
 			else:
 				_finish()
 	elif not custom_silence and not loop_enabled and next_note == notes.size() and pending.is_empty() and clock >= duration:
 		_finish()
+
+
+func _ringing_finished() -> bool:
+	if not physics.has_ringing(self):
+		return true
+	if physics.full_ring_out or tail_fading:
+		return false
+	var tail: Dictionary = physics.quiet_tail_state(self)
+	if tail.level > 1.0:
+		quiet_since = -1.0
+		return false
+	if quiet_since < 0:
+		quiet_since = clock
+	if clock + 0.000001 >= quiet_since + float(tail.hold):
+		physics.fade_emitter(self)
+		tail_fading = true
+	return false
 
 
 func _finish() -> void:
@@ -490,6 +524,10 @@ func progress_text() -> String:
 		if ring_end >= 0:
 			return prefix + "Quiet ending: %.1f s remaining." % maxf(0.0, ring_end + silence_after - clock)
 		if next_note == notes.size() and pending.is_empty():
+			if tail_fading:
+				return prefix + "Fading this cloud's quiet tails."
+			if not physics.full_ring_out:
+				return prefix + "Waiting for this cloud's quiet-tail threshold."
 			return prefix + "Waiting for this cloud's collision sounds to finish."
 		return prefix + "%.2f s (%d impacts)." % [maxf(0.0, clock - cycle_start), played]
 	if loop_enabled:

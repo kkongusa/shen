@@ -1,5 +1,6 @@
 extends SceneTree
 
+const AudioTail = preload("res://audio_tail.gd")
 var failures := 0
 var impacts: Array[Dictionary] = []
 var directory := ""
@@ -90,6 +91,7 @@ func wait_ring_end(score: Node) -> void:
 
 
 func test_loops(scene: Node, capture: AudioEffectCapture) -> void:
+	scene.get_node("Hail").full_ring_out = true
 	var instrument = scene.xylophone
 	var controls = scene.cloud_controls
 	var score = controls.emitter()
@@ -210,6 +212,184 @@ func test_loops(scene: Node, capture: AudioEffectCapture) -> void:
 	await process_frame
 	check(score.status.begins_with("Finished") and completed.size() == completed_pieces + 1 and not impacts.is_empty() and impacts.back().note == 96, "a different actual bar is a valid physical outcome and the piece still completes")
 	score.finished.disconnect(on_finished)
+	scene.get_node("Hail").full_ring_out = false
+
+
+func tail_sample(late_burst: bool = false, sustained: bool = false) -> AudioStreamWAV:
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = 8000
+	var data := PackedByteArray()
+	data.resize(32000)
+	for frame in 16000:
+		var seconds := float(frame) / stream.mix_rate
+		var amplitude := 0.5 if sustained or seconds < 0.08 or (late_burst and seconds >= 0.6 and seconds < 0.65) else 0.001
+		data.encode_s16(frame * 2, int(amplitude * sin(TAU * 200.0 * seconds) * 32767.0))
+	stream.data = data
+	check(AudioTail.prepare(stream).is_empty(), "prepare a deterministic PCM tail fixture")
+	return stream
+
+
+func test_quiet_boundaries(scene: Node) -> void:
+	var instrument = scene.xylophone
+	var score = scene.cloud_controls.emitter()
+	var hail = scene.get_node("Hail")
+	var clouds = scene.get_node("Clouds")
+	var banks: Dictionary = instrument.samples.banks
+	var volume: float = instrument.volume
+	var single := event(0, [144, 60, 127])
+	single.append_array(event(0, [255, 47, 0]))
+	check(score.load_file(write_midi("quiet tail.mid", [single])).is_empty() and score.set_playback_options(false, true, 0, 0).is_empty(), "prepare a real custom-zero MIDI collision")
+	var sample := tail_sample()
+	var streams: Array[AudioStreamWAV] = [sample]
+	# Transpose down an octave to exercise source-time, not wall-time, envelopes.
+	instrument.samples.banks = {"xylophone": [{"root": 72, "lovel": 1, "hivel": 127, "streams": streams, "next": 0}]}
+	var other_index: int = clouds.create_cloud()
+	var other = clouds.emitters[other_index]
+	var stone := RigidBody3D.new()
+	stone.set_meta("emitter", other)
+	stone.set_meta("midi_velocity", 127)
+	instrument.play_impact({"stream": tail_sample(false, true)}, instrument.global_position, stone, 9.0, 127)
+	var other_voice: AudioStreamPlayer3D = instrument.voices[(instrument.next_voice - 1 + instrument.VOICES) % instrument.VOICES]
+	instrument.set_volume(0.0)
+	impacts.clear()
+	check(score.play().is_empty(), "quiet-tail playback starts even with the instrument muted")
+	await wait_hits(1)
+	var voice: AudioStreamPlayer3D = instrument.voices[(instrument.next_voice - 1 + instrument.VOICES) % instrument.VOICES]
+	check(hail.ringing_peak(score) > db_to_linear(-60.0), "muting the instrument does not make the attack count as quiet")
+	var deadline := Time.get_ticks_msec() + 5000
+	while score.active and score.quiet_since < 0 and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	var quiet_start: float = score.quiet_since
+	check(quiet_start >= 0 and voice.playing, "detect the quiet part while the pitched sample is still playing")
+	score.set_paused(true)
+	var paused_clock: float = score.clock
+	await ticks(12)
+	check(score.clock == paused_clock and score.quiet_since == quiet_start and voice.stream_paused, "cloud pause freezes the quiet hold and sample together")
+	score.set_paused(false)
+	while score.active and not score.tail_fading and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(score.tail_fading and instrument.fades.has(voice), "the hold starts a fade instead of abruptly stopping the sample")
+	score.set_paused(true)
+	var fade_remaining: float = instrument.fades[voice].remaining if instrument.fades.has(voice) else -1.0
+	await ticks(6)
+	check(instrument.fades.has(voice) and instrument.fades[voice].remaining == fade_remaining, "cloud pause also freezes a boundary fade")
+	score.set_paused(false)
+	await wait_finished(score)
+	check(score.clock < 0.8 and score.clock + score.step >= quiet_start + hail.quiet_hold_seconds + hail.TAIL_FADE_SECONDS, "a pitched four-second sample ends after its quiet hold and fade, not its silent tail")
+	check(not voice.playing and other_voice.playing, "retiring one cloud leaves the other cloud on the same instrument playing")
+
+	instrument.clear_emitter(other)
+	var quiet_voices: Array[AudioStreamPlayer3D] = []
+	for index in 2:
+		instrument.play_impact({"stream": sample}, instrument.global_position, stone, 9.0, 127)
+		var quiet_voice: AudioStreamPlayer3D = instrument.voices[(instrument.next_voice - 1 + instrument.VOICES) % instrument.VOICES]
+		quiet_voice.volume_db = -3.0
+		quiet_voice.seek(0.4)
+		quiet_voices.append(quiet_voice)
+	await ticks(3)
+	var individual := AudioTail.peak_after(sample, 0.4) * db_to_linear(-3.0)
+	check(individual < db_to_linear(-60.0) and hail.ringing_peak(other) > db_to_linear(-60.0), "quiet detection sums simultaneous voice bounds instead of discarding individually quiet voices")
+	instrument.fade_emitter(other, hail.TAIL_FADE_SECONDS)
+	instrument.next_voice = instrument.voices.find(quiet_voices[0])
+	instrument.play_impact({"stream": sample}, instrument.global_position, stone, 9.0, 127)
+	var reused_gain: float = quiet_voices[0].volume_db
+	await ticks(6)
+	check(quiet_voices[0].playing and is_equal_approx(quiet_voices[0].volume_db, reused_gain) and not quiet_voices[1].playing, "voice reuse cancels the old fade without stopping or attenuating the new strike")
+	instrument.clear_emitter(other)
+	check(instrument.fades.is_empty(), "clearing an emitter cancels its fades")
+	stone.free()
+	clouds.delete_cloud(other_index)
+
+	for full in [false, true]:
+		hail.full_ring_out = full
+		hail.quiet_threshold_db = -90.0
+		check(score.play().is_empty(), "start the strict-threshold or full-ring-out comparison")
+		await wait_finished(score)
+		check(score.clock >= 3.9, "a stricter threshold or full-ring-out setting preserves the full pitched decay")
+	hail.full_ring_out = false
+	hail.quiet_threshold_db = -60.0
+	streams = [tail_sample(true)]
+	instrument.samples.banks.xylophone[0].streams = streams
+	check(score.play().is_empty(), "start a sample containing a quiet gap before a late transient")
+	await wait_finished(score)
+	check(score.clock >= 1.3 and score.clock < 2.0, "a late transient prevents early completion, but its final quiet tail is still shortened")
+	score.stop()
+	instrument.samples.banks = banks
+	instrument.set_volume(volume)
+	check(score.set_playback_options(false, false, 0, 0).is_empty(), "restore ordinary MIDI options after quiet-boundary checks")
+
+
+func test_instance_tail_overrides(scene: Node) -> void:
+	var score = scene.cloud_controls.emitter()
+	var hail = scene.get_node("Hail")
+	var manager = scene.get_node("Instruments")
+	var reference = score.instrument
+	var global_threshold: float = hail.quiet_threshold_db
+	var global_hold: float = hail.quiet_hold_seconds
+	var reference_threshold: float = reference.quiet_threshold_db
+	var reference_hold: float = reference.quiet_hold_seconds
+	var reference_override: bool = reference.quiet_tail_override
+	var result: Dictionary = manager.create_instrument("drum")
+	check(not result.has("error"), "create an actual receiver distinct from the cloud reference")
+	if result.has("error"):
+		return
+	var receiver: Node3D = result.instrument
+	receiver.build_audio("ShenDrum", 64)
+	score.stop()
+	hail.quiet_threshold_db = -90.0
+	hail.quiet_hold_seconds = 0.8
+	reference.quiet_tail_override = true
+	reference.quiet_threshold_db = -90.0
+	reference.quiet_hold_seconds = 2.0
+	receiver.quiet_tail_override = true
+	receiver.quiet_threshold_db = -50.0
+	receiver.quiet_hold_seconds = 0.1
+	var stone := RigidBody3D.new()
+	stone.set_meta("emitter", score)
+	stone.set_meta("midi_velocity", 127)
+	var sample := tail_sample()
+	receiver.play_impact({"stream": sample}, receiver.global_position, stone, 9.0, 127)
+	var voice: AudioStreamPlayer3D = receiver.voices[0]
+	voice.seek(0.3)
+	await ticks(3)
+	var tail: Dictionary = hail.quiet_tail_state(score)
+	check(tail.level < 1.0 and is_equal_approx(tail.hold, 0.1), "only the actual struck instance supplies its threshold and hold, not the unstruck reference")
+	score.clock = 10.0
+	check(not score._ringing_finished() and score.quiet_since == 10.0, "an instance override permits a quiet hold despite stricter global and reference thresholds")
+	score.clock = 10.05
+	check(not score._ringing_finished() and not score.tail_fading, "an instance's custom hold is not skipped")
+	score.clock = 10.1
+	check(not score._ringing_finished() and score.tail_fading and receiver.fades.has(voice), "the instance's shorter hold starts its fade without waiting for the global hold")
+	await ticks(6)
+	check(score._ringing_finished(), "instance-tail retirement completes after the fade")
+	score.stop()
+	receiver.play_impact({"stream": sample}, receiver.global_position, stone, 9.0, 127)
+	receiver.voices[1].seek(0.3)
+	await ticks(3)
+	receiver.quiet_tail_override = false
+	tail = hail.quiet_tail_state(score)
+	check(tail.level > 1.0 and is_equal_approx(tail.hold, 0.8) and not score._ringing_finished() and score.quiet_since < 0, "disabling an override immediately restores global threshold and hold behavior")
+	receiver.quiet_tail_override = true
+	hail.full_ring_out = true
+	check(not score._ringing_finished() and not score.tail_fading, "global full ring-out takes precedence over instance overrides")
+	hail.full_ring_out = false
+	reference.quiet_threshold_db = -60.0
+	reference.play_impact({"stream": sample}, reference.global_position, stone, 9.0, 127)
+	var reference_voice: AudioStreamPlayer3D = reference.voices[(reference.next_voice - 1 + reference.VOICES) % reference.VOICES]
+	reference_voice.seek(0.3)
+	await ticks(3)
+	tail = hail.quiet_tail_state(score)
+	var expected_level: float = reference.ringing_peak(score) / db_to_linear(-60.0) + receiver.ringing_peak(score) / db_to_linear(-50.0)
+	check(is_equal_approx(tail.level, expected_level) and is_equal_approx(tail.hold, 2.0), "mixed receiving instances combine their own thresholds and retain the longest applicable hold")
+	score.stop()
+	stone.free()
+	check(manager.remove_instrument(receiver.instrument_id).is_empty(), "remove the temporary receiving instance")
+	reference.quiet_tail_override = reference_override
+	reference.quiet_threshold_db = reference_threshold
+	reference.quiet_hold_seconds = reference_hold
+	hail.quiet_threshold_db = global_threshold
+	hail.quiet_hold_seconds = global_hold
 
 
 func test_vertical_plan(scene: Node) -> void:
@@ -217,9 +397,9 @@ func test_vertical_plan(scene: Node) -> void:
 	var cloud: Node3D = score.cloud
 	var location := cloud.global_position
 	var step := 1.0 / Engine.physics_ticks_per_second
-	var first: Dictionary = score.physics.plan(score.launch_map, cloud, step, 9.8, score.launch_origin)
+	var first: Dictionary = score.physics.plan(score.launch_map, cloud, step, 9.8, score.launch_origin, false, score.launch_basis)
 	scene.get_node("Clouds").move_cloud(0, location + Vector3(4, 0, 3))
-	var moved: Dictionary = score.physics.plan(score.launch_map, cloud, step, 9.8, score.launch_origin)
+	var moved: Dictionary = score.physics.plan(score.launch_map, cloud, step, 9.8, score.launch_origin, false, score.launch_basis)
 	check(not first.has("error") and not moved.has("error"), "vertical drop plans allow a horizontally translated cloud")
 	if not first.has("error") and not moved.has("error"):
 		var at_rest := true
@@ -243,7 +423,7 @@ func test_clouds(scene: Node, capture: AudioEffectCapture) -> void:
 	var fitted: Vector3 = chosen.global_position
 	for field in ["size", "density", "seed", "light_color", "light_energy", "light_range"]:
 		check(clouds.configurations[0][field] == original[field], "placing the actual cloud preserves " + field)
-	var plan: Dictionary = score.physics.plan(score.launch_map, chosen, 1.0 / Engine.physics_ticks_per_second, 9.8, score.launch_origin)
+	var plan: Dictionary = score.physics.plan(score.launch_map, chosen, 1.0 / Engine.physics_ticks_per_second, 9.8, score.launch_origin, false, score.launch_basis)
 	check(not plan.has("error"), "the cloud placement helper provides safe trajectories to all 88 bars: " + str(plan.get("error", "")))
 	if plan.has("error"):
 		return
@@ -343,7 +523,7 @@ func test_clouds(scene: Node, capture: AudioEffectCapture) -> void:
 
 	var location: Vector3 = chosen.global_position
 	clouds.move_cloud(0, fitted - instrument.global_basis.z * 20.0)
-	var altered: Dictionary = score.physics.plan({98: score.launch_map[98]}, chosen, 1.0 / Engine.physics_ticks_per_second, 9.8, score.launch_origin, true)
+	var altered: Dictionary = score.physics.plan({98: score.launch_map[98]}, chosen, 1.0 / Engine.physics_ticks_per_second, 9.8, score.launch_origin, true, score.launch_basis)
 	check(not altered.has("error"), "paths remain physically valid even when they could strike another bar")
 	clouds.move_cloud(0, Vector3(location.x, instrument.global_position.y, location.z))
 	check(not score.play().is_empty() and not score.active, "a cloud below the strike region fails before launching hail")
@@ -758,6 +938,8 @@ func _run() -> void:
 	await wait_finished(score)
 	check(impacts.size() == 1 and impacts[0].note == -1 and score.status.begins_with("Finished"), "a missed instrument falls into the water rather than synthesizing the requested MIDI note")
 	await test_loops(scene, capture)
+	await test_quiet_boundaries(scene)
+	await test_instance_tail_overrides(scene)
 	await test_clouds(scene, capture)
 	var dense := PackedByteArray()
 	for index in instrument.HailSystem.MAX_HAIL + 1:

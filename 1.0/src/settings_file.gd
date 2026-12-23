@@ -8,6 +8,7 @@ const AssetCatalog = preload("res://island_asset_catalog.gd")
 const Clouds = preload("res://clouds.gd")
 const Instruments = preload("res://instruments.gd")
 const MAX_FILE_SIZE := 1024 * 1024
+const OCEAN_RESOLUTIONS := [128, 256, 512, 1024]
 const CASCADE_FIELDS := ["displacement_scale", "normal_scale", "wind_speed", "wind_direction", "fetch_length", "swell", "spread", "detail", "whitecap", "foam_amount"]
 const ISLAND_DETAIL_FIELDS := ["resolution", "width_scale", "length_scale", "coastline", "roughness", "fine_detail", "surface_detail", "sand_color", "grass_color", "rock_color"]
 const CASCADE_RANGES := {
@@ -67,18 +68,7 @@ func import_settings(app: Node, path: String) -> String:
 	return _apply(app, data, midi, audio)
 
 func _snapshot(app: Node) -> Dictionary:
-	var water = app.ocean.get_node("Water")
 	var camera = app.ocean.get_node("Camera")
-	var cascades := []
-	for i in water.parameters.size():
-		var parameter = water.parameters[i]
-		var values := {"tile_length": [parameter.tile_length.x, parameter.tile_length.y]}
-		for field in CASCADE_FIELDS:
-			values[field] = parameter.get(field)
-		if app.music.playing:
-			values.displacement_scale = app.baselines[i].displacement
-			values.foam_amount = app.baselines[i].foam
-		cascades.append(values)
 	return {
 		"version": 3,
 		"playback": {
@@ -92,17 +82,31 @@ func _snapshot(app: Node) -> Dictionary:
 		"ripples": app.ripple_controls.settings_snapshot(),
 		"clouds": app.get_node("Clouds").settings_snapshot(),
 		"instruments": app.get_node("Instruments").settings_snapshot(),
-		"ocean": {
-			"map_size": water.map_size, "mesh_quality": water.mesh_quality,
-			"updates_per_second": water.updates_per_second,
-			"sea_spray": water.get_node("WaterSprayEmitter").visible,
-			"cascades": cascades,
-		},
+		"ocean": ocean_snapshot(app),
 		"camera": {
 			"position": [camera.position.x, camera.position.y, camera.position.z],
 			"rotation": [camera.rotation.x, camera.rotation.y, camera.rotation.z],
 			"fov": camera.fov, "velocity": camera._velocity,
 		},
+	}
+
+
+func ocean_snapshot(app: Node) -> Dictionary:
+	var water = app.ocean.get_node("Water")
+	var cascades := []
+	for i in water.parameters.size():
+		var parameter = water.parameters[i]
+		var values := {"tile_length": [parameter.tile_length.x, parameter.tile_length.y]}
+		for field in CASCADE_FIELDS:
+			values[field] = parameter.get(field)
+		if app.music.playing:
+			values.displacement_scale = app.baselines[i].displacement
+			values.foam_amount = app.baselines[i].foam
+		cascades.append(values)
+	return {
+		"map_size": water.map_size, "mesh_quality": water.mesh_quality,
+		"updates_per_second": water.updates_per_second,
+		"sea_spray": water.get_node("WaterSprayEmitter").visible, "cascades": cascades,
 	}
 
 func _validate(data: Dictionary, app: Node) -> String:
@@ -281,6 +285,8 @@ func _validate(data: Dictionary, app: Node) -> String:
 				return "Cloud " + error
 			if float(cloud.seed) != floorf(float(cloud.seed)):
 				return "Invalid cloud seed."
+			if cloud.has("rotation") and not _number_array(cloud.rotation, 3, -1000000.0, 1000000.0):
+				return "Invalid cloud rotation."
 			for field in ["position", "size", "light_color"]:
 				var limits: Array = {"position": [-1000000.0, 1000000.0], "size": [2.0, 80.0], "light_color": [0.0, 1.0]}[field]
 				if not cloud.has(field) or not _number_array(cloud[field], 3, limits[0], limits[1]):
@@ -288,11 +294,27 @@ func _validate(data: Dictionary, app: Node) -> String:
 	error = Instruments.validate_settings(data.get("instruments"))
 	if not error.is_empty():
 		return error
-	var ocean: Dictionary = data.ocean
-	error = _check_numbers(ocean, {"map_size": [128.0, 1024.0], "mesh_quality": [0.0, 1.0], "updates_per_second": [0.0, 60.0]})
+	error = validate_ocean(data.ocean, app)
+	if not error.is_empty():
+		return error
+	var camera: Dictionary = data.camera
+	error = _check_numbers(camera, {"fov": [20.0, 170.0], "velocity": [0.0, 1000.0]})
+	if not error.is_empty():
+		return "Camera " + error
+	for field in ["position", "rotation"]:
+		if not camera.has(field) or not _number_array(camera[field], 3, -1000000.0, 1000000.0):
+			return "Missing or invalid camera " + field
+	return ""
+
+
+func validate_ocean(data: Variant, app: Node) -> String:
+	if not data is Dictionary:
+		return "Missing or invalid ocean settings."
+	var ocean: Dictionary = data
+	var error := _check_numbers(ocean, {"map_size": [128.0, 1024.0], "mesh_quality": [0.0, 1.0], "updates_per_second": [0.0, 60.0]})
 	if not error.is_empty():
 		return "Ocean " + error
-	if float(ocean.map_size) not in [128.0, 256.0, 512.0, 1024.0] or float(ocean.mesh_quality) not in [0.0, 1.0]:
+	if float(ocean.map_size) != float(int(ocean.map_size)) or int(ocean.map_size) not in OCEAN_RESOLUTIONS or float(ocean.mesh_quality) not in [0.0, 1.0]:
 		return "Invalid ocean resolution or mesh quality."
 	if not ocean.has("sea_spray") or typeof(ocean.sea_spray) != TYPE_BOOL:
 		return "Missing or invalid ocean sea_spray."
@@ -307,13 +329,6 @@ func _validate(data: Dictionary, app: Node) -> String:
 		error = _check_numbers(values, CASCADE_RANGES)
 		if not error.is_empty():
 			return "Ocean cascade %d %s" % [i + 1, error]
-	var camera: Dictionary = data.camera
-	error = _check_numbers(camera, {"fov": [20.0, 170.0], "velocity": [0.0, 1000.0]})
-	if not error.is_empty():
-		return "Camera " + error
-	for field in ["position", "rotation"]:
-		if not camera.has(field) or not _number_array(camera[field], 3, -1000000.0, 1000000.0):
-			return "Missing or invalid camera " + field
 	return ""
 
 func _check_numbers(data: Dictionary, ranges: Dictionary) -> String:
@@ -340,6 +355,35 @@ func _number_array(value: Variant, length: int, minimum: float, maximum: float) 
 			return false
 	return true
 
+func apply_ocean(app: Node, ocean: Dictionary) -> void:
+	var water = app.ocean.get_node("Water")
+	if water.map_size != int(ocean.map_size):
+		water.map_size = int(ocean.map_size)
+	var tile_size := 1.0 if int(ocean.mesh_quality) == water.MeshQuality.HIGH else 4.0
+	if water.mesh_quality != int(ocean.mesh_quality) or app.ocean.clipmap_tile_size != tile_size:
+		water.mesh_quality = int(ocean.mesh_quality)
+		app.ocean.clipmap_tile_size = tile_size
+		app.ocean.previous_tile = Vector3i.MAX
+	if water.updates_per_second != ocean.updates_per_second:
+		water.updates_per_second = ocean.updates_per_second
+	app.ocean._updates_per_second[0] = water.updates_per_second
+	water.get_node("WaterSprayEmitter").visible = ocean.sea_spray
+	app.ocean._is_sea_spray_visible[0] = ocean.sea_spray
+	app.baselines.clear()
+	for i in water.parameters.size():
+		var parameter = water.parameters[i]
+		var values: Dictionary = ocean.cascades[i]
+		var length := Vector2(values.tile_length[0], values.tile_length[1])
+		if parameter.tile_length != length:
+			parameter.tile_length = length
+		for field in CASCADE_FIELDS:
+			if parameter.get(field) != values[field]:
+				parameter.set(field, values[field])
+		app.baselines.append({"displacement": values.displacement_scale, "foam": values.foam_amount})
+	if app.music.playing or not is_zero_approx(app.energy):
+		app._apply_energy()
+
+
 func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) -> String:
 	app.auto_flight.stop("Flight stopped: settings imported.")
 	app._stop()
@@ -355,25 +399,9 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	app.strength_slider.value = playback.strength
 	app.ambient_volume_slider.value = playback.ambient_volume
 	app.music_volume_slider.value = playback.music_volume
-	var ocean: Dictionary = data.ocean
+	apply_ocean(app, data.ocean)
 	var water = app.ocean.get_node("Water")
-	if water.map_size != int(ocean.map_size):
-		water.map_size = int(ocean.map_size)
-	water.mesh_quality = int(ocean.mesh_quality)
-	app.ocean.clipmap_tile_size = 1.0 if water.mesh_quality == water.MeshQuality.HIGH else 4.0
-	app.ocean.previous_tile = Vector3i.MAX
-	water.updates_per_second = ocean.updates_per_second
-	app.ocean._updates_per_second[0] = water.updates_per_second
-	water.get_node("WaterSprayEmitter").visible = ocean.sea_spray
-	app.ocean._is_sea_spray_visible[0] = ocean.sea_spray
-	app.baselines.clear()
-	for i in water.parameters.size():
-		var parameter = water.parameters[i]
-		var values: Dictionary = ocean.cascades[i]
-		parameter.tile_length = Vector2(values.tile_length[0], values.tile_length[1])
-		for field in CASCADE_FIELDS:
-			parameter.set(field, values[field])
-		app.baselines.append({"displacement": parameter.displacement_scale, "foam": parameter.foam_amount})
+	app.ocean_controls.refresh()
 	app.mood.apply_settings(data.mood)
 	var instrument_error: String = app.get_node("Instruments").apply_settings(data.instruments)
 	if not instrument_error.is_empty():

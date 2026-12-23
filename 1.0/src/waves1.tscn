@@ -1,4 +1,4 @@
-[gd_scene load_steps=25 format=3]
+[gd_scene load_steps=26 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -24,6 +24,7 @@
 [ext_resource type="Script" path="res://water_receiver.gd" id="22"]
 [ext_resource type="Script" path="res://drum.gd" id="23"]
 [ext_resource type="Script" path="res://instruments.gd" id="24"]
+[ext_resource type="Script" path="res://ocean_controls.gd" id="25"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -115,13 +116,18 @@ text = "Loading..."
 [node name="Buttons" type="HBoxContainer" parent="Controls/Panel/Layout"]
 layout_mode = 2
 
-[node name="SettingsButtons" type="HBoxContainer" parent="Controls/Panel/Layout"]
+[node name="SettingsButtons" type="HFlowContainer" parent="Controls/Panel/Layout"]
 layout_mode = 2
 
 [node name="PreviewPause" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
 layout_mode = 2
 tooltip_text = "Pause the 3D preview and wave simulation to reduce resource use. Audio continues."
 text = "Pause preview"
+
+[node name="Ocean" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
+layout_mode = 2
+text = "Ocean..."
+script = ExtResource("25")
 
 [node name="Import" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
 layout_mode = 2

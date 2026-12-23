@@ -1,6 +1,7 @@
 extends Button
 
 const Mallet = preload("res://xylophone.gd")
+const PreferencesFile = preload("res://preferences_file.gd")
 
 @onready var app = get_node("../../../../..")
 @onready var instruments = app.get_node("Instruments")
@@ -29,6 +30,9 @@ var height: SpinBox
 var volume: HSlider
 var sound: OptionButton
 var sound_info: Label
+var tail_override: CheckBox
+var quiet_threshold: SpinBox
+var quiet_hold: SpinBox
 var last_hit: Label
 var play_hint: Label
 var position_inputs: Array[SpinBox] = []
@@ -39,8 +43,13 @@ func _ready() -> void:
 	dialog.title = "Instrument instances"
 	dialog.ok_button_text = "Close"
 	add_child(dialog)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(660, 500)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dialog.add_child(scroll)
 	var layout := VBoxContainer.new()
-	dialog.add_child(layout)
+	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(layout)
 	var instances := HBoxContainer.new()
 	layout.add_child(instances)
 	choices = OptionButton.new()
@@ -87,6 +96,20 @@ func _ready() -> void:
 	sound.item_selected.connect(func(index): instrument.sound_bank = index; update_controls())
 	sound_info = Label.new()
 	layout.add_child(sound_info)
+	tail_override = CheckBox.new()
+	tail_override.text = "Override quiet-tail settings for this instance"
+	layout.add_child(tail_override)
+	tail_override.toggled.connect(func(value):
+		instrument.quiet_tail_override = value
+		update_controls()
+	)
+	quiet_threshold = _tail_number(layout, "Quiet tail threshold (dBFS)", "quiet_threshold_db")
+	quiet_threshold.value_changed.connect(func(value): instrument.quiet_threshold_db = value)
+	quiet_hold = _tail_number(layout, "Quiet hold (seconds)", "quiet_hold_seconds")
+	quiet_hold.value_changed.connect(func(value): instrument.quiet_hold_seconds = value)
+	var tail_hint := Label.new()
+	tail_hint.text = "Unchecked: use gear > MIDI defaults. Applies to actual collisions.\nGlobal full sample ring-out takes precedence over these overrides."
+	layout.add_child(tail_hint)
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_button = _button(placement, "Place ahead", _place)
@@ -164,7 +187,7 @@ func _ready() -> void:
 	play_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	play_hint.text = "Left-click any instrument to drop hail. Ctrl+U restores/hides controls."
 	call_deferred("_attach_play_hint")
-	pressed.connect(func(): update_controls(); dialog.popup_centered())
+	pressed.connect(func(): update_controls(); dialog.popup_centered_clamped(Vector2i(700, 740)))
 	instruments.changed.connect(update_controls)
 	instruments.struck.connect(func(id: String, note: int, speed: float):
 		if id == selected_id:
@@ -228,6 +251,22 @@ func _button(parent: Node, title: String, action: Callable) -> Button:
 	return button
 
 
+func _tail_number(parent: Node, title: String, key: String) -> SpinBox:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var label := Label.new()
+	label.text = title
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	var field := SpinBox.new()
+	var bounds: Array = PreferencesFile.RANGES[key]
+	field.min_value = bounds[0]
+	field.max_value = bounds[1]
+	field.step = bounds[2]
+	row.add_child(field)
+	return field
+
+
 func _enable(value: bool) -> void:
 	var error: String = instrument.set_enabled(value)
 	if not error.is_empty():
@@ -275,6 +314,13 @@ func update_controls() -> void:
 	label_input.text = instrument.instrument_label if exists else ""
 	enabled.disabled = not exists
 	enabled.set_pressed_no_signal(exists and instrument.enabled)
+	tail_override.disabled = not exists
+	tail_override.set_pressed_no_signal(exists and instrument.quiet_tail_override)
+	quiet_threshold.editable = exists and instrument.quiet_tail_override
+	quiet_hold.editable = quiet_threshold.editable
+	if exists:
+		quiet_threshold.set_value_no_signal(instrument.quiet_threshold_db)
+		quiet_hold.set_value_no_signal(instrument.quiet_hold_seconds)
 	show_labels.disabled = not mallet
 	sound.disabled = not mallet
 	if mallet:

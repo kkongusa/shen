@@ -86,6 +86,20 @@ func _run() -> void:
 	check(scene.xylophone.set_enabled(true).is_empty(), "enable a reference to calibrate a persistent launch map")
 	scene.xylophone.global_rotation = Vector3(0, 0.35, 0)
 	scene.xylophone.move_receiver(Vector3(-3.2, 6.1, 14.4))
+	for angle in [90.0, -37.0, 0.0, rad_to_deg(0.35)]:
+		scene.xylophone.global_rotation.y = deg_to_rad(angle)
+		controls.place_target.pressed.emit()
+		check(score.cloud.global_basis.is_equal_approx(scene.xylophone.global_basis), "Place above reference aligns the cloud with the rotated keyboard at %.1f degrees" % angle)
+		if angle == 90.0:
+			var size: Vector3 = score.cloud.get_node("Volume").mesh.size
+			var picked: Dictionary = clouds.pick(score.cloud.to_global(Vector3(size.x * 0.4, 0, size.z + 10)), -score.cloud.global_basis.z)
+			check(picked.get("index", -1) == 0, "picking follows the rotated cloud's elongated footprint")
+		var play_error: String = score.play()
+		check(play_error.is_empty(), "the aligned cloud's drop pattern fits after rotation: " + play_error)
+		if play_error.is_empty():
+			for trajectory in score.trajectory_plan.paths.values():
+				check(Vector2(trajectory.position.x, trajectory.position.z).is_equal_approx(Vector2(trajectory.target.x, trajectory.target.z)) and trajectory.velocity.is_zero_approx(), "rotated placement drops from rest directly above the captured bars")
+		score.stop()
 	check(score.calibrate().is_empty(), "calibrate a specific mallet instance")
 	scene.get_node("Drum").global_transform = scene.xylophone.global_transform
 	scene.xylophone.set_enabled(false)
@@ -100,16 +114,23 @@ func _run() -> void:
 	controls._delete()
 	error = settings.import_settings(scene, path)
 	check(error.is_empty() and JSON.stringify(clouds.settings_snapshot()) == JSON.stringify(expected) and not clouds.any_active(), "cloud geometry, MIDI file, target and playback options round-trip without playing: " + error)
+	score = clouds.emitters[0]
+	check(score.cloud.global_basis.is_equal_approx(scene.xylophone.global_basis) and score.launch_basis.is_equal_approx(score.cloud.global_basis), "scene import restores cloud orientation and its calibrated frame together")
+	check(score.set_aimed_trajectories(false).is_empty() and score.play().is_empty(), "a saved rotated calibration still supports gravity-only playback")
+	for trajectory in score.trajectory_plan.paths.values():
+		check(Vector2(trajectory.position.x, trajectory.position.z).is_equal_approx(Vector2(trajectory.target.x, trajectory.target.z)), "restored rotated patterns remain directly above their saved strike locations")
+	score.stop()
 	check(scene.get_node("Drum").enabled and not scene.xylophone.enabled and scene.get_node("Drum").global_transform.is_equal_approx(scene.xylophone.global_transform) and scene.xylophone.global_position.is_equal_approx(Vector3(-3.2, 6.1, 14.4)) and is_equal_approx(scene.xylophone.rotation.y, 0.35), "scene import restores the actual receiver's mode and pose independently of the cloud map")
 	scene.get_node("Drum").set_enabled(false)
 	var snapshot: Dictionary = settings._snapshot(scene)
 	var legacy_map := snapshot.duplicate(true)
 	legacy_map.clouds[0].midi.erase("launch_origin")
+	legacy_map.clouds[0].midi.erase("launch_rotation")
 	legacy_map.clouds[0].midi.erase("aimed_trajectories")
-	check(settings._validate(legacy_map, scene).is_empty() and clouds.emitters[0].apply_settings(legacy_map.clouds[0].midi).is_empty() and not clouds.emitters[0].aimed_trajectories, "older saved maps remain loadable and default to vertical drops, not implicit aiming")
-	for field in ["launch_origin", "aimed_trajectories"]:
+	check(settings._validate(legacy_map, scene).is_empty() and clouds.emitters[0].apply_settings(legacy_map.clouds[0].midi).is_empty() and not clouds.emitters[0].aimed_trajectories and clouds.emitters[0].launch_basis == Basis.IDENTITY, "older saved maps retain their original unrotated calibration frame and default to vertical drops")
+	for field in ["launch_origin", "launch_rotation", "aimed_trajectories"]:
 		var malformed := snapshot.duplicate(true)
-		malformed.clouds[0].midi[field] = [0, INF, 0] if field == "launch_origin" else 1
+		malformed.clouds[0].midi[field] = 1 if field == "aimed_trajectories" else [0, INF, 0]
 		check(not settings._validate(malformed, scene).is_empty(), "invalid cloud trajectory configuration is rejected: " + field)
 	for field in ["enabled", "position", "rotation", "sound", "volume"]:
 		var malformed := snapshot.duplicate(true)
@@ -125,7 +146,14 @@ func _run() -> void:
 	var legacy_cloud := snapshot.duplicate(true)
 	legacy_cloud.clouds[0].erase("id")
 	legacy_cloud.clouds[0].erase("midi")
+	legacy_cloud.clouds[0].erase("rotation")
 	check(settings._validate(legacy_cloud, scene).is_empty(), "legacy clouds without persistent identities remain importable")
+	clouds.apply_settings(legacy_cloud.clouds)
+	check(clouds.objects[0].basis == Basis.IDENTITY, "older clouds without rotation remain axis-aligned")
+	for invalid_rotation in [null, [], [0, INF, 0], [0, 0, "yaw"]]:
+		var malformed := snapshot.duplicate(true)
+		malformed.clouds[0].rotation = invalid_rotation
+		check(not settings._validate(malformed, scene).is_empty(), "invalid cloud rotations are rejected before scene application")
 	for field in ["target", "file", "include_percussion", "silence_before", "drop_height"]:
 		var malformed := snapshot.duplicate(true)
 		malformed.clouds[0].midi[field] = {"target": "bad\nidentity", "file": "relative.mid", "include_percussion": 1, "silence_before": -0.1, "drop_height": INF}[field]

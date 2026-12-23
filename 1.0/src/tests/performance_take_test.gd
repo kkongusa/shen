@@ -35,7 +35,10 @@ func _run() -> void:
 	var mallet = manager.get_instrument("xylophone")
 	check(mallet.set_enabled(true).is_empty(), "enable mallet")
 	mallet.global_position = Vector3(0, 6, 0)
-	mallet.global_rotation = Vector3.ZERO
+	mallet.global_rotation = Vector3(0, deg_to_rad(-37.0), 0)
+	mallet.quiet_tail_override = true
+	mallet.quiet_threshold_db = -55.0
+	mallet.quiet_hold_seconds = 0.2
 	var index: int = clouds.create_cloud()
 	var score = clouds.emitters[index]
 	check(score.set_target(mallet.instrument_id).is_empty() and score.place_above_target().is_empty(), "calibrate live cloud")
@@ -82,6 +85,8 @@ func _run() -> void:
 	check(not scene.xylophone_controls.enabled.disabled and not scene.cloud_controls.create_button.disabled, "live instrument and cloud editing stay available")
 	await ticks(8)
 	var result: Dictionary = manager.create_instrument("drum")
+	mallet.quiet_threshold_db = -48.0
+	mallet.quiet_hold_seconds = 0.35
 	check(not result.has("error"), "create another instrument during capture")
 	var drum = result.instrument
 	var drum_id: String = drum.instrument_id
@@ -143,6 +148,9 @@ func _run() -> void:
 	var replay_take = preload("res://take_file.gd").new()
 	check(replay_take.load_take(path, replay).is_empty(), "load take for independent replay")
 	check(replay_take.apply_at(0.0, replay).is_empty(), "replay initial state")
+	check(replay.get_node("Clouds").objects[0].global_basis.is_equal_approx(score.cloud.global_basis), "take replay restores the rotated performance cloud")
+	var replay_mallet = replay.get_node("Instruments").get_instrument(mallet.instrument_id)
+	check(replay_mallet.quiet_tail_override and replay_mallet.quiet_threshold_db == -55.0 and is_equal_approx(replay_mallet.quiet_hold_seconds, 0.2), "replay restores the initial per-instance tail override")
 	check(replay.get_node("Hail").bodies.size() == 1 and replay.get_node("Hail").bodies[0].global_position.is_equal_approx(original_position), "replay restores exact initial airborne position")
 	var before: Vector3 = replay.get_node("Hail").bodies[0].global_position
 	await ticks(3)
@@ -156,6 +164,7 @@ func _run() -> void:
 	if removed_time >= 0:
 		check(replay_take.apply_at(removed_time, replay).is_empty() and replay.get_node("Instruments").get_instrument(drum_id) == null, "replay removes the drum at the recorded time")
 		check(replay.get_node("Instruments").get_instrument(mallet.instrument_id).global_position.is_equal_approx(moved_position), "replay restores independent receiver movement")
+		check(replay_mallet.quiet_tail_override and replay_mallet.quiet_threshold_db == -48.0 and is_equal_approx(replay_mallet.quiet_hold_seconds, 0.35), "replay restores tail overrides edited during capture")
 	var invalid: Dictionary = take.data.duplicate(true)
 	invalid.performance[0].hail[0][1] = "bad"
 	var invalid_path := prefix + "-invalid.json"

@@ -8,6 +8,11 @@ or download code. License and attribution files remain with each component.
   and project settings from the existing checkout. Its FFT shader includes
   the barrier fix recorded in `src/fft_barrier.patch`. The
   original project README contains asset attributions.
+  Shen gates the legacy ImGui controls behind a developer opt-in and uses
+  native ocean menus by default. Cascade resources are scene-local so editing
+  one instance does not mutate another scene's original wave configuration;
+  the water setter explicitly duplicates array-contained resources at runtime
+  because Godot 4.3 does not localize those automatically.
 - `imgui-godot`: [pkdawson/imgui-godot](https://github.com/pkdawson/imgui-godot)
   v6.2.1, commit `5b5081bc660d0a04325573861bc4e4420a0c29ba`.
   The GDScript binding generator uses the invoking Python interpreter and

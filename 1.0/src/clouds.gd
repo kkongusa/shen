@@ -59,6 +59,7 @@ func create_cloud() -> int:
 			break
 	return _append({
 		"position": [location.x, location.y, location.z],
+		"rotation": [0.0, 0.0, 0.0],
 		"size": [default_size.x, default_size.y, default_size.z],
 		"density": 0.6, "seed": next_seed % 1000000,
 		"light_color": [1.0, 0.87, 0.68], "light_energy": 2.0, "light_range": 24.0,
@@ -105,6 +106,8 @@ func update_cloud(index: int) -> void:
 	var data: Dictionary = configurations[index]
 	var cloud: Node3D = objects[index]
 	cloud.position = Vector3(data.position[0], data.position[1], data.position[2])
+	var angles: Array = data.get("rotation", [0.0, 0.0, 0.0])
+	cloud.rotation = Vector3(angles[0], angles[1], angles[2])
 	var volume: MeshInstance3D = cloud.get_node("Volume")
 	volume.mesh.size = Vector3(data.size[0], data.size[1], data.size[2])
 	volume.material_override.set_shader_parameter("cloud_size", volume.mesh.size)
@@ -143,6 +146,12 @@ func move_cloud(index: int, location: Vector3) -> void:
 	update_cloud(index)
 
 
+func place_cloud(index: int, location: Vector3, orientation: Basis) -> void:
+	var angles := (global_basis.inverse() * orientation).get_euler()
+	configurations[index].rotation = [angles.x, angles.y, angles.z]
+	move_cloud(index, to_local(location))
+
+
 func delete_cloud(index: int) -> void:
 	var cloud: Node3D = objects[index]
 	emitters[index].stop()
@@ -174,8 +183,8 @@ func pick(origin: Vector3, direction: Vector3) -> Dictionary:
 	var result := {}
 	for index in objects.size():
 		var radius: Vector3 = objects[index].get_node("Volume").mesh.size * 0.5
-		var relative := (origin - objects[index].global_position) / radius
-		var ray := direction / radius
+		var relative := objects[index].to_local(origin) / radius
+		var ray := (objects[index].global_basis.inverse() * direction) / radius
 		var a := ray.dot(ray)
 		var b := relative.dot(ray)
 		var c := relative.dot(relative) - 1.0

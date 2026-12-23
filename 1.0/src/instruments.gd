@@ -5,6 +5,7 @@ signal struck(id: String, note: int, speed: float)
 
 const Mallet = preload("res://xylophone.gd")
 const Drum = preload("res://drum.gd")
+const PreferencesFile = preload("res://preferences_file.gd")
 const TYPES := {"mallet": Mallet, "drum": Drum}
 const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad"}
 const MAX_INSTRUMENTS := 16
@@ -93,6 +94,8 @@ func settings_snapshot() -> Array:
 		var data := {
 			"id": receiver.instrument_id, "type": receiver.instrument_type, "label": receiver.instrument_label,
 			"enabled": receiver.enabled, "volume": receiver.volume, "drop_height": receiver.drop_height,
+			"quiet_tail_override": receiver.quiet_tail_override,
+			"quiet_threshold_db": receiver.quiet_threshold_db, "quiet_hold_seconds": receiver.quiet_hold_seconds,
 			"position": [receiver.global_position.x, receiver.global_position.y, receiver.global_position.z],
 			"rotation": [receiver.global_rotation.x, receiver.global_rotation.y, receiver.global_rotation.z],
 		}
@@ -126,6 +129,13 @@ static func validate_settings(data: Variant) -> String:
 				return "Invalid instrument pose."
 		if not _number(item.get("volume"), 0, 1) or not _number(item.get("drop_height"), 0.5, 8.0):
 			return "Invalid instrument volume or manual drop height."
+		if not item.get("quiet_tail_override", false) is bool:
+			return "Invalid instrument quiet-tail override."
+		for key in ["quiet_threshold_db", "quiet_hold_seconds"]:
+			var bounds: Array = PreferencesFile.RANGES[key]
+			var value: Variant = item.get(key, PreferencesFile.DEFAULTS[key])
+			if not _number(value, bounds[0], bounds[1]) or not is_equal_approx(float(value), snappedf(float(value), float(bounds[2]))):
+				return "Invalid instrument " + key
 		if item.type == "mallet":
 			if not _number(item.get("sound"), 0, Mallet.MalletSamples.BANK_NAMES.size() - 1) or float(item.sound) != floorf(float(item.sound)) or not item.get("note_labels") is bool:
 				return "Invalid mallet instrument sound or labels."
@@ -182,6 +192,9 @@ func apply_settings(data: Array) -> String:
 		receiver.instrument_label = item.label
 		receiver.set_volume(item.volume)
 		receiver.drop_height = item.drop_height
+		receiver.quiet_tail_override = item.get("quiet_tail_override", false)
+		receiver.quiet_threshold_db = item.get("quiet_threshold_db", PreferencesFile.DEFAULTS.quiet_threshold_db)
+		receiver.quiet_hold_seconds = item.get("quiet_hold_seconds", PreferencesFile.DEFAULTS.quiet_hold_seconds)
 		if item.type == "mallet":
 			receiver.sound_bank = int(item.sound)
 			receiver.set_note_labels_visible(item.note_labels)

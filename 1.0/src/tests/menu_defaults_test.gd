@@ -26,7 +26,7 @@ func _run() -> void:
 	root.add_child(scene)
 	await process_frame
 	var settings = scene.general_settings
-	check(settings.default_buttons.size() == 9, "key menus each offer a Save as default button")
+	check(settings.default_buttons.size() == 10, "key menus each offer a Save as default button")
 
 	scene.flight_controls.duration.value = 91
 	scene.flight_controls.speed.value = 1.25
@@ -44,6 +44,7 @@ func _run() -> void:
 	controls.volume.value = 0.4
 	controls.show_labels.button_pressed = false
 	var cloud_controls = scene.cloud_controls
+	scene.xylophone.global_rotation.y = deg_to_rad(-37.0)
 	cloud_controls._create()
 	check(cloud_controls.emitter().place_above_target().is_empty(), "calibrate the cloud's independent spatial launch map")
 	cloud_controls.midi_aimed.button_pressed = true
@@ -137,6 +138,7 @@ func _run() -> void:
 	check(is_equal_approx(restarted.ripple_controls.strength.value, 0.9) and is_equal_approx(restarted.ripple_controls.radius.value, 1.4), "ripple settings restore")
 	check(restarted.get_node("Clouds").objects.size() == 1 and is_equal_approx(restarted.get_node("Clouds").configurations[0].light_energy, 3.4), "saved cloud objects and their lights return")
 	var restored: Node = restarted.get_node("Clouds").emitters[0]
+	check(restored.cloud.global_basis.is_equal_approx(restarted.xylophone.global_basis) and restored.launch_basis.is_equal_approx(restored.cloud.global_basis), "cloud defaults restore the aligned cloud orientation and its calibrated frame")
 	check(restored.cloud == restarted.get_node("Clouds").objects[0] and restored.instrument == restarted.xylophone, "saved cloud MIDI reconnects to its target instrument")
 	check(restored.launch_map.size() == 88 and restored.launch_map[60].is_equal_approx(restarted.xylophone.launch_points()[60]), "saved cloud calibration and receiver pose restore as independent matching geometry")
 	check(restored.aimed_trajectories and restarted.cloud_controls.midi_aimed.button_pressed, "an explicitly chosen trajectory mode persists in cloud defaults and its checkbox")

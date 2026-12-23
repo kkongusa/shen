@@ -19,6 +19,7 @@ const UI_SCALE_STEP := 0.1
 enum Mode { MIDI, AUDIO }
 
 @onready var ocean = $Ocean
+@onready var ocean_controls = $Controls/Panel/Layout/SettingsButtons/Ocean
 @onready var music: AudioStreamPlayer = $Music
 @onready var status: Label = $Controls/Panel/Layout/Status
 @onready var play_button: Button = $Controls/Panel/Layout/Buttons/Play
@@ -91,6 +92,7 @@ var preferences_path := "user://preferences.cfg"
 func _ready() -> void:
 	_set_default_window_size()
 	ocean.should_render_imgui = false
+	ocean.legacy_controls_enabled = "--legacy-ocean-controls" in OS.get_cmdline_user_args()
 	ambient_bus = _create_audio_bus("WavesAmbient")
 	music_bus = _create_audio_bus("WavesMusic")
 	ocean.get_node("OceanAudioPlayer").bus = ambient_bus
@@ -102,6 +104,7 @@ func _ready() -> void:
 	music_volume_slider.value_changed.connect(func(value): _set_volume(music_bus, value, $Controls/Panel/Layout/MusicVolume/Value))
 	for cascade in ocean.get_node("Water").parameters:
 		baselines.append({"displacement": cascade.displacement_scale, "foam": cascade.foam_amount})
+	ocean_controls.initialize()
 	play_button.pressed.connect(_play)
 	$Controls/Panel/Layout/Buttons/Stop.pressed.connect(_stop)
 	midi_button.pressed.connect(func(): midi_dialog.popup_centered_ratio(0.8))
@@ -153,7 +156,10 @@ func _input(event: InputEvent) -> void:
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit:
 		return
-	if event.keycode == KEY_U and not event.shift_pressed:
+	if event.keycode == KEY_H and not event.shift_pressed and not ocean.legacy_controls_enabled:
+		ocean_controls.pressed.emit()
+		get_viewport().set_input_as_handled()
+	elif event.keycode == KEY_U and not event.shift_pressed:
 		$Controls/Panel.visible = not $Controls/Panel.visible
 		get_viewport().set_input_as_handled()
 	elif event.keycode in [KEY_PLUS, KEY_EQUAL, KEY_KP_ADD]:
@@ -291,6 +297,7 @@ func _update_recording_controls() -> void:
 	ripple_controls.update_controls()
 	cloud_controls.update_controls()
 	xylophone_controls.update_controls()
+	ocean_controls.update_controls()
 
 func _create_audio_bus(prefix: String) -> String:
 	var bus_name := "%s_%d" % [prefix, get_instance_id()]

@@ -46,6 +46,8 @@ func _run() -> void:
 		var receiver: Node3D = result.instrument
 		ids.append(receiver.instrument_id)
 		receiver.move_receiver(Vector3(index * 60, 6, 0))
+		if index == 1:
+			receiver.global_rotation.y = PI * 0.5
 		receiver.set_volume(0.3 + index * 0.1)
 		if kind == "mallet":
 			receiver.sound_bank = index
@@ -62,6 +64,18 @@ func _run() -> void:
 	controls.position_inputs[0].value += 1.0
 	check(is_equal_approx(manager.get_instrument(ids[1]).volume, 0.22) and is_equal_approx(manager.get_instrument(ids[0]).volume, 0.3), "volume controls affect only the selected instance")
 	check(manager.get_instrument(ids[0]).global_position.x == 0 and manager.get_instrument(ids[1]).global_position.x == 61, "moving one mallet leaves every other instrument in place")
+	check(not controls.tail_override.button_pressed and not controls.quiet_threshold.editable and not controls.quiet_hold.editable, "instances inherit global tail settings until overridden")
+	controls.tail_override.button_pressed = true
+	controls.quiet_threshold.value = -45.0
+	controls.quiet_hold.value = 0.35
+	check(manager.get_instrument(ids[1]).quiet_tail_override and manager.get_instrument(ids[1]).quiet_threshold_db == -45.0 and is_equal_approx(manager.get_instrument(ids[1]).quiet_hold_seconds, 0.35) and not manager.get_instrument(ids[0]).quiet_tail_override, "tail controls edit only the selected mallet instance")
+	controls.select_instance(ids[2])
+	controls.tail_override.button_pressed = true
+	controls.quiet_threshold.value = -72.0
+	controls.quiet_hold.value = 0.4
+	check(manager.get_instrument(ids[2]).quiet_threshold_db == -72.0 and is_equal_approx(manager.get_instrument(ids[2]).quiet_hold_seconds, 0.4), "drum instances also have independent tail overrides")
+	controls.select_instance(ids[1])
+	check(controls.tail_override.button_pressed and controls.quiet_threshold.editable and controls.quiet_threshold.value == -45.0 and is_equal_approx(controls.quiet_hold.value, 0.35), "switching instances restores that instance's override controls")
 	check(clouds.emitters[1].place_above_target().is_empty(), "recalibrate only the moved instrument's cloud")
 	for score in clouds.emitters:
 		check(score.play().is_empty(), "different clouds can play distinct instances concurrently")
@@ -86,6 +100,10 @@ func _run() -> void:
 	bad = settings._snapshot(scene)
 	bad.instruments[2].volume = INF
 	check(not settings._validate(bad, scene).is_empty(), "non-finite instance properties are rejected")
+	for change in [{"quiet_tail_override": 1}, {"quiet_threshold_db": NAN}, {"quiet_threshold_db": -45.5}, {"quiet_hold_seconds": 0.0}, {"quiet_hold_seconds": 0.12}]:
+		bad = settings._snapshot(scene)
+		bad.instruments[1].merge(change, true)
+		check(not settings._validate(bad, scene).is_empty(), "invalid instance tail overrides are rejected: " + str(change))
 	check(clouds.emitters[0].play().is_empty(), "start a second performance before removing its receiver")
 	deadline = Time.get_ticks_msec() + 5000
 	while hail.bodies.is_empty() and Time.get_ticks_msec() < deadline:

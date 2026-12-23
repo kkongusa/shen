@@ -1,5 +1,6 @@
 extends RefCounted
 
+const AudioTail = preload("res://audio_tail.gd")
 const BANK_IDS := ["xylophone", "marimba"]
 const BANK_NAMES := ["Xylophone", "Marimba"]
 const DIRECTORY := "res://mallet_samples/"
@@ -40,6 +41,9 @@ func load_library() -> String:
 				var stream := load(sample_path) as AudioStreamWAV
 				if stream == null:
 					return "Mallet recording is not a supported WAV: " + file
+				var error := AudioTail.prepare(stream)
+				if not error.is_empty():
+					return file + ": " + error
 				streams.append(stream)
 			regions.append({"root": int(region.root), "lovel": int(region.lovel), "hivel": int(region.hivel), "streams": streams, "next": 0})
 		if regions.is_empty():
