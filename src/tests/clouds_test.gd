@@ -50,7 +50,16 @@ func _run() -> void:
 	check(controls.dialog.visible and controls.create_button.is_visible_in_tree(), "cloud editor is accessible")
 	controls.create_button.pressed.emit()
 	check(clouds.objects.size() == 1 and controls.selected == 0, "create selects a new cloud")
-	check(clouds.objects[0].get_node("Volume").mesh.size == Vector3(22, 12, 16), "default cloud spans a small building")
+	check(scene.xylophone.bars.is_empty(), "creating a keyboard-sized cloud does not build the disabled instrument")
+	check(scene.xylophone.set_enabled(true).is_empty(), "build the actual keyboard to measure its full footprint")
+	var keyboard: AABB = scene.xylophone.bar_bounds[0]
+	for bounds in scene.xylophone.bar_bounds:
+		keyboard = keyboard.merge(bounds)
+	var default_size: Vector3 = clouds.objects[0].get_node("Volume").mesh.size
+	check(is_equal_approx(default_size.x, keyboard.size.x * 1.2) and default_size.y == 12 and is_equal_approx(default_size.z, keyboard.size.z * 1.2), "new clouds are 1.2 times the actual 88-key width and depth, with height unchanged")
+	check(is_equal_approx(controls.size_inputs[0].value, default_size.x), "the width editor preserves the exact default instead of rounding it to half metres")
+	check(absf(controls.size_inputs[2].value - default_size.z) <= 0.0005, "the depth editor preserves the default to millimetre precision instead of rounding it to half metres")
+	check(scene.xylophone.set_enabled(false).is_empty(), "return the instrument to its original disabled state")
 	controls.position_inputs[0].value = -12.5
 	controls.position_inputs[1].value = 18.0
 	controls.size_inputs[0].value = 28.0
@@ -78,6 +87,12 @@ func _run() -> void:
 	error = settings.import_settings(scene, path)
 	check(error.is_empty() and JSON.stringify(clouds.settings_snapshot()) == JSON.stringify(expected), "cloud transforms and lighting round-trip through settings: " + error)
 	var snapshot: Dictionary = settings._snapshot(scene)
+	var duplicate_ids := snapshot.duplicate(true)
+	duplicate_ids.clouds.append(duplicate_ids.clouds[0].duplicate(true))
+	check(settings._validate(duplicate_ids, scene).contains("identity"), "duplicate persistent cloud identities cannot redirect a saved hail source")
+	var legacy_cloud := snapshot.duplicate(true)
+	legacy_cloud.clouds[0].erase("id")
+	check(settings._validate(legacy_cloud, scene).is_empty(), "legacy clouds without persistent identities remain importable")
 	for invalid in [null, {}, "clouds", [null]]:
 		var data: Dictionary = snapshot.duplicate(true)
 		data.clouds = invalid

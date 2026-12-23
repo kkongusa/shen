@@ -294,6 +294,9 @@ func _apply_instrument_defaults() -> String:
 	error = app.xylophone.set_enabled(values.instrument_enabled)
 	if not error.is_empty():
 		warnings.append("Default instrument: " + error)
+	error = app.xylophone.restore_cloud_source(values.hail_cloud)
+	if not error.is_empty():
+		warnings.append("Default hail source: " + error)
 	controls.enabled.set_pressed_no_signal(app.xylophone.enabled)
 	controls.octaves.select(int(values.octave))
 	controls._fill_notes()
@@ -368,6 +371,7 @@ func save_menu(scope: String, button: Button) -> void:
 			"include_percussion": app.xylophone.score.include_percussion,
 			"midi_loop": app.xylophone.score.loop_enabled, "custom_silence": app.xylophone.score.custom_silence,
 			"silence_before": app.xylophone.score.silence_before, "silence_after": app.xylophone.score.silence_after,
+			"hail_cloud": app.xylophone.cloud_source_id(),
 			"octave": app.xylophone_controls.octaves.get_selected_id(),
 			"note": app.xylophone_controls.notes.get_selected_id() + app.xylophone.FIRST_NOTE,
 		}, true)

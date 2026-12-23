@@ -209,6 +209,158 @@ func test_loops(scene: Node, capture: AudioEffectCapture) -> void:
 	score.finished.disconnect(on_finished)
 
 
+func test_clouds(scene: Node, capture: AudioEffectCapture) -> void:
+	var instrument = scene.xylophone
+	var controls = scene.xylophone_controls
+	var clouds = scene.get_node("Clouds")
+	var editor = scene.cloud_controls
+	var score = instrument.score
+	editor._create()
+	editor._create()
+	controls.source.select(2)
+	controls.source.item_selected.emit(2)
+	var chosen: Node3D = clouds.objects[1]
+	var saved_id: String = instrument.cloud_source_id()
+	editor._select(0)
+	editor._delete()
+	check(instrument.source_cloud == chosen and controls.source.selected == 1, "deleting an earlier cloud preserves the chosen source object rather than silently switching clouds")
+	check(instrument.set_cloud_source(-1).is_empty() and instrument.restore_cloud_source(saved_id).is_empty() and instrument.source_cloud == chosen, "saved source identities survive cloud list renumbering")
+	var original: Dictionary = clouds.settings_snapshot()[0].duplicate(true)
+	controls.place_cloud.pressed.emit()
+	var fitted: Vector3 = chosen.global_position
+	for field in ["size", "density", "seed", "light_color", "light_energy", "light_range"]:
+		check(clouds.configurations[0][field] == original[field], "placing the actual cloud preserves " + field)
+	var all: Array[int] = []
+	for index in instrument.NOTE_COUNT:
+		all.append(index)
+	var plan: Dictionary = instrument.plan_hail(all, 1.0 / Engine.physics_ticks_per_second, 9.8)
+	check(not plan.has("error"), "the cloud placement helper provides safe trajectories to all 88 bars: " + str(plan.get("error", "")))
+	if plan.has("error"):
+		instrument.set_cloud_source(-1)
+		editor.apply_settings([])
+		return
+	var manual: Array[int] = []
+	var on_strike := func(_index, note, _speed): manual.append(note)
+	instrument.struck.connect(on_strike)
+	var manual_indices: Array[int] = [0, 39, 40, 87]
+	check(instrument.drop(manual_indices).is_empty(), "manual hail can launch from the same existing cloud")
+	for stone in instrument.hail:
+		var local: Vector3 = chosen.to_local(stone.global_position)
+		var size: Vector3 = chosen.get_node("Volume").mesh.size
+		check(absf(local.x) <= size.x * 0.5 and absf(local.z) <= size.z * 0.5 and absf(local.y + size.y * 0.12) < 0.001, "hail originates inside the actual cloud volume")
+	var deadline := Time.get_ticks_msec() + 5000
+	while manual.size() < 4 and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	for note in [21, 60, 61, 108]:
+		check(manual.count(note) == 1, "manual cloud hail physically strikes intended MIDI note %d once" % note)
+	instrument.clear_hail()
+	instrument.struck.disconnect(on_strike)
+
+	var chord := PackedByteArray()
+	for note in range(21, 109):
+		chord.append_array(event(0, [144, note, 100]))
+	chord.append_array(event(480, [255, 47, 0]))
+	check(score.load_file(write_midi("cloud all 88.mid", [chord])).is_empty(), "load an all-note cloud chord")
+	impacts.clear()
+	capture.clear_buffer()
+	check(score.play().is_empty(), "the cloud can choreograph an 88-note chord")
+	check(editor.create_button.disabled and not editor.position_inputs[0].editable and controls.source.disabled, "cloud geometry and source selection lock during cloud MIDI")
+	await ticks(3)
+	var before: Array = clouds.settings_snapshot()
+	editor._place()
+	editor._delete()
+	check(clouds.settings_snapshot() == before and not instrument.hail.is_empty(), "disabled cloud editor actions do not move or remove an active emitter")
+	var first_position: Vector3 = instrument.hail[0].global_position
+	score.set_paused(true)
+	await ticks(10)
+	check(instrument.hail[0].global_position.is_equal_approx(first_position), "cloud-launched ballistic hail freezes on score pause")
+	score.set_paused(false)
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty():
+		instrument.focus_camera()
+		await ticks(35)
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0].path_join("cloud-hail-in-flight.png")) == OK, "capture real airborne cloud hail")
+	await wait_finished(score)
+	check_timing(score, 88)
+	var pitches := {}
+	for hit in impacts:
+		pitches[hit.note] = true
+	check(pitches.size() == 88, "every natural and accidental receives its own physical impact")
+	var sounding := false
+	for frame in capture.get_buffer(capture.get_frames_available()):
+		sounding = sounding or frame.length() > 0.001
+	check(sounding and not editor.create_button.disabled, "cloud collisions produce mixed sampled sound and release the editor after completion")
+
+	var sequence := event(0, [144, 97, 100])
+	sequence.append_array(event(233, [96, 110]))
+	sequence.append_array(event(240, [108, 100]))
+	sequence.append_array(event(480, [255, 47, 0]))
+	check(score.load_file(write_midi("cloud off grid.mid", [sequence])).is_empty(), "load an off-grid cloud score")
+	var old_flight: float = score.flight_time
+	clouds.move_cloud(0, chosen.global_position + Vector3.UP * 7.0 + instrument.global_basis.x * 3.0)
+	var dense_cloud := PackedByteArray()
+	for group in 3:
+		for note in range(21, 109):
+			dense_cloud.append_array(event(672 if group > 0 and note == 21 else 0, [144, note, 100]))
+	dense_cloud.append_array(event(480, [255, 47, 0]))
+	check(score.load_file(write_midi("cloud density.mid", [dense_cloud])).is_empty() and score.play().contains("budget") and not score.active, "cloud altitude is included in density preflight rather than overrunning the body budget later")
+	check(score.load_file(write_midi("cloud off grid.mid", [sequence])).is_empty(), "restore the cloud timing phrase after a density rejection")
+	for before_seconds in [0.0, 0.2, 2.0]:
+		check(score.set_playback_options(false, true, before_seconds, 0).is_empty(), "configure custom cloud lead-in")
+		impacts.clear()
+		check(score.play().is_empty() and score.flight_time > old_flight, "actual cloud altitude, not the disabled Drop height, determines flight time")
+		await wait_finished(score)
+		check_timing(score, 3)
+		if not impacts.is_empty():
+			check(is_equal_approx(impacts[0].expected, before_seconds), "cloud hail preserves the explicit first-note delay")
+	check(score.set_playback_options(true, true, 0.2, 0.1).is_empty(), "configure a cloud MIDI loop")
+	impacts.clear()
+	check(score.play().is_empty(), "cloud custom-silence loops start")
+	await wait_hits(6)
+	check_timing(score, impacts.size())
+	score.stop()
+	check(score.set_playback_options(false, false, 0, 0).is_empty() and score.play().is_empty(), "restart before a direct cloud geometry edit")
+	clouds.move_cloud(0, chosen.global_position + Vector3.UP)
+	check(not score.active and instrument.hail.is_empty() and score.status.contains("geometry changed"), "programmatic source motion stops safely instead of drifting impacts")
+	check(score.play().is_empty(), "cloud playback restarts after repositioning")
+	clouds.configurations[0].light_energy = 4.0
+	clouds.update_cloud(0)
+	check(score.active, "lighting-only changes do not invalidate ballistic trajectories")
+	score.stop()
+
+	if not args.is_empty():
+		instrument.focus_camera()
+		controls.dialog.hide()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0].path_join("cloud-instrument.png")) == OK, "capture the actual cloud and instrument together")
+		controls.pressed.emit()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0].path_join("cloud-instrument-controls.png")) == OK, "capture cloud source controls")
+		controls.dialog.hide()
+		await process_frame
+
+	var location: Vector3 = chosen.global_position
+	clouds.move_cloud(0, fitted - instrument.global_basis.z * 20.0)
+	var unsafe_indices: Array[int] = [98 - instrument.FIRST_NOTE]
+	var unsafe: Dictionary = instrument.plan_hail(unsafe_indices, 1.0 / Engine.physics_ticks_per_second, 9.8)
+	check(str(unsafe.get("error", "")).contains("crosses"), "a ballistic path blocked by a raised neighboring bar is rejected before hail is launched")
+	clouds.move_cloud(0, Vector3(location.x, instrument.global_position.y, location.z))
+	check(not score.play().is_empty() and not score.active, "a cloud below the strike region fails before launching hail")
+	clouds.move_cloud(0, location + Vector3(1000, 0, 0))
+	check(score.play().contains("sideways") and not score.active, "an excessively distant cloud gives a safe aiming error")
+	clouds.move_cloud(0, location + Vector3.UP * 1000)
+	check(score.play().contains("6 seconds") and not score.active, "cloud flight cannot exceed the physical stone lifetime")
+	clouds.move_cloud(0, location)
+	check(score.play().is_empty(), "restart before removing the source cloud")
+	clouds.delete_cloud(0)
+	check(not score.active and instrument.source_cloud == null and instrument.hail.is_empty() and scene.status.text.contains("removed"), "removing the actual source stops MIDI, clears hail and explicitly reports its reset")
+	check(clouds.objects.is_empty() and controls.source.item_count == 1, "removed clouds disappear from the source picker")
+	check(not instrument.set_cloud_source(0).is_empty(), "unavailable saved cloud selections report an error")
+
+
 func _run() -> void:
 	directory = ProjectSettings.globalize_path("user://external MIDI scores %d" % Time.get_ticks_usec())
 	check(DirAccess.make_dir_recursive_absolute(directory) == OK, "create a score folder outside the generated project")
@@ -368,6 +520,7 @@ func _run() -> void:
 	await wait_finished(score)
 	check(impacts.is_empty() and score.status.contains("missed"), "a missed bar stops explicitly instead of synthesizing a fake on-time impact")
 	await test_loops(scene, capture)
+	await test_clouds(scene, capture)
 	var dense := PackedByteArray()
 	for index in instrument.MAX_HAIL + 1:
 		dense.append_array(event(0, [144, 60, 100]))

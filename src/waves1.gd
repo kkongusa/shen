@@ -131,6 +131,7 @@ func _ready() -> void:
 		fps_choice.add_item("%d fps" % fps)
 	fps_choice.select(2)
 	_update_recording_controls()
+	xylophone.score.status_changed.connect(cloud_controls.update_controls)
 	music.finished.connect(_stop)
 	mode_selector.add_item("MIDI notes + matching WAV", Mode.MIDI)
 	mode_selector.add_item("Audio reactive (WAV only)", Mode.AUDIO)

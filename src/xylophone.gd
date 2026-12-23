@@ -1,6 +1,7 @@
 extends Node3D
 
 signal struck(index: int, note: int, speed: float)
+signal source_changed
 
 const MalletSamples = preload("res://mallet_samples.gd")
 const MidiHail = preload("res://midi_hail.gd")
@@ -14,16 +15,39 @@ const HAIL_RADIUS := 0.09
 const MAX_HAIL := 192
 const VOICES := 128
 const HAIL_LIFETIME := 8.0
+const MAX_CLOUD_FLIGHT := 6.0
+const MAX_CLOUD_SPEED := 20.0
 const DISPLAY_SCALE := 10.0
 const BAR_WIDTH := 0.054
 const BAR_THICKNESS := 0.018
+const NATURAL_KEY_COUNT := 52
+const KEY_SPACING := 0.64
+const SHARP_DEPTH_OFFSET := 1.0
+const KEYBOARD_WIDTH := (NATURAL_KEY_COUNT - 1) * KEY_SPACING + BAR_WIDTH * DISPLAY_SCALE
 const WOOD_YOUNGS_MODULUS := 16.0e9
 const WOOD_DENSITY := 900.0
 const FREE_BAR_MODE := 4.730040744862704
 
+
+static func bar_length(note: int) -> float:
+	# Free-free rectangular beam: f = beta^2 h sqrt(E / rho) / (2 pi sqrt(12) L^2).
+	var beam_factor := FREE_BAR_MODE * FREE_BAR_MODE * BAR_THICKNESS * sqrt(WOOD_YOUNGS_MODULUS / WOOD_DENSITY) / (TAU * sqrt(12.0))
+	var frequency := 440.0 * pow(2.0, float(note - 69) / 12.0)
+	return sqrt(beam_factor / frequency) * DISPLAY_SCALE
+
+
+static func keyboard_depth() -> float:
+	var depth := 0.0
+	for note in range(FIRST_NOTE, LAST_NOTE + 1):
+		var sharp: bool = PITCH_CLASSES[note % 12].contains("#")
+		depth = maxf(depth, bar_length(note) + (SHARP_DEPTH_OFFSET if sharp else 0.0))
+	return depth
+
+
 @onready var camera: Camera3D = $"../Ocean/Camera"
 @onready var water: Node3D = $"../Ocean/Water"
 @onready var take_capture = $"../TakeCapture"
+@onready var clouds = $"../Clouds"
 
 var enabled := false
 var paused := false
@@ -43,11 +67,70 @@ var voices: Array[AudioStreamPlayer3D] = []
 var hail: Array[RigidBody3D] = []
 var next_voice := 0
 var score := MidiHail.new()
+var source_cloud: Node3D
 
 
 func _ready() -> void:
 	score.instrument = self
 	add_child(score)
+	clouds.changed.connect(_clouds_changed)
+
+
+func set_cloud_source(index: int) -> String:
+	if score.active or take_capture.active:
+		return "Stop MIDI playback or offline take capture before changing the hail source."
+	if index < -1 or index >= clouds.objects.size():
+		return "Cloud selection is out of date. Choose an existing cloud."
+	source_cloud = clouds.objects[index] if index >= 0 else null
+	source_changed.emit()
+	return ""
+
+
+func cloud_source_index() -> int:
+	return clouds.objects.find(source_cloud) if is_instance_valid(source_cloud) else -1
+
+
+func cloud_source_id() -> String:
+	var index := cloud_source_index()
+	return clouds.configurations[index].id if index >= 0 else ""
+
+
+func restore_cloud_source(id: String) -> String:
+	if id.is_empty():
+		return set_cloud_source(-1)
+	for index in clouds.configurations.size():
+		if clouds.configurations[index].id == id:
+			return set_cloud_source(index)
+	return "Saved hail cloud unavailable. Restore its Clouds defaults or choose another source."
+
+
+func cloud_geometry() -> Dictionary:
+	if not is_instance_valid(source_cloud):
+		return {}
+	return {"transform": source_cloud.global_transform, "size": source_cloud.get_node("Volume").mesh.size}
+
+
+func _clouds_changed() -> void:
+	if is_instance_valid(source_cloud) and not clouds.objects.has(source_cloud):
+		source_cloud = null
+		score.stop("MIDI stopped: source cloud removed. Hail source reset to Above bars.")
+		get_parent().status.text = "Source cloud removed. Hail source reset to Above bars."
+	elif score.active and not score.source_geometry.is_empty() and cloud_geometry() != score.source_geometry:
+		score.stop("MIDI stopped: source cloud geometry changed. Restart playback.")
+	source_changed.emit()
+
+
+func place_cloud_above_bars() -> String:
+	if score.active or take_capture.active:
+		return "Stop MIDI playback or offline take capture before placing the cloud."
+	if not enabled or not is_instance_valid(source_cloud):
+		return "Enable the instrument and choose an existing cloud first."
+	clear_hail()
+	var size: Vector3 = source_cloud.get_node("Volume").mesh.size
+	var location := to_global(Vector3(0, 0.4 + HAIL_RADIUS + 0.09 + maxf(4.0, drop_height), -0.8))
+	location.y += size.y * 0.12
+	clouds.move_cloud(cloud_source_index(), location)
+	return ""
 
 
 static func note_name(note: int) -> String:
@@ -104,8 +187,6 @@ func _build() -> void:
 	frame.albedo_color = Color(0.055, 0.075, 0.09)
 	frame.metallic = 0.65
 	frame.roughness = 0.35
-	# Free-free rectangular beam: f = beta^2 h sqrt(E / rho) / (2 pi sqrt(12) L^2).
-	var beam_factor := FREE_BAR_MODE * FREE_BAR_MODE * BAR_THICKNESS * sqrt(WOOD_YOUNGS_MODULUS / WOOD_DENSITY) / (TAU * sqrt(12.0))
 	var natural_index := 0
 	for index in NOTE_COUNT:
 		var note := FIRST_NOTE + index
@@ -116,14 +197,12 @@ func _build() -> void:
 		bar.collision_mask = HAIL_LAYER
 		bar.set_meta("bar_index", index)
 		add_child(bar)
-		bar.position.x = (natural_index - (0.5 if sharp else 0.0) - 25.5) * 0.64
+		bar.position.x = (natural_index - (0.5 if sharp else 0.0) - (NATURAL_KEY_COUNT - 1) * 0.5) * KEY_SPACING
 		if not sharp:
 			natural_index += 1
-		var frequency := 440.0 * pow(2.0, float(note - 69) / 12.0)
-		var length := sqrt(beam_factor / frequency)
-		var size := Vector3(BAR_WIDTH * (0.63 if sharp else 1.0), BAR_THICKNESS, length) * DISPLAY_SCALE
+		var size := Vector3(BAR_WIDTH * (0.63 if sharp else 1.0) * DISPLAY_SCALE, BAR_THICKNESS * DISPLAY_SCALE, bar_length(note))
 		bar.position.y = 0.4 if sharp else 0.0
-		bar.position.z = -size.z * 0.5 - (1.0 if sharp else 0.0)
+		bar.position.z = -size.z * 0.5 - (SHARP_DEPTH_OFFSET if sharp else 0.0)
 		var collision := CollisionShape3D.new()
 		collision.shape = BoxShape3D.new()
 		collision.shape.size = size
@@ -203,7 +282,11 @@ func focus_camera(index: int = -1) -> void:
 		else:
 			bounds = bounds.merge(bar_bounds[bar_index])
 	bounds = bounds.grow(0.5)
-	bounds.size.y += drop_height
+	if is_instance_valid(source_cloud):
+		var volume: MeshInstance3D = source_cloud.get_node("Volume")
+		bounds = bounds.merge(global_transform.affine_inverse() * volume.global_transform * volume.mesh.get_aabb())
+	else:
+		bounds.size.y += drop_height
 	var viewport_size := camera.get_viewport().get_visible_rect().size
 	var aspect := viewport_size.x / viewport_size.y
 	var half_fov := deg_to_rad(camera.fov) * 0.5
@@ -230,9 +313,97 @@ func drop(indices: Array[int]) -> String:
 	for index in indices:
 		if index < 0 or index >= bars.size():
 			return "Invalid xylophone bar."
-	for index in indices:
-		_spawn_hail(index, drop_height)
+	if is_instance_valid(source_cloud):
+		var plan := plan_hail(indices, 1.0 / Engine.physics_ticks_per_second, ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
+		if plan.has("error"):
+			return plan.error
+		for index in indices:
+			spawn_trajectory(index, plan, 0)
+	else:
+		for index in indices:
+			_spawn_hail(index, drop_height)
 	return ""
+
+
+func plan_hail(indices: Array[int], step: float, gravity: float) -> Dictionary:
+	var direction: Vector3 = ProjectSettings.get_setting("physics/3d/default_gravity_vector", Vector3.DOWN)
+	if not is_finite(gravity) or gravity <= 0 or not direction.is_equal_approx(Vector3.DOWN) or not is_equal_approx(Engine.time_scale, 1.0):
+		return {"error": "Hail choreography requires downward gravity and normal simulation speed."}
+	var steps := maxi(4, ceili(sqrt(2.0 * drop_height / gravity) / step))
+	var paths := {}
+	if is_instance_valid(source_cloud):
+		var size: Vector3 = source_cloud.get_node("Volume").mesh.size
+		var height := INF
+		for index in indices:
+			# Front strikes avoid raised bars; a slight overlap avoids unstable tangent-only contacts.
+			var target := bars[index].to_global(Vector3(0, HAIL_RADIUS + 0.09 - 0.01, bar_bounds[index].size.z * 0.5 - 0.3))
+			var local := source_cloud.to_local(target)
+			var start := source_cloud.to_global(Vector3(clampf(local.x, -size.x * 0.25, size.x * 0.25), -size.y * 0.12, clampf(local.z, -size.z * 0.25, size.z * 0.25)))
+			height = minf(height, start.y - target.y)
+			paths[index] = {"position": start, "target": target}
+		if height < 0.5:
+			return {"error": "The cloud's emission region must be at least 0.5 m above every target. Use Place cloud above bars."}
+		steps = maxi(4, floori((sqrt(1.0 + 8.0 * height / (gravity * step * step)) - 1.0) * 0.5))
+		if (steps + 1) * step > MAX_CLOUD_FLIGHT:
+			return {"error": "Cloud hail flight exceeds 6 seconds. Lower the cloud before playing."}
+		var fall := 0.5 * gravity * step * step * steps * (steps + 1)
+		for index in paths:
+			var path: Dictionary = paths[index]
+			path.velocity = (path.target - path.position + Vector3.UP * fall) / (steps * step)
+			var velocity: Vector3 = path.velocity
+			if Vector2(velocity.x, velocity.z).length() > MAX_CLOUD_SPEED:
+				return {"error": "The cloud is too far sideways for safe hail aiming. Use Place cloud above bars."}
+			var error := _cloud_path_error(index, path, steps, step, gravity)
+			if not error.is_empty():
+				return {"error": error}
+	return {"paths": paths, "steps": steps, "time": (steps + 1) * step, "step": step, "gravity": gravity, "cloud": is_instance_valid(source_cloud)}
+
+
+func _cloud_path_error(index: int, path: Dictionary, steps: int, step: float, gravity: float) -> String:
+	var previous := to_local(path.position)
+	var velocity: Vector3 = global_basis.inverse() * path.velocity
+	var acceleration := global_basis.inverse() * Vector3.DOWN * gravity
+	for tick in steps:
+		velocity += acceleration * step
+		var next := previous + velocity * step
+		if minf(previous.y, next.y) <= 0.4 + 0.09 + HAIL_RADIUS + 0.01:
+			var closest := INF
+			var touched := -1
+			for other in bar_bounds.size():
+				var point: Variant = bar_bounds[other].grow(HAIL_RADIUS + 0.01).intersects_segment(previous, next)
+				if point != null:
+					var distance: float = previous.distance_squared_to(point)
+					if distance < closest:
+						closest = distance
+						touched = other
+			if touched >= 0:
+				if touched == index:
+					return ""
+				return "Cloud path to %s crosses %s. Use Place cloud above bars or move the cloud." % [note_name(FIRST_NOTE + index), note_name(FIRST_NOTE + touched)]
+		previous = next
+	return "Cloud path cannot reach %s safely. Move the cloud above the bars." % note_name(FIRST_NOTE + index)
+
+
+func spawn_trajectory(index: int, plan: Dictionary, elapsed: int, midi_velocity: int = 0, target_time: float = 0.0) -> RigidBody3D:
+	if not plan.cloud:
+		var height: float = 0.5 * plan.gravity * plan.step * plan.step * plan.steps * (plan.steps + 1)
+		height -= 0.5 * plan.gravity * plan.step * plan.step * elapsed * (elapsed + 1)
+		var drop := _spawn_hail(index, maxf(0.0, height), midi_velocity, target_time)
+		if elapsed > 0:
+			drop.linear_velocity = Vector3.DOWN * (plan.gravity * plan.step * elapsed)
+			drop.set_meta("incoming_speed", drop.linear_velocity.length())
+		return drop
+	var path: Dictionary = plan.paths[index]
+	var time: float = elapsed * plan.step
+	var stone := _spawn_hail(index, 0.0, midi_velocity, target_time)
+	var remaining: float = (plan.steps - elapsed) * plan.step
+	var fall: float = 0.5 * plan.gravity * plan.step * plan.step * (plan.steps - elapsed) * (plan.steps + elapsed + 1)
+	stone.global_position = path.target - path.velocity * remaining + Vector3.UP * fall
+	stone.linear_velocity = path.velocity + Vector3.DOWN * (plan.gravity * time)
+	stone.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	stone.linear_damp = 0.0
+	stone.set_meta("incoming_speed", stone.linear_velocity.length())
+	return stone
 
 
 func _spawn_hail(index: int, height: float, midi_velocity: int = 0, target_time: float = 0.0) -> RigidBody3D:
@@ -286,7 +457,7 @@ func _contact(body: Node, stone: RigidBody3D) -> void:
 	var index: int = body.get_meta("bar_index")
 	var voice := voices[next_voice]
 	next_voice = (next_voice + 1) % voices.size()
-	# The UI's 8 m drop limit gives an incoming speed of approximately 12 m/s.
+	# Use the original 8 m drop's approximate speed as the manual velocity reference.
 	var velocity: int = stone.get_meta("midi_velocity", clampi(roundi(speed / 12.0 * 127.0), 1, 127))
 	var sample := samples.select(sound_bank, FIRST_NOTE + index, velocity)
 	voice.stream = sample.stream

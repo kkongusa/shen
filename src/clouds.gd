@@ -1,8 +1,10 @@
 extends Node3D
 
+signal changed
+
 const CLOUD_SHADER = preload("res://cloud.gdshader")
+const Xylophone = preload("res://xylophone.gd")
 const MAX_CLOUDS := 16
-const DEFAULT_SIZE := Vector3(22.0, 12.0, 16.0)
 const NUMBER_RANGES := {
 	"density": [0.05, 3.0], "light_energy": [0.0, 16.0],
 	"light_range": [1.0, 120.0], "seed": [0.0, 999999.0],
@@ -21,9 +23,10 @@ func create_cloud() -> int:
 	var next_seed := 1
 	for configuration in configurations:
 		next_seed = maxi(next_seed, int(configuration.seed) + 1)
+	var default_size := Vector3(Xylophone.KEYBOARD_WIDTH * 1.2, 12.0, Xylophone.keyboard_depth() * 1.2)
 	return _append({
 		"position": [location.x, location.y, location.z],
-		"size": [DEFAULT_SIZE.x, DEFAULT_SIZE.y, DEFAULT_SIZE.z],
+		"size": [default_size.x, default_size.y, default_size.z],
 		"density": 0.6, "seed": next_seed % 1000000,
 		"light_color": [1.0, 0.87, 0.68], "light_energy": 2.0, "light_range": 24.0,
 	})
@@ -45,7 +48,10 @@ func _append(configuration: Dictionary) -> int:
 	light.name = "Light"
 	light.omni_attenuation = 1.5
 	cloud.add_child(light)
-	configurations.append(configuration.duplicate(true))
+	var data := configuration.duplicate(true)
+	if not data.has("id"):
+		data.id = ResourceUID.id_to_text(ResourceUID.create_id())
+	configurations.append(data)
 	objects.append(cloud)
 	update_cloud(objects.size() - 1)
 	return objects.size() - 1
@@ -67,6 +73,7 @@ func update_cloud(index: int) -> void:
 	light.light_energy = data.light_energy
 	light.omni_range = data.light_range
 	_update_lighting(volume.material_override)
+	changed.emit()
 
 
 func _update_lighting(material: ShaderMaterial) -> void:
@@ -95,6 +102,7 @@ func delete_cloud(index: int) -> void:
 	cloud.queue_free()
 	objects.remove_at(index)
 	configurations.remove_at(index)
+	changed.emit()
 
 
 func settings_snapshot() -> Array:

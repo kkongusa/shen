@@ -9,6 +9,7 @@ const DEFAULTS := {
 	"instrument_enabled": false, "include_percussion": false, "score_file": "",
 	"octave": 4, "note": 60,
 	"midi_loop": false, "custom_silence": false, "silence_before": 0.0, "silence_after": 0.0,
+	"hail_cloud": "",
 }
 const MENU_SCOPES := ["main", "mood", "island", "flight", "ripples", "clouds"]
 const RANGES := {
@@ -35,6 +36,9 @@ func validate(values: Dictionary, check_paths: bool = true) -> String:
 		elif DEFAULTS[key] is bool:
 			if not value is bool:
 				return "Invalid checkbox preference: " + key
+		elif key == "hail_cloud":
+			if not value is String or value.length() > 64 or "\n" in value or "\r" in value:
+				return "Invalid saved hail cloud identity."
 		else:
 			if not value is String or ("\n" in value) or ("\r" in value):
 				return "Invalid path preference: " + key

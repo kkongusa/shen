@@ -33,6 +33,8 @@ var flight_steps := 0
 var launch_cycle := 0
 var cycle_start := 0.0
 var ring_end := -1.0
+var trajectory_plan: Dictionary = {}
+var source_geometry: Dictionary = {}
 var pending: Dictionary = {}
 var status := "Choose a MIDI file; no matching WAV is needed."
 
@@ -118,7 +120,15 @@ func play() -> String:
 	if gravity <= 0 or not direction.is_equal_approx(Vector3.DOWN) or not is_equal_approx(Engine.time_scale, 1.0):
 		return "MIDI hail requires downward gravity and normal simulation speed."
 	step = 1.0 / Engine.physics_ticks_per_second
-	flight_steps = maxi(4, ceili(sqrt(2.0 * instrument.drop_height / gravity) / step))
+	var indices: Array[int] = []
+	for note in notes:
+		var index: int = int(note.note) - instrument.FIRST_NOTE
+		if not indices.has(index):
+			indices.append(index)
+	var plan: Dictionary = instrument.plan_hail(indices, step, gravity)
+	if plan.has("error"):
+		return plan.error
+	flight_steps = plan.steps
 	# Godot integrates gravity in fixed steps; include the contact-reporting step.
 	flight_height = 0.5 * gravity * step * step * flight_steps * (flight_steps + 1)
 	flight_time = (flight_steps + 1) * step
@@ -138,6 +148,8 @@ func play() -> String:
 		if index - first + 1 > instrument.MAX_HAIL:
 			return _budget_error()
 	instrument.clear_hail()
+	trajectory_plan = plan
+	source_geometry = instrument.cloud_geometry()
 	active = true
 	paused = false
 	clock = 0.0 if custom_silence else -flight_time
@@ -156,7 +168,8 @@ func play() -> String:
 
 
 func _budget_error() -> String:
-	return "This score exceeds the %d-stone flight budget. Reduce Drop height or use a less dense MIDI arrangement." % instrument.MAX_HAIL
+	var adjustment := "Lower the source cloud" if is_instance_valid(instrument.source_cloud) else "Reduce Drop height"
+	return "This score exceeds the %d-stone flight budget. %s or use a less dense MIDI arrangement." % [instrument.MAX_HAIL, adjustment]
 
 
 func set_paused(value: bool) -> void:
@@ -178,6 +191,8 @@ func stop(message: String = "MIDI stopped.") -> void:
 	cycle_start = 0.0
 	ring_end = -1.0
 	pending.clear()
+	trajectory_plan.clear()
+	source_geometry.clear()
 	instrument.refresh_pause()
 	instrument._clear_hail()
 	if had_score:
@@ -186,6 +201,9 @@ func stop(message: String = "MIDI stopped.") -> void:
 
 func _physics_process(delta: float) -> void:
 	if not active or instrument.paused:
+		return
+	if instrument.cloud_geometry() != source_geometry:
+		stop("MIDI stopped: source cloud geometry changed. Restart playback.")
 		return
 	if absf(delta - step) > step * 0.001:
 		stop("MIDI stopped: physics timing changed. Restart playback.")
@@ -236,11 +254,7 @@ func _launch_due() -> void:
 		event.time = when
 		# Short custom lead-ins start at the correct point on the same falling trajectory.
 		var elapsed := clampi(floori((clock + flight_time - when) / step + 0.000001), 0, flight_steps) if custom_silence else 0
-		var height := maxf(0.0, flight_height - 0.5 * gravity * step * step * elapsed * (elapsed + 1))
-		var stone: RigidBody3D = instrument._spawn_hail(int(event.note) - instrument.FIRST_NOTE, height, int(event.velocity), when)
-		if elapsed > 0:
-			stone.linear_velocity = Vector3.DOWN * gravity * step * elapsed
-			stone.set_meta("incoming_speed", stone.linear_velocity.length())
+		var stone: RigidBody3D = instrument.spawn_trajectory(int(event.note) - instrument.FIRST_NOTE, trajectory_plan, elapsed, int(event.velocity), when)
 		pending[stone.get_instance_id()] = event
 		next_note += 1
 		if next_note == notes.size() and loop_enabled and not custom_silence:

@@ -262,9 +262,14 @@ func _validate(data: Dictionary, app: Node) -> String:
 	if data.has("clouds"):
 		if typeof(data.clouds) != TYPE_ARRAY or data.clouds.size() > Clouds.MAX_CLOUDS:
 			return "Invalid clouds list (maximum %d)." % Clouds.MAX_CLOUDS
+		var cloud_ids := {}
 		for cloud in data.clouds:
 			if typeof(cloud) != TYPE_DICTIONARY:
 				return "Invalid cloud object."
+			if cloud.has("id"):
+				if not cloud.id is String or cloud.id.is_empty() or cloud.id.length() > 64 or "\n" in cloud.id or "\r" in cloud.id or cloud_ids.has(cloud.id):
+					return "Invalid or duplicate cloud identity."
+				cloud_ids[cloud.id] = true
 			error = _check_numbers(cloud, Clouds.NUMBER_RANGES)
 			if not error.is_empty():
 				return "Cloud " + error

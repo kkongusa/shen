@@ -3,6 +3,7 @@ extends Button
 @onready var app = get_node("../../../../..")
 @onready var clouds = app.get_node("Clouds")
 @onready var take_capture = app.get_node("TakeCapture")
+@onready var instrument = app.get_node("Xylophone")
 
 var dialog: AcceptDialog
 var choices: OptionButton
@@ -46,6 +47,9 @@ func _ready() -> void:
 	move_button = _button(placement, "Move in view...", _start_moving)
 	position_inputs = _vector_row(layout, "Position (m)", -1000000.0, 1000000.0, 0.1, "position")
 	size_inputs = _vector_row(layout, "Size (m)", 2.0, 80.0, 0.5, "size")
+	for axis in [0, 2]:
+		size_inputs[axis].step = 0.001
+		size_inputs[axis].custom_arrow_step = 0.5
 	density = _number_row(layout, "Cloud density", 0.05, 3.0, 0.05, "density")
 	brightness = _number_row(layout, "Core light brightness", 0.0, 16.0, 0.1, "light_energy")
 	light_range = _number_row(layout, "Core light range (m)", 1.0, 120.0, 1.0, "light_range")
@@ -58,6 +62,10 @@ func _ready() -> void:
 	hint = Label.new()
 	layout.add_child(hint)
 	pressed.connect(func(): _stop_moving(); dialog.popup_centered())
+	clouds.changed.connect(func():
+		selected = mini(selected, clouds.objects.size() - 1)
+		_refresh()
+	)
 	_refresh()
 
 
@@ -106,7 +114,7 @@ func _vector_row(parent: Node, title: String, minimum: float, maximum: float, in
 
 
 func _locked() -> bool:
-	return take_capture.active
+	return take_capture.active or (instrument.score.active and is_instance_valid(instrument.source_cloud))
 
 
 func _create() -> void:
@@ -193,7 +201,7 @@ func update_controls() -> void:
 		input.editable = editable
 	color.disabled = not editable
 	hint.modulate = Color(1, 0.8, 0.5) if locked else Color.WHITE
-	hint.text = "Cloud editing is locked while capturing an offline take." if locked else "Create a cloud near the camera, then drag it or edit X/Y/Z.\nX/Z: ground position; Y: altitude. Size: width/height/depth."
+	hint.text = "Stop cloud MIDI playback or offline take capture to edit clouds." if locked else "Create a cloud near the camera, then drag it or edit X/Y/Z.\nX/Z: ground position; Y: altitude. Size: width/height/depth."
 
 
 func apply_settings(data: Array) -> void:

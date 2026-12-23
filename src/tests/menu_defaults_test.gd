@@ -80,6 +80,9 @@ func _run() -> void:
 	scene.cloud_controls.size_inputs[0].value = 16
 	scene.cloud_controls.brightness.value = 3.4
 	settings.default_buttons.clouds.pressed.emit()
+	controls.source.select(1)
+	controls.source.item_selected.emit(1)
+	settings.default_buttons.instrument.pressed.emit()
 	scene.smoothing_slider.value = 2.7
 	scene.strength_slider.value = 1.4
 	scene.ambient_volume_slider.value = 0.17
@@ -129,6 +132,7 @@ func _run() -> void:
 	check(restarted.flight_controls.duration.value == 91 and restarted.flight_controls.preset.selected == 3 and restarted.flight_controls.smooth_dome.button_pressed, "flight settings restore without starting a flight")
 	check(is_equal_approx(restarted.ripple_controls.strength.value, 0.9) and is_equal_approx(restarted.ripple_controls.radius.value, 1.4), "ripple settings restore")
 	check(restarted.get_node("Clouds").objects.size() == 1 and is_equal_approx(restarted.get_node("Clouds").configurations[0].light_energy, 3.4), "saved cloud objects and their lights return")
+	check(restarted.xylophone.source_cloud == restarted.get_node("Clouds").objects[0] and restarted.xylophone_controls.source.selected == 1, "saved hail source reconnects to the restored scene cloud")
 	check(restarted.xylophone.enabled and restarted.xylophone.sound_bank == 1 and restarted.xylophone.drop_height == 5 and not restarted.xylophone.note_labels_visible, "instrument enabled state, timbre, height and labels restore")
 	check(restarted.xylophone.score.path == score_path and restarted.xylophone.score.include_percussion and restarted.xylophone_controls.notes.get_selected_id() == 79 - restarted.xylophone.FIRST_NOTE, "MIDI selection, percussion and note picker restore")
 	check(restarted.xylophone.score.loop_enabled and restarted.xylophone.score.custom_silence and is_equal_approx(restarted.xylophone.score.silence_before, 0.3) and is_equal_approx(restarted.xylophone.score.silence_after, 0.4), "saved loop and custom-silence choices restore without starting playback")
@@ -167,6 +171,16 @@ func _run() -> void:
 	await process_frame
 	check(not standard.xylophone.enabled and standard.mood.preset.selected == 0 and standard.general_settings.menu_defaults.is_empty(), "cleared defaults remain cleared on the next restart")
 	standard.queue_free()
+	await process_frame
+	var missing_cloud := PreferencesFile.DEFAULTS.duplicate()
+	missing_cloud.hail_cloud = "missing-cloud"
+	check(model.save_preferences(path, missing_cloud).is_empty(), "prepare a saved cloud choice whose scene clouds are missing")
+	var unavailable = load("res://waves1.tscn").instantiate()
+	unavailable.preferences_path = path
+	root.add_child(unavailable)
+	await process_frame
+	check(unavailable.status.text.contains("Default hail source") and unavailable.status.text.contains("unavailable") and unavailable.xylophone.source_cloud == null and not unavailable.xylophone.score.active, "missing saved clouds warn without secretly creating an emitter or starting playback")
+	unavailable.queue_free()
 	await process_frame
 	root.content_scale_factor = 1.0
 	for name in DirAccess.get_files_at(folder):

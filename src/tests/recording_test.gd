@@ -153,8 +153,11 @@ func _run() -> void:
 			print("AUDIO RMS music=", music_rms, " ambient=", ambient_rms, " muted=", muted_rms)
 			check(music_rms > 0.001 and ambient_rms > 0.001 and muted_rms < 0.001, "recording captures independently controlled music and ocean sound")
 	scene.xylophone_controls.enabled.button_pressed = true
-	scene.xylophone.focus_camera()
 	scene.xylophone.drop_height = 4.0
+	scene.cloud_controls._create()
+	check(scene.xylophone.set_cloud_source(scene.cloud_controls.selected).is_empty(), "select an existing cloud for recorded hail")
+	check(scene.xylophone.place_cloud_above_bars().is_empty(), "place the recorded cloud above the instrument")
+	scene.xylophone.focus_camera()
 	check(scene.xylophone.score.load_file(ProjectSettings.globalize_path("res://demo.mid")).is_empty(), "a standalone MIDI score loads for real-time recording")
 	check(recorder.start(exit_output, scene.ocean.get_node("Camera")).is_empty(), "exit recording starts")
 	deadline = Time.get_ticks_msec() + 15000
@@ -179,7 +182,7 @@ func _run() -> void:
 			var bytes := FileAccess.get_file_as_bytes(exit_audio_path)
 			var hail_rms := _rms(bytes, 0.8, 1.8)
 			print("RECORDED HAIL RMS ", hail_rms)
-			check(hail_rms > 0.001, "real-time video captures MIDI-choreographed collision audio with music and ocean muted")
+			check(hail_rms > 0.001, "real-time video captures cloud-launched MIDI collision audio with music and ocean muted")
 	for path in [output, frame_path, last_frame_path, audio_path, exit_output, exit_audio_path]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)

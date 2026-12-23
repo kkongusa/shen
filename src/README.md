@@ -84,7 +84,8 @@ Use **Save as default** in these locations:
 - **Flight settings**, **Ripples**, and **Clouds:** their own configuration.
   Clouds saves the current cloud objects, positions and lights.
 - **Xylophone:** enabled state, sound, volume, drop height, labels, percussion,
-  selected octave/note, selected MIDI file, looping and custom silence.
+  selected octave/note, selected MIDI file, looping, custom silence and hail source.
+  Save **Clouds** defaults too to restore the cloud objects used by that source.
 - **Offline recording options:** recording mode, resolution and frame rate.
 
 Each button changes only that area's saved defaults. It does not import a scene
@@ -185,8 +186,11 @@ position; older settings and takes without ripples continue to load.
 
 Open **Clouds...** and click **Create** to add a volumetric cloud 30 metres ahead
 of the camera, with its center at least 8 metres above mean sea level. The default
-bounding size is **22 m wide, 12 m high, 16 m deep**, large enough to envelop a
-small hut. Select clouds individually from the dropdown; **Delete** removes the
+bounding size is **39.816 m wide, 12 m high, approximately 20.836 m deep**: both
+width and depth are 1.2 times the full footprint of the 88-key xylophone,
+including the offset of its raised accidental bars. This applies to newly created
+clouds; existing and restored sizes are preserved.
+Select clouds individually from the dropdown; **Delete** removes the
 selected cloud and its light. Up to 16 clouds are supported; no clouds are added
 until you create them.
 
@@ -224,8 +228,8 @@ or two. Empty scenes retain the original rendering settings and cost.
 
 Settings export/import and offline takes preserve all cloud positions, sizes,
 shapes, densities and lights. Older settings/takes without clouds load an empty
-cloud list. Cloud editing is locked during offline take capture so replay has
-the same static objects; real-time recordings include live cloud edits.
+cloud list. Cloud editing is locked during offline take capture and cloud MIDI
+playback; other real-time recordings can include live cloud edits.
 
 ### Hail xylophone: 88-note instrument
 
@@ -305,8 +309,8 @@ Disabling the instrument clears stones and sound. It defaults off and only build
 geometry and loads sounds when first enabled, which may briefly pause the UI.
 Use **Real time recording** to record the live experiment and collision audio.
 
-Manual drops, MIDI file choreography and saved instrument defaults are supported;
-cloud emission and emergence animation are not yet included.
+Manual drops, MIDI file choreography, existing-cloud emission and saved instrument
+defaults are supported; emergence animation is not yet included.
 Offline take capture is explicitly rejected while the instrument is enabled,
 because replay does not yet store its physics events. Disable it before taking
 an ordinary offline take.
@@ -320,10 +324,11 @@ older **MIDI notes + matching WAV** ocean-reactivity mode.
 
 1. Enable the instrument, choose **Xylophone** or **Marimba**, then **Choose MIDI...**.
    The selected filename, playable-note count and skipped-note counts are shown.
-2. Set **Drop height** before playback. By default, **Play MIDI** adds a brief
-   pre-roll so notes at time zero have time to fall. The supported height range
-   gives approximately 0.35-1.3 seconds of pre-roll. **Custom silence** replaces
-   this preparation delay as described below.
+2. Set **Drop height** before playback in **Above bars** mode, or choose a cloud
+   as described below. By default, **Play MIDI** adds pre-roll so notes at time
+   zero have time to fall: approximately 0.35-1.3 seconds for above-bar drops,
+   or the actual cloud flight time. **Custom silence** replaces this preparation
+   delay as described below.
 3. Use **View all** or **View octave** to watch the performance. MIDI continues
    while its dialog is closed; **Ctrl+U** restores the main controls.
 4. **Pause/Resume** freezes the score clock, airborne hail and ringing without
@@ -388,15 +393,56 @@ is not sample-accurate DAW synchronization.
 Spent score hail is removed 0.15 seconds after impact to keep longer scores
 bounded; manual hail keeps its existing lifetime. Before playback, a density
 check enforces the 192-live-stone budget, including overlapping loop passes.
-If a score is too dense, reduce Drop
-height or use a lighter arrangement. Oversized scores are rejected explicitly,
+If a score is too dense, reduce Drop height, lower the source cloud, or use
+a lighter arrangement. Oversized scores are rejected explicitly,
 not silently thinned. Polyphony remains capped at 128 voices.
 
 For video, start **Real time recording** before **Play MIDI** to include the
 selected lead-in and impact audio. The MIDI path and playback choices can be
 saved as instrument defaults; physics events are not stored in scene JSON or
-offline takes. Live MIDI devices, playlists, seeking, cloud emitters and ocean
+offline takes. Live MIDI devices, playlists, seeking and ocean
 emergence remain later work.
+
+#### Existing clouds as hail sources
+
+1. In **Clouds...**, create or restore a cloud.
+2. Enable **Xylophone...** and choose that cloud under **Hail source**.
+3. Use **Place cloud above bars** for a safe starting layout. This moves the
+   actual selected cloud, preserving its size, shape and lighting, and clears
+   existing hail. It uses at least 4 m of emission clearance.
+4. Choose MIDI and **Play MIDI**, or use manual notes/chords/clicks. **View all**
+   and **View octave** frame the source cloud along with the instrument.
+
+Hail originates in the cloud volume and follows gravity-driven ballistic paths
+to the front portions of the bars, avoiding the raised accidental row. Initial
+sideways/downward velocity aims the stones; there is no mid-air steering,
+teleporting after launch, or timer-triggered sound. MIDI velocity still controls
+sample dynamics independently of the trajectory.
+
+Cloud altitude determines flight time; **Drop height** is disabled in this mode.
+Paths are checked against the bars before launch. Clouds too low, too distant,
+or requiring more than 6 seconds of flight report explicit errors; sideways
+launch speed is limited to 20 m/s. Lower clouds also reduce the number of stones
+simultaneously airborne. **Above bars** keeps the original behavior.
+
+Looping, pauses and custom beginning/after-ringing silence work with clouds too.
+For short custom lead-ins, the initial stones are already partway along their
+cloud-to-bar trajectories; choose a sufficiently long beginning delay (or turn
+off custom silence) to see every initial launch leave the cloud.
+
+Cloud editing and source selection are locked during cloud MIDI playback.
+Direct geometry changes stop playback rather than silently losing timing;
+removing the source clears hail and explicitly resets the source to Above bars.
+Other clouds remain available for later selection; this phase uses one emitter
+at a time, not background random rainfall.
+
+Save **Clouds > Save as default** for the objects and **Xylophone > Save as
+default** for the selected source. Sources have persistent identities, so
+renumbering clouds does not redirect a saved selection. Missing saved clouds
+produce a startup warning. Older scene files without identities gain them when
+loaded; save their cloud defaults to retain those identities across restarts.
+Real-time recording includes cloud hail and impact audio; offline instrument
+replay, ocean emergence and melting remain future work.
 
 ### Procedural island
 

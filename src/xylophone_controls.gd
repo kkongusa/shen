@@ -19,6 +19,8 @@ var height: SpinBox
 var volume: HSlider
 var sound: OptionButton
 var sound_info: Label
+var source: OptionButton
+var place_cloud: Button
 var last_hit: Label
 var play_hint: Label
 var midi_dialog: FileDialog
@@ -66,6 +68,18 @@ func _ready() -> void:
 	sound.item_selected.connect(func(index): instrument.sound_bank = index; update_controls())
 	sound_info = Label.new()
 	layout.add_child(sound_info)
+	var sources := HBoxContainer.new()
+	layout.add_child(sources)
+	var source_label := Label.new()
+	source_label.text = "Hail source"
+	sources.add_child(source_label)
+	source = OptionButton.new()
+	source.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sources.add_child(source)
+	source.tooltip_text = "Choose an existing scene cloud, or keep the original above-bar drops. Cloud altitude controls flight time."
+	source.item_selected.connect(_set_source)
+	place_cloud = _button(sources, "Place cloud above bars", _place_cloud)
+	place_cloud.tooltip_text = "Move the selected cloud over the instrument, preserving size and lighting. Clears existing hail."
 	var midi_row := HBoxContainer.new()
 	layout.add_child(midi_row)
 	midi_choose = _button(midi_row, "Choose MIDI...", func(): midi_dialog.popup_centered_ratio(0.8))
@@ -108,6 +122,7 @@ func _ready() -> void:
 	dialog.add_child(midi_dialog)
 	midi_dialog.file_selected.connect(_load_midi)
 	instrument.score.status_changed.connect(update_controls)
+	instrument.source_changed.connect(update_controls)
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_button = _button(placement, "Place ahead", _place)
@@ -218,6 +233,21 @@ func _place() -> void:
 	instrument.place_ahead()
 
 
+func _set_source(index: int) -> void:
+	var error: String = instrument.set_cloud_source(index - 1)
+	if not error.is_empty():
+		app.status.text = error
+	update_controls()
+
+
+func _place_cloud() -> void:
+	app.cloud_controls._stop_moving()
+	var error: String = instrument.place_cloud_above_bars()
+	app.status.text = error if not error.is_empty() else "Cloud placed above the bars. Its altitude controls hail flight time."
+	if error.is_empty():
+		app.cloud_controls._select(instrument.cloud_source_index())
+
+
 func _view(selected_octave: bool = false) -> void:
 	app.auto_flight.stop("Flight stopped: playing the xylophone.")
 	app.cloud_controls._stop_moving()
@@ -277,6 +307,13 @@ func _process(_delta: float) -> void:
 func update_controls() -> void:
 	var available: bool = instrument.enabled and not take_capture.active
 	var playing: bool = instrument.score.active
+	source.clear()
+	source.add_item("Above bars")
+	for index in instrument.clouds.objects.size():
+		source.add_item("Cloud %d" % (index + 1))
+	source.select(instrument.cloud_source_index() + 1)
+	source.disabled = take_capture.active or playing
+	place_cloud.disabled = not available or playing or not is_instance_valid(instrument.source_cloud)
 	enabled.disabled = take_capture.active
 	show_labels.disabled = take_capture.active
 	sound.disabled = not available or (playing and instrument.score.custom_silence)
@@ -291,7 +328,8 @@ func update_controls() -> void:
 	for button in [drop_button, chord_button, place_button]:
 		button.disabled = not available or instrument.paused or playing
 	clear_button.disabled = not available
-	height.editable = available and not playing
+	height.editable = available and not playing and not is_instance_valid(instrument.source_cloud)
+	height.tooltip_text = "Cloud mode uses the actual cloud altitude instead." if is_instance_valid(instrument.source_cloud) else "Height above the bars for the original drop mode."
 	volume.editable = available
 	play_hint.visible = instrument.enabled
 	midi_choose.disabled = take_capture.active or playing
