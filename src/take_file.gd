@@ -66,9 +66,6 @@ func load_take(path: String, scene: Node) -> String:
 				return "Invalid ripple event."
 			if not _number(event.get("strength"), 0.05, 2.0) or not _number(event.get("radius"), 0.25, 3.0):
 				return "Invalid ripple impact parameters."
-			var center: Array = take.settings.ripples.center
-			if absf(float(event.position[0]) - float(center[0])) >= 16.0 or absf(float(event.position[1]) - float(center[1])) >= 16.0:
-				return "Ripple event lies outside the patch."
 			previous_time = float(event.time)
 	data = take
 	audio_path = selected_audio

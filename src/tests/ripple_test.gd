@@ -50,6 +50,14 @@ func _run() -> void:
 	await RenderingServer.frame_post_draw
 	var disturbed: PackedByteArray = device.texture_get_data(sim.textures[sim.current].rid, 0)
 	check(disturbed.size() == blank.size() and disturbed != blank, "impact modifies the GPU height field")
+	var original_center: Vector2 = ripples.center
+	check(ripples.hail_impact(original_center + Vector2(96, 96), 0.4, 1.0).is_empty(), "a distant physical water impact succeeds")
+	await RenderingServer.frame_post_draw
+	check(ripples.center == original_center and device.texture_get_data(sim.textures[sim.current].rid, 0) == disturbed, "distant hail neither recenters nor clears existing waves")
+	ripples.set_center(original_center + Vector2(64, 0))
+	await RenderingServer.frame_post_draw
+	check(device.texture_get_data(sim.textures[sim.current].rid, 0) == disturbed, "moving the demo drop position preserves existing waves")
+	ripples.set_center(original_center)
 	sim.clear()
 	sim.step()
 	await RenderingServer.frame_post_draw
@@ -118,7 +126,12 @@ func _run() -> void:
 	var invalid_file := FileAccess.open(invalid_path, FileAccess.WRITE)
 	invalid_file.store_string(JSON.stringify(bad_take))
 	invalid_file.close()
-	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "take rejects impacts outside the patch")
+	check(preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "take permits finite ripple positions beyond the old patch")
+	bad_take.ripple_events[0].position = [1000001.0, 0.0]
+	invalid_file = FileAccess.open(invalid_path, FileAccess.WRITE)
+	invalid_file.store_string(JSON.stringify(bad_take))
+	invalid_file.close()
+	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "take still rejects positions outside supported world coordinates")
 	bad_take = take.data.duplicate(true)
 	bad_take.erase("ripple_events")
 	invalid_file = FileAccess.open(invalid_path, FileAccess.WRITE)

@@ -483,10 +483,11 @@ func test_physical_receivers(scene: Node) -> void:
 	await RenderingServer.frame_post_draw
 	var simulation = scene.get_node("Ripples").simulation
 	var device := RenderingServer.get_rendering_device()
-	var field := device.texture_get_data(simulation.textures[simulation.current].rid, 0)
 	var peak := 0.0
-	for index in range(0, field.size(), 8):
-		peak = maxf(peak, absf(field.decode_float(index)))
+	for layer in simulation.tiles.values():
+		var field := device.texture_get_data(simulation.textures[simulation.current].rid, layer)
+		for index in range(0, field.size(), 8):
+			peak = maxf(peak, absf(field.decode_float(index)))
 	check(peak > 0.000001, "the physical water contact measurably changes the GPU ripple height field")
 	impacts.clear()
 	check(score.launch_map == map and score.play().is_empty(), "a calibrated cloud can play again with its reference receiver disabled")

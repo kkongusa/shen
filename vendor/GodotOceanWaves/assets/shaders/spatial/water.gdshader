@@ -19,7 +19,8 @@ uniform vec2 shore_extent;
 uniform mat4 shore_world_to_island;
 uniform mat4 shore_island_to_world;
 uniform bool ripple_enabled = false;
-uniform sampler2D ripple_height : filter_linear, repeat_disable;
+uniform sampler2DArray ripple_height : filter_linear, repeat_disable;
+uniform sampler2D ripple_lookup : filter_nearest, repeat_disable;
 uniform vec2 ripple_origin;
 uniform float ripple_size = 32.0;
 uniform float ripple_normal_strength = 1.5;
@@ -36,12 +37,51 @@ varying float fresnel;
 varying vec3 shore_water_position;
 varying vec2 ripple_world_xz;
 
-float ripple_at(vec2 world_xz) {
-	vec2 uv = (world_xz - ripple_origin) / ripple_size;
-	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+int ripple_layer(ivec2 tile) {
+	int bucket = ((tile.x * 18397) ^ (tile.y * 20483)) & 4095;
+	for (int probe = 0; probe < 128; probe++) {
+		vec3 entry = texelFetch(ripple_lookup, ivec2(bucket % 64, bucket / 64), 0).xyz;
+		if (entry.z == 0.0) {
+			return -1;
+		}
+		if (all(equal(ivec2(entry.xy), tile))) {
+			return int(entry.z) - 1;
+		}
+		bucket = (bucket + 1) & 4095;
+	}
+	return -1;
+}
+
+float ripple_cell(ivec2 cell, int size) {
+	ivec2 tile = ivec2(floor(vec2(cell) / float(size)));
+	int layer = ripple_layer(tile);
+	if (layer < 0) {
 		return 0.0;
 	}
-	return texture(ripple_height, uv).r;
+	return texelFetch(ripple_height, ivec3(cell - tile * size, layer), 0).r;
+}
+
+float ripple_at(vec2 world_xz) {
+	vec2 position = (world_xz - ripple_origin) / ripple_size;
+	ivec2 tile = ivec2(floor(position));
+	int size = textureSize(ripple_height, 0).x;
+	vec2 uv = fract(position);
+	float half_cell = 0.5 / float(size);
+	if (all(greaterThanEqual(uv, vec2(half_cell))) && all(lessThanEqual(uv, vec2(1.0 - half_cell)))) {
+		int layer = ripple_layer(tile);
+		if (layer < 0) {
+			return 0.0;
+		}
+		return textureLod(ripple_height, vec3(uv, float(layer)), 0.0).r;
+	}
+	// Bilinear samples at tile seams must read the neighboring layer, not clamp.
+	vec2 cell = position * float(size) - 0.5;
+	ivec2 first = ivec2(floor(cell));
+	vec2 weight = fract(cell);
+	return mix(
+		mix(ripple_cell(first, size), ripple_cell(first + ivec2(1, 0), size), weight.x),
+		mix(ripple_cell(first + ivec2(0, 1), size), ripple_cell(first + ivec2(1, 1), size), weight.x),
+		weight.y);
 }
 
 float shore_ground(vec3 world_position) {

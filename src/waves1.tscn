@@ -173,7 +173,7 @@ text = "Drop object"
 
 [node name="Place" type="Button" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Actions"]
 layout_mode = 2
-text = "Place patch ahead"
+text = "Place drop ahead"
 
 [node name="Clear" type="Button" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options/Layout/Actions"]
 layout_mode = 2

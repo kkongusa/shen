@@ -159,8 +159,11 @@ func _run() -> void:
 		if not _begin("apply_take", index):
 			break
 		take.apply_at(float(index) / int(job.fps), scene)
-		scene.ripples.replay_to(float(index) / int(job.fps))
+		var ripple_error: String = scene.ripples.replay_to(float(index) / int(job.fps))
 		if not _end("apply_take", index):
+			break
+		if not ripple_error.is_empty():
+			failure = ripple_error
 			break
 		if not _begin("schedule_waves", index):
 			break

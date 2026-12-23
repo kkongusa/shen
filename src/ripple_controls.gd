@@ -60,7 +60,7 @@ func update_controls() -> void:
 	radius.editable = not capture_active and ripples.enabled
 	normal.editable = not capture_active and ripples.enabled
 	drop_button.disabled = not ripples.enabled or app.preview_paused
-	location.text = "Patch center: %.1f, %.1f" % [ripples.center.x, ripples.center.y]
+	location.text = "Drop position: %.1f, %.1f" % [ripples.center.x, ripples.center.y]
 
 
 func settings_snapshot() -> Dictionary:

@@ -165,10 +165,10 @@ These controls are application code; they do not modify the GodotOceanWaves chec
 
 ### Object impact ripples
 
-Open **Ripples...** and select **Enable ripples** to add a local ripple layer to
-the FFT ocean. Ripples are off by default. Enabling places a 32 × 32 metre patch
-12 metres ahead of the camera; **Place patch ahead** moves it to the current
-view and clears old ripples. The patch remains fixed in world coordinates as
+Open **Ripples...** and select **Enable ripples** to add impact waves to
+the FFT ocean. Ripples are off by default. Enabling places the test object's
+drop position 12 metres ahead of the camera; **Place drop ahead** moves that
+position without clearing existing waves. Waves remain fixed in world coordinates as
 the camera moves. Click **Drop object** or enable automatic drops, and adjust
 impact strength, radius and ripple normal strength. **Clear** removes the
 current waves. Preview pause also pauses the object and ripple simulation.
@@ -177,15 +177,23 @@ This is the sandbox experiment integrated into the app: the test object strikes
 the *mean* sea level, not the animated wave surface. It does not simulate
 buoyancy, splash particles, arbitrary object collisions, or shoreline
 reflections. Large waves, distant views and coarse ocean mesh detail can hide
-small ripples. The GPU simulation uses fixed steps and can slow under sustained
-low frame rates.
+small ripples. Connected 32 × 32 metre GPU tiles retain the original 0.125 metre
+cell spacing and numerical wave equation. Tiles exchange neighboring heights;
+new tiles are activated before a wave reaches an unallocated edge. Ocean height
+and normal filtering also cross tile seams. There is no rectangular edge fade
+or single-patch cutoff. Waves decay through damping, and tiles below one
+micrometre of displacement are recycled. The two height-field arrays reserve
+128 MiB for up to 128 simultaneously active tiles, plus small lookup/activity
+buffers; an exhausted budget is reported in the status bar rather than silently
+clearing earlier impacts. **Clear** resets the field and allows it to resume.
+The GPU simulation uses fixed steps and can slow under sustained low frame rates.
 
 Real-time recording includes ripples. Starting an offline take clears existing
 ripples and cancels any falling test object so replay has a known initial state;
-subsequent drops and impacts are recorded. Ripple settings, patch placement and
+subsequent drops and impacts are recorded. Ripple settings, drop placement and
 clear are locked until that take stops, but manual and automatic drops remain
 available. Offline replay uses the recorded events; pre-existing ripples are
-not captured. Settings export/import preserves ripple controls and patch
+not captured. Settings export/import preserves ripple controls and drop
 position; older settings and takes without ripples continue to load.
 
 ### Cloud objects
@@ -546,10 +554,9 @@ Water is a real hail collider at the ocean's **flat mean sea level**, not the
 GPU-displaced animated wave surface. A first water contact plays an original,
 locally synthesized splash and injects a ripple at that physical location.
 The drum sound is also synthesized locally; neither requires downloaded samples.
-Water hits automatically enable the existing 32 x 32 metre ripple patch. If a
-hit falls outside its interior, the patch recenters on that hit and clears
-older ripples. Widely separated simultaneous splashes therefore cannot all
-retain their waves in the current single patch. This is not wave-following
+Water hits automatically enable connected ripple tiles at their actual impact
+positions. Distant simultaneous splashes coexist without recentering or clearing
+older waves, subject to the active-tile GPU budget described above. This is not wave-following
 water collision, a fluid solver, buoyancy or splash particles.
 
 Physically shifting a receiver can change pitches or create misses without

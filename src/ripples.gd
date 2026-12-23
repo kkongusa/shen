@@ -62,9 +62,10 @@ func set_enabled(value: bool) -> String:
 		simulation.queue_free()
 		simulation = null
 		return error
-	simulation.origin = center - Vector2.ONE * simulation.PATCH_SIZE / 2.0
+	simulation.failed.connect(func(message: String): get_parent().status.text = message)
 	material.set_shader_parameter("ripple_height", simulation.output)
-	material.set_shader_parameter("ripple_origin", simulation.origin)
+	material.set_shader_parameter("ripple_lookup", simulation.lookup)
+	material.set_shader_parameter("ripple_origin", simulation.GRID_ORIGIN)
 	material.set_shader_parameter("ripple_size", simulation.PATCH_SIZE)
 	material.set_shader_parameter("ripple_normal_strength", normal_strength)
 	material.set_shader_parameter("ripple_enabled", true)
@@ -76,9 +77,6 @@ func set_enabled(value: bool) -> String:
 func set_center(value: Vector2) -> void:
 	center = value
 	if enabled:
-		simulation.clear()
-		simulation.origin = center - Vector2.ONE * simulation.PATCH_SIZE / 2.0
-		material.set_shader_parameter("ripple_origin", simulation.origin)
 		falling = false
 		ball.visible = false
 
@@ -122,10 +120,9 @@ func hail_impact(position: Vector2, impact_strength: float, impact_radius: float
 		if not error.is_empty():
 			return error
 		get_parent().get_node("Controls/Panel/Layout/SettingsButtons/Ripples").enabled.set_pressed_no_signal(true)
-	var uv: Vector2 = (position - simulation.origin) / simulation.PATCH_SIZE
-	if uv.x <= 0.02 or uv.x >= 0.98 or uv.y <= 0.02 or uv.y >= 0.98:
-		set_center(position)
-	simulation.impact(position, impact_strength, impact_radius)
+	var error: String = simulation.impact(position, impact_strength, impact_radius)
+	if not error.is_empty():
+		return error
 	event_occurred.emit("impact", position, impact_strength, impact_radius)
 	return ""
 
@@ -146,8 +143,9 @@ func _process(delta: float) -> void:
 		if ball.global_position.y <= water.global_position.y:
 			falling = false
 			ball.visible = false
-			simulation.impact(center, strength, radius)
-			event_occurred.emit("impact", center, strength, radius)
+			var error: String = simulation.impact(center, strength, radius)
+			if error.is_empty():
+				event_occurred.emit("impact", center, strength, radius)
 
 
 func begin_replay(events: Array) -> void:
@@ -160,18 +158,21 @@ func begin_replay(events: Array) -> void:
 		clear()
 
 
-func replay_to(time: float) -> void:
+func replay_to(time: float) -> String:
 	if not enabled:
-		return
+		return ""
 	while replay_time + simulation.STEP <= time + 0.000001:
 		var next_time: float = replay_time + simulation.STEP
 		_replay_events_until(next_time)
 		simulation.step()
+		if not simulation.runtime_error.is_empty():
+			return simulation.runtime_error
 		replay_time = next_time
 	_replay_events_until(time)
 	if falling:
 		var elapsed := maxf(0.0, time - replay_drop_time)
 		ball.global_position.y = water.global_position.y + DROP_HEIGHT - 0.5 * GRAVITY * elapsed * elapsed
+	return simulation.runtime_error
 
 
 func _replay_events_until(time: float) -> void:
