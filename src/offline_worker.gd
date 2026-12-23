@@ -55,6 +55,7 @@ func _run() -> void:
 		_finish()
 		return
 	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
 	root.add_child(scene)
 	await process_frame
 	if not _end("load_scene"):

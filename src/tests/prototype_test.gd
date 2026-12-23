@@ -73,6 +73,7 @@ func run() -> void:
 	check(is_zero_approx(level.rms_at(0.04)), "silence produces zero RMS")
 
 	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
 	root.add_child(scene)
 	await process_frame
 	check(scene.notes.size() == 16 and scene.music.stream != null, "scene loads demo assets")

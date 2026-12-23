@@ -40,6 +40,7 @@ enum Mode { MIDI, AUDIO }
 @onready var cloud_controls = $Controls/Panel/Layout/SettingsButtons/Clouds
 @onready var xylophone = $Xylophone
 @onready var xylophone_controls = $Controls/Panel/Layout/SettingsButtons/Xylophone
+@onready var general_settings = $Controls/Panel/Layout/Header/GeneralSettings
 @onready var import_settings_dialog: FileDialog = $Controls/ImportSettingsDialog
 @onready var export_settings_dialog: FileDialog = $Controls/ExportSettingsDialog
 @onready var recorder = $Recorder
@@ -81,6 +82,8 @@ var preview_camera_process_mode: Node.ProcessMode
 var preview_ripple_process_mode: Node.ProcessMode
 var preview_disable_3d := false
 var preview_max_fps := 0
+var use_preferences := true
+var preferences_path := "user://preferences.cfg"
 
 func _ready() -> void:
 	_set_default_window_size()
@@ -136,6 +139,9 @@ func _ready() -> void:
 	strength_slider.value_changed.connect(func(value): $Controls/Panel/Layout/Strength/Value.text = "%.1f" % value)
 	_load_midi(ProjectSettings.globalize_path("res://demo.mid"))
 	_load_audio(ProjectSettings.globalize_path("res://demo.wav"))
+	general_settings.install_default_buttons()
+	if use_preferences:
+		general_settings.initialize()
 
 func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed):

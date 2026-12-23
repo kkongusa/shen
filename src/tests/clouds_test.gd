@@ -38,6 +38,7 @@ func save_image(value: Image, title: String) -> void:
 
 func _run() -> void:
 	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
 	root.add_child(scene)
 	await process_frame
 	var controls = scene.cloud_controls

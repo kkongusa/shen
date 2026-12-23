@@ -2,9 +2,11 @@ extends Node
 
 signal status_changed
 signal impact(expected_time: float, actual_time: float, note: int, velocity: int)
+signal finished
 
 const MidiFile = preload("res://midi_file.gd")
 const HIT_LINGER := 0.15
+const MAX_SILENCE := 3600.0
 
 var instrument: Node3D
 var path := ""
@@ -12,6 +14,10 @@ var source_notes: Array = []
 var notes: Array[Dictionary] = []
 var duration := 0.0
 var include_percussion := false
+var loop_enabled := false
+var custom_silence := false
+var silence_before := 0.0
+var silence_after := 0.0
 var skipped_range := 0
 var skipped_drums := 0
 var active := false
@@ -22,6 +28,11 @@ var played := 0
 var flight_time := 0.0
 var flight_height := 0.0
 var step := 0.0
+var gravity := 0.0
+var flight_steps := 0
+var launch_cycle := 0
+var cycle_start := 0.0
+var ring_end := -1.0
 var pending: Dictionary = {}
 var status := "Choose a MIDI file; no matching WAV is needed."
 
@@ -62,6 +73,20 @@ func set_percussion(value: bool) -> String:
 	return ""
 
 
+func set_playback_options(loop_value: bool, custom: bool, before: float, after: float) -> String:
+	if active:
+		return "Stop MIDI playback before changing looping or silence."
+	for seconds in [before, after]:
+		if not is_finite(seconds) or seconds < 0 or seconds > MAX_SILENCE or not is_equal_approx(seconds, snappedf(seconds, 0.1)):
+			return "Silence must be 0-3600 seconds, in 0.1-second steps."
+	loop_enabled = loop_value
+	custom_silence = custom
+	silence_before = before
+	silence_after = after
+	status_changed.emit()
+	return ""
+
+
 func _filter_notes() -> void:
 	notes.clear()
 	skipped_range = 0
@@ -88,30 +113,50 @@ func play() -> String:
 		return "MIDI hail is unavailable during offline take capture."
 	if notes.is_empty():
 		return "Choose a MIDI file with notes in A0-C8, or include percussion."
-	var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
+	gravity = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 	var direction: Vector3 = ProjectSettings.get_setting("physics/3d/default_gravity_vector", Vector3.DOWN)
 	if gravity <= 0 or not direction.is_equal_approx(Vector3.DOWN) or not is_equal_approx(Engine.time_scale, 1.0):
 		return "MIDI hail requires downward gravity and normal simulation speed."
 	step = 1.0 / Engine.physics_ticks_per_second
-	var steps := maxi(4, ceili(sqrt(2.0 * instrument.drop_height / gravity) / step))
+	flight_steps = maxi(4, ceili(sqrt(2.0 * instrument.drop_height / gravity) / step))
 	# Godot integrates gravity in fixed steps; include the contact-reporting step.
-	flight_height = 0.5 * gravity * step * step * steps * (steps + 1)
-	flight_time = (steps + 1) * step
+	flight_height = 0.5 * gravity * step * step * flight_steps * (flight_steps + 1)
+	flight_time = (flight_steps + 1) * step
+	if loop_enabled and not custom_silence and duration <= 0:
+		return "This MIDI has no positive loop duration. Enable custom silence to loop its ringing."
+	var window := flight_time + HIT_LINGER + step * 2
+	var passes := 1
+	if loop_enabled and not custom_silence:
+		if window / duration * notes.size() > instrument.MAX_HAIL:
+			return _budget_error()
+		passes = ceili(window / duration) + 1
 	var first := 0
-	for index in notes.size():
-		while notes[index].time - notes[first].time > flight_time + HIT_LINGER + step * 2:
+	for index in notes.size() * passes:
+		var when := float(notes[index % notes.size()].time) + (index / notes.size()) * duration
+		while when - (float(notes[first % notes.size()].time) + (first / notes.size()) * duration) > window:
 			first += 1
 		if index - first + 1 > instrument.MAX_HAIL:
-			return "This score exceeds the %d-stone flight budget. Reduce Drop height or use a less dense MIDI arrangement." % instrument.MAX_HAIL
+			return _budget_error()
 	instrument.clear_hail()
 	active = true
 	paused = false
-	clock = -flight_time
+	clock = 0.0 if custom_silence else -flight_time
 	next_note = 0
 	played = 0
+	launch_cycle = 0
+	cycle_start = 0.0
+	ring_end = -1.0
 	pending.clear()
+	if custom_silence:
+		_launch_due()
+		if not active:
+			return status
 	_status("Playing MIDI.")
 	return ""
+
+
+func _budget_error() -> String:
+	return "This score exceeds the %d-stone flight budget. Reduce Drop height or use a less dense MIDI arrangement." % instrument.MAX_HAIL
 
 
 func set_paused(value: bool) -> void:
@@ -129,6 +174,9 @@ func stop(message: String = "MIDI stopped.") -> void:
 	next_note = 0
 	played = 0
 	clock = 0.0
+	launch_cycle = 0
+	cycle_start = 0.0
+	ring_end = -1.0
 	pending.clear()
 	instrument.refresh_pause()
 	instrument._clear_hail()
@@ -147,17 +195,57 @@ func _physics_process(delta: float) -> void:
 		if clock > float(event.time) + step * 3:
 			stop("MIDI stopped: an expected physical impact was missed.")
 			return
-	while next_note < notes.size() and float(notes[next_note].time) <= clock + flight_time + 0.000001:
+	_launch_due()
+	if not active:
+		return
+	if custom_silence and next_note == notes.size() and pending.is_empty():
+		if ring_end < 0:
+			for voice in instrument.voices:
+				if voice.playing:
+					return
+			ring_end = clock
+			instrument._clear_hail()
+		if clock + 0.000001 >= ring_end + silence_after:
+			if loop_enabled:
+				cycle_start = ring_end + silence_after
+				launch_cycle += 1
+				next_note = 0
+				ring_end = -1.0
+				_launch_due()
+			else:
+				_finish()
+	elif not custom_silence and not loop_enabled and next_note == notes.size() and pending.is_empty() and clock >= duration:
+		_finish()
+
+
+func _finish() -> void:
+	active = false
+	_status("Finished: %d MIDI impacts." % played)
+	finished.emit()
+
+
+func _launch_due() -> void:
+	while next_note < notes.size():
+		var when := cycle_start + silence_before + float(notes[next_note].time) - float(notes[0].time) if custom_silence else launch_cycle * duration + float(notes[next_note].time)
+		if when > clock + flight_time + 0.000001:
+			break
 		if instrument.hail.size() >= instrument.MAX_HAIL:
 			stop("MIDI stopped: hail capacity was reached.")
 			return
-		var event := notes[next_note]
-		var stone: RigidBody3D = instrument._spawn_hail(int(event.note) - instrument.FIRST_NOTE, flight_height, int(event.velocity), float(event.time))
+		var event: Dictionary = notes[next_note].duplicate()
+		event.time = when
+		# Short custom lead-ins start at the correct point on the same falling trajectory.
+		var elapsed := clampi(floori((clock + flight_time - when) / step + 0.000001), 0, flight_steps) if custom_silence else 0
+		var height := maxf(0.0, flight_height - 0.5 * gravity * step * step * elapsed * (elapsed + 1))
+		var stone: RigidBody3D = instrument._spawn_hail(int(event.note) - instrument.FIRST_NOTE, height, int(event.velocity), when)
+		if elapsed > 0:
+			stone.linear_velocity = Vector3.DOWN * gravity * step * elapsed
+			stone.set_meta("incoming_speed", stone.linear_velocity.length())
 		pending[stone.get_instance_id()] = event
 		next_note += 1
-	if next_note == notes.size() and pending.is_empty() and clock >= duration:
-		active = false
-		_status("Finished: %d MIDI impacts." % played)
+		if next_note == notes.size() and loop_enabled and not custom_silence:
+			next_note = 0
+			launch_cycle += 1
 
 
 func on_impact(stone: RigidBody3D, note: int, velocity: int) -> void:
@@ -169,6 +257,7 @@ func on_impact(stone: RigidBody3D, note: int, velocity: int) -> void:
 	played += 1
 	impact.emit(float(event.time), clock, note, velocity)
 	if note != int(event.note):
+		active = false
 		call_deferred("stop", "MIDI stopped: a stone struck a different bar.")
 
 
@@ -176,7 +265,18 @@ func progress_text() -> String:
 	if not active:
 		return status
 	if paused or instrument.preview_paused:
+		if loop_enabled or custom_silence:
+			return "Paused at %.2f s (%d impacts)." % [maxf(clock, 0), played]
 		return "Paused at %.2f / %.2f s (%d/%d impacts)." % [maxf(clock, 0), duration, played, notes.size()]
 	if clock < 0:
 		return "Pre-roll: %.2f s until the score starts." % -clock
+	if custom_silence:
+		var prefix := "Loop %d: " % (launch_cycle + 1) if loop_enabled else ""
+		if ring_end >= 0:
+			return prefix + "Quiet ending: %.1f s remaining." % maxf(0.0, ring_end + silence_after - clock)
+		if next_note == notes.size() and pending.is_empty():
+			return prefix + "Waiting for mallet ringing to finish."
+		return prefix + "%.2f s (%d impacts)." % [maxf(0.0, clock - cycle_start), played]
+	if loop_enabled:
+		return "Loop %d: %.2f / %.2f s (%d impacts)." % [floori(clock / duration) + 1, fmod(clock, duration), duration, played]
 	return "%.2f / %.2f s (%d/%d impacts)." % [clock, duration, played, notes.size()]

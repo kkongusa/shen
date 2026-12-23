@@ -41,6 +41,7 @@ func silhouette() -> PackedInt32Array:
 
 func _run() -> void:
 	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
 	root.add_child(scene)
 	await process_frame
 	var island = scene.get_node("Island")

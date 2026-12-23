@@ -41,6 +41,65 @@ on an adjacent GodotOceanWaves checkout or download dependency source.
 
 ## Own music
 
+### General settings and personal defaults
+
+Use the **gear / Settings** button in the main panel header. These preferences
+are saved per operating-system user in Godot's `user://preferences.cfg`, separate
+from exported scene JSON and from the repository. They survive rebuilds and
+application restarts.
+
+- **Files:** starting folders for both MIDI selectors, WAV files, recordings,
+  takes and exports; a default scene JSON preselected by **Import settings**.
+  An optional default xylophone MIDI file loads its score without playing it.
+  Leave paths blank to use the generated project's standard picker location.
+- **Startup import:** optionally import that scene JSON when Shen starts.
+  This is **off by default**; choosing a file or saving preferences does not
+  import it into the current session. Offline take JSON is not a scene JSON.
+- **Defaults:** UI scale, ocean/wind and WAV volume, mallet instrument and
+  volume, hail drop height, note-label visibility, percussion inclusion and
+  whether the instrument is enabled at startup. It starts disabled unless
+  explicitly saved otherwise.
+- **Recording:** real-time/offline mode and offline export resolution/frame
+  rate. These do not change the live recorder's viewport-based capture quality.
+
+**Save as default** validates paths, saves atomically and updates the current
+controls. Cancel discards edits. **Restore standard defaults** resets the form;
+it also clears saved menu overrides when you save the reset. Scene-specific
+overrides disappear on the next launch, without regenerating the current world
+just to reset defaults. Stop recording, offline rendering or MIDI hail before
+applying general preferences.
+Missing folders and failed startup imports are reported in the main status
+area rather than preventing the rest of the application from starting.
+Offline render workers and automated tests ignore personal preferences so
+saved takes and test fixtures remain reproducible.
+
+#### Save defaults from individual menus
+
+Use **Save as default** in these locations:
+
+- **Main header:** ocean parameters, music selection, wave response and audio volumes.
+- **Beside Sun brightness:** sky, mood, colors and lighting.
+- **Island details** or **Island assets & materials:** terrain, population and
+  gallery selections, including edited values not yet applied with Generate.
+- **Flight settings**, **Ripples**, and **Clouds:** their own configuration.
+  Clouds saves the current cloud objects, positions and lights.
+- **Xylophone:** enabled state, sound, volume, drop height, labels, percussion,
+  selected octave/note, selected MIDI file, looping and custom silence.
+- **Offline recording options:** recording mode, resolution and frame rate.
+
+Each button changes only that area's saved defaults. It does not import a scene
+or interrupt current playback. Saving is blocked during recording, take capture
+or offline rendering. Failures are shown rather than replacing saved defaults.
+Configuration returns on the next launch; playback, hail already in flight,
+automatic camera flight and recording do **not** resume.
+
+Startup order is: standard settings, general preferences, optional scene JSON,
+then saved per-menu overrides. Thus an explicitly saved menu wins over the
+startup JSON for that area; manual scene imports later in the session still
+apply normally. General volume preferences and saved main-menu volumes remain
+synchronized. Use **Settings > Restore standard defaults > Save as default**
+to clear all personal defaults.
+
 For **audio-reactive mode**, select **Audio reactive (WAV only)**, use **Choose WAV**
 and press **Play**. No MIDI file is needed. The prototype measures full-spectrum
 loudness (RMS) in short windows of the WAV, then smooths the response; it does not
@@ -246,8 +305,8 @@ Disabling the instrument clears stones and sound. It defaults off and only build
 geometry and loads sounds when first enabled, which may briefly pause the UI.
 Use **Real time recording** to record the live experiment and collision audio.
 
-Manual drops and MIDI file choreography are supported; cloud emission,
-emergence animation and instrument/settings persistence are not yet included.
+Manual drops, MIDI file choreography and saved instrument defaults are supported;
+cloud emission and emergence animation are not yet included.
 Offline take capture is explicitly rejected while the instrument is enabled,
 because replay does not yet store its physics events. Disable it before taking
 an ordinary offline take.
@@ -261,9 +320,10 @@ older **MIDI notes + matching WAV** ocean-reactivity mode.
 
 1. Enable the instrument, choose **Xylophone** or **Marimba**, then **Choose MIDI...**.
    The selected filename, playable-note count and skipped-note counts are shown.
-2. Set **Drop height** before playback. **Play MIDI** adds a brief pre-roll so
-   notes at time zero have time to fall. The supported height range gives
-   approximately 0.35-1.3 seconds of pre-roll.
+2. Set **Drop height** before playback. By default, **Play MIDI** adds a brief
+   pre-roll so notes at time zero have time to fall. The supported height range
+   gives approximately 0.35-1.3 seconds of pre-roll. **Custom silence** replaces
+   this preparation delay as described below.
 3. Use **View all** or **View octave** to watch the performance. MIDI continues
    while its dialog is closed; **Ctrl+U** restores the main controls.
 4. **Pause/Resume** freezes the score clock, airborne hail and ringing without
@@ -272,7 +332,36 @@ older **MIDI notes + matching WAV** ocean-reactivity mode.
 5. **Stop**, **Clear hail**, or disabling/repositioning the instrument cancels
    future launches and stops ringing. The main **Stop** also stops an active
    score. Main-panel WAV **Play** takes over from MIDI instead of layering two
-   musical transports. Stop and Play MIDI restarts from the beginning with pre-roll.
+   musical transports. Stop and Play MIDI restarts from the beginning using the
+   selected silence options.
+
+**Loop MIDI** repeats until Stop. Without custom silence, the original MIDI
+timeline (including edge rests) repeats continuously, with pre-roll only before
+the first pass; hail for later passes launches across loop boundaries.
+
+Enable **Custom silence (replace MIDI edge rests)** to set:
+
+- **Before first note (s):** delay from Play to the first playable impact.
+  The file's leading rest is removed, with no extra pre-roll. For short or zero
+  delays, stones start already in flight at the appropriate height and velocity;
+  they still make sound only on real contact.
+- **After ringing (s):** quiet time after all sampled mallet voices have finished.
+  File trailing rests are removed; natural ringing is not cut off. MIDI note-offs
+  do not define the end of ringing.
+
+Both delays accept 0-3600 seconds in 0.1-second steps. Interior note spacing and
+tempo changes are preserved; trimming considers playable notes after drum/range
+filtering. For custom loops, the quiet interval between passes is
+**After ringing + Before first note**, without an extra hail preparation delay. Pause freezes
+both delays as well as falling hail and ringing. Loop/silence controls are locked
+during playback; Stop to change them. **Save as default** remembers the options
+across restarts without automatically starting music.
+
+These are per-piece boundaries intended to support a future MIDI playlist:
+with custom silence enabled, the scheduler's `finished` signal fires only after
+ring-out and the ending quiet interval, allowing a future playlist controller to
+start the next piece with its own leading delay. Stop, errors and loop iterations
+do not emit that signal. Playlist selection/ordering is not implemented yet.
 
 The parser merges Standard MIDI format **0/1** tracks, preserving tempo changes,
 running status, note-on velocity and initial/trailing rests. PPQ and SMPTE timing
@@ -284,7 +373,8 @@ pedals and note-offs do not change the selected timbre or truncate natural
 decays. Notes outside MIDI 21-108 are skipped and counted, never clamped.
 Channel 10 percussion is skipped by default; enable **Drums** to interpret its
 notes as pitched mallet strikes. Filtering and trajectory height are locked
-while playing. Sound, volume and label visibility can still be changed.
+while playing. Volume and label visibility can still be changed. Sound is also
+locked during custom-silence playback so its ring-out remains predictable.
 
 The scheduler releases real rigid bodies early, using fixed-step gravity with
 no score-hail air damping. Chords fall together, including raised accidental
@@ -297,13 +387,15 @@ is not sample-accurate DAW synchronization.
 
 Spent score hail is removed 0.15 seconds after impact to keep longer scores
 bounded; manual hail keeps its existing lifetime. Before playback, a density
-check enforces the 192-live-stone budget. If a score is too dense, reduce Drop
+check enforces the 192-live-stone budget, including overlapping loop passes.
+If a score is too dense, reduce Drop
 height or use a lighter arrangement. Oversized scores are rejected explicitly,
 not silently thinned. Polyphony remains capped at 128 voices.
 
 For video, start **Real time recording** before **Play MIDI** to include the
-pre-roll and impact audio. MIDI paths/events are not stored in settings or
-offline takes yet. Live MIDI devices, seeking/looping, cloud emitters and ocean
+selected lead-in and impact audio. The MIDI path and playback choices can be
+saved as instrument defaults; physics events are not stored in scene JSON or
+offline takes. Live MIDI devices, playlists, seeking, cloud emitters and ocean
 emergence remain later work.
 
 ### Procedural island

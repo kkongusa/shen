@@ -75,6 +75,140 @@ func check_timing(score: Node, expected_count: int) -> void:
 	print("MIDI timing: ", impacts.size(), " impacts, maximum error ", maximum, " s; physics step ", score.step)
 
 
+func wait_hits(count: int) -> void:
+	var deadline := Time.get_ticks_msec() + 10000
+	while impacts.size() < count and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(impacts.size() >= count, "loop playback reaches %d actual impacts" % count)
+
+
+func wait_ring_end(score: Node) -> void:
+	var deadline := Time.get_ticks_msec() + 10000
+	while score.active and score.ring_end < 0 and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(score.ring_end >= 0, "custom playback waits for the actual mallet ring-out to end")
+
+
+func test_loops(scene: Node, capture: AudioEffectCapture) -> void:
+	var instrument = scene.xylophone
+	var controls = scene.xylophone_controls
+	var score = instrument.score
+	var completed: Array[float] = []
+	var on_finished := func(): completed.append(score.clock)
+	score.finished.connect(on_finished)
+	controls.sound.select(0)
+	controls.sound.item_selected.emit(0)
+	var padded := event(0, [153, 60, 90])
+	padded.append_array(event(240, [144, 12, 100]))
+	padded.append_array(event(240, [96, 100]))
+	padded.append_array(event(233, [108, 110]))
+	padded.append_array(event(240, [153, 60, 90]))
+	padded.append_array(event(240, [144, 120, 100]))
+	padded.append_array(event(9600, [255, 47, 0]))
+	var path := write_midi("padded score.mid", [padded])
+	check(score.load_file(path).is_empty() and score.duration > 10 and score.skipped_drums == 2 and score.skipped_range == 2, "load padded MIDI with ignored notes before and after the playable phrase")
+	controls.midi_custom_silence.button_pressed = true
+	controls.midi_before.value = 0.2
+	controls.midi_after.value = 0.3
+	check(score.custom_silence and is_equal_approx(score.silence_before, 0.2), "custom silence controls update the actual score")
+	impacts.clear()
+	capture.clear_buffer()
+	controls.midi_play.pressed.emit()
+	check(is_zero_approx(score.clock) and controls.sound.disabled and not controls.midi_before.editable, "custom timing starts at Play without hidden pre-roll and locks timing/timbre edits")
+	check(not score.set_playback_options(true, false, 0, 0).is_empty(), "active playback cannot silently change its loop plan")
+	await ticks(5)
+	check(impacts.is_empty(), "the custom leading interval is silent")
+	await wait_hits(2)
+	check_timing(score, 2)
+	if impacts.size() >= 2:
+		check(is_equal_approx(impacts[0].expected, 0.2) and is_equal_approx(impacts[1].expected, 0.2 + 233.0 / 960.0), "MIDI edge rests are replaced while off-grid interior note spacing is preserved")
+	check(score.active, "the last impact does not truncate its ringing")
+	await wait_ring_end(score)
+	capture.clear_buffer()
+	await ticks(5)
+	var peak := 0.0
+	var quiet_frames := capture.get_frames_available()
+	check(quiet_frames > 0, "capture actual audio frames during the requested quiet interval")
+	for sample in capture.get_buffer(quiet_frames):
+		peak = maxf(peak, sample.length())
+	check(peak < 0.000001 and score.active and completed.is_empty(), "the requested trailing gap is genuinely quiet and does not complete the piece early")
+	await wait_finished(score)
+	check(absf(score.clock - score.ring_end - 0.3) <= score.step + 0.0001 and score.clock < score.duration, "custom playback replaces, rather than adds to, the file's trailing rest")
+	check(completed.size() == 1 and completed[0] + 0.000001 >= score.ring_end + 0.3, "piece completion is emitted only after the configured quiet gap, ready for a future playlist")
+
+	controls.midi_loop.button_pressed = true
+	impacts.clear()
+	check(score.play().is_empty(), "custom-silence looping starts")
+	await wait_hits(2)
+	await wait_ring_end(score)
+	var end: float = score.ring_end
+	controls.midi_pause.pressed.emit()
+	var paused_clock: float = score.clock
+	await ticks(12)
+	check(score.paused and score.clock == paused_clock and score.ring_end == end, "pause freezes a custom quiet interval")
+	controls.midi_pause.pressed.emit()
+	await wait_hits(4)
+	if impacts.size() >= 4:
+		check(is_equal_approx(impacts[2].expected, end + 0.3 + 0.2), "a loop adds exactly the requested ending and beginning silences without another pre-roll")
+	check_timing(score, impacts.size())
+	score.stop()
+
+	var single := event(0, [144, 108, 110])
+	single.append_array(event(0, [255, 47, 0]))
+	var single_path := write_midi("zero duration.mid", [single])
+	check(score.load_file(single_path).is_empty() and score.set_playback_options(true, true, 0, 0).is_empty(), "zero-silence single-note looping is configurable")
+	impacts.clear()
+	check(score.play().is_empty(), "zero leading silence needs no artificial flight delay")
+	await wait_hits(3)
+	check_timing(score, impacts.size())
+	if not impacts.is_empty():
+		check(is_zero_approx(impacts[0].expected), "the first custom-zero note is scheduled at time zero")
+	score.stop()
+	var count := impacts.size()
+	await ticks(65)
+	check(impacts.size() == count and instrument.hail.is_empty(), "Stop cancels future loop iterations")
+	check(completed.size() == 1, "loops and manual Stop do not signal a completed piece")
+	check(score.set_playback_options(false, true, 0, 0).is_empty(), "configure zero-delay one-shot playback")
+	for height in [0.5, 8.0]:
+		instrument.drop_height = height
+		impacts.clear()
+		check(score.play().is_empty(), "custom-zero playback starts at drop height %.1f" % height)
+		await wait_finished(score)
+		check_timing(score, 1)
+	instrument.drop_height = 4.0
+	var completed_pieces := completed.size()
+	check(not score.set_playback_options(false, true, -0.1, 0).is_empty(), "negative silence durations fail explicitly")
+	check(score.set_playback_options(true, false, 0, 0).is_empty() and score.play().contains("duration"), "a zero-duration untrimmed loop is rejected instead of hanging")
+
+	var short := event(0, [144, 108, 100])
+	short.append_array(event(192, [103, 110]))
+	short.append_array(event(96, [255, 47, 0]))
+	check(score.load_file(write_midi("short loop.mid", [short])).is_empty(), "load a loop shorter than hail flight time")
+	impacts.clear()
+	check(score.play().is_empty(), "an ordinary loop preserves the MIDI timeline")
+	await wait_hits(6)
+	check_timing(score, impacts.size())
+	if impacts.size() >= 6:
+		check(is_equal_approx(impacts[2].expected - impacts[0].expected, 0.3) and is_equal_approx(impacts[4].expected - impacts[0].expected, 0.6), "untrimmed loops schedule across boundaries without added pre-roll or timing drift")
+	score.stop()
+	var dense := PackedByteArray()
+	for note in range(21, 109):
+		dense.append_array(event(0, [144, note, 100]))
+	dense.append_array(event(96, [255, 47, 0]))
+	check(score.load_file(write_midi("dense repeats.mid", [dense])).is_empty() and score.play().contains("budget"), "flight-budget checks include overlapping loop iterations")
+	check(score.set_playback_options(false, false, 0, 0).is_empty(), "restore ordinary one-shot playback options")
+	check(score.load_file(single_path).is_empty() and score.play().is_empty(), "start a score to verify failed impacts do not advance a future playlist")
+	await ticks(2)
+	if not instrument.hail.is_empty():
+		var stone: RigidBody3D = instrument.hail[0]
+		stone.global_position.x = instrument.bars[96 - instrument.FIRST_NOTE].global_position.x
+		stone.global_position.z = instrument.bars[96 - instrument.FIRST_NOTE].global_position.z
+	await wait_finished(score)
+	await process_frame
+	check(score.status.contains("different bar") and completed.size() == completed_pieces, "wrong-bar errors do not emit natural completion")
+	score.finished.disconnect(on_finished)
+
+
 func _run() -> void:
 	directory = ProjectSettings.globalize_path("user://external MIDI scores %d" % Time.get_ticks_usec())
 	check(DirAccess.make_dir_recursive_absolute(directory) == OK, "create a score folder outside the generated project")
@@ -112,6 +246,7 @@ func _run() -> void:
 	check(parser.load_file(malformed).has("error"), "malformed tempo metadata is rejected explicitly")
 
 	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
 	root.add_child(scene)
 	await process_frame
 	var instrument = scene.xylophone
@@ -232,6 +367,7 @@ func _run() -> void:
 	instrument.hail[0].global_position.x += 100
 	await wait_finished(score)
 	check(impacts.is_empty() and score.status.contains("missed"), "a missed bar stops explicitly instead of synthesizing a fake on-time impact")
+	await test_loops(scene, capture)
 	var dense := PackedByteArray()
 	for index in instrument.MAX_HAIL + 1:
 		dense.append_array(event(0, [144, 60, 100]))

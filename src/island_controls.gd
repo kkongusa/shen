@@ -172,6 +172,26 @@ func apply_settings(data: Dictionary) -> void:
 	island_material.set_shader_parameter("sand_material_enabled", sand_material_input.button_pressed)
 	_generate()
 
+func defaults_snapshot() -> Dictionary:
+	var data := settings_snapshot()
+	var inputs := {
+		"seed": seed_input, "radius": radius_input, "height": height_input,
+		"width_scale": width_input, "length_scale": length_input,
+		"coastline": coastline_input, "roughness": roughness_input,
+		"ridges": ridges_input, "erosion": erosion_input, "beach_width": beach_input,
+		"beach_height": beach_height_input, "fine_detail": fine_input,
+	}
+	for field in inputs:
+		data[field] = inputs[field].value
+	data.resolution = resolution_input.get_selected_id()
+	data.surface_materials = asset_gallery.surface_selections.duplicate()
+	data.population = {
+		"enabled": populate_input.button_pressed, "trees": tree_input.value,
+		"plants": plant_input.value, "buildings": building_input.value,
+		"assets": asset_gallery.selections.duplicate(),
+	}
+	return data
+
 func update_controls(capture_active: bool) -> void:
 	$Parameters/Generate.disabled = capture_active
 	$Parameters/Randomize.disabled = capture_active

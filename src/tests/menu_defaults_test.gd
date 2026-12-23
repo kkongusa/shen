@@ -1,0 +1,176 @@
+extends SceneTree
+
+const PreferencesFile = preload("res://preferences_file.gd")
+var failures := 0
+
+
+func check(condition: bool, message: String) -> void:
+	if not condition:
+		failures += 1
+		printerr("FAIL: " + message)
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var folder := ProjectSettings.globalize_path("user://menu defaults %d" % Time.get_ticks_usec())
+	check(DirAccess.make_dir_recursive_absolute(folder) == OK, "create isolated menu fixtures")
+	var path := folder.path_join("preferences.cfg")
+	var scene_path := folder.path_join("startup.json")
+	var model := PreferencesFile.new()
+	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
+	scene.preferences_path = path
+	root.add_child(scene)
+	await process_frame
+	var settings = scene.general_settings
+	check(settings.default_buttons.size() == 9, "key menus each offer a Save as default button")
+
+	scene.flight_controls.duration.value = 91
+	scene.flight_controls.speed.value = 1.25
+	scene.flight_controls.clearance.value = 5
+	scene.flight_controls.smooth_dome.button_pressed = true
+	scene.flight_controls.preset.select(3)
+	settings.default_buttons.flight.pressed.emit()
+	check(model.load_preferences(path).menus.has("flight") and not model.load_preferences(path).menus.has("mood"), "flight saves only its own menu and the custom button is wired correctly")
+
+	var controls = scene.xylophone_controls
+	controls.enabled.button_pressed = true
+	controls.sound.select(1)
+	controls.sound.item_selected.emit(1)
+	controls.height.value = 5
+	controls.volume.value = 0.4
+	controls.show_labels.button_pressed = false
+	controls.midi_drums.button_pressed = true
+	controls.midi_loop.button_pressed = true
+	controls.midi_custom_silence.button_pressed = true
+	controls.midi_before.value = 0.3
+	controls.midi_after.value = 0.4
+	controls.octaves.select(5)
+	controls.octaves.item_selected.emit(5)
+	controls.notes.select(controls.notes.get_item_index(79 - scene.xylophone.FIRST_NOTE))
+	var score_path := ProjectSettings.globalize_path("res://demo.mid")
+	check(scene.xylophone.score.load_file(score_path).is_empty(), "load a score without starting it")
+	settings.default_buttons.instrument.pressed.emit()
+	var saved: Dictionary = model.load_preferences(path)
+	check(saved.values.instrument_enabled and saved.values.sound_bank == 1 and saved.values.score_file == score_path and saved.menus.flight.duration == 91, "instrument defaults preserve enabled state, MIDI selection and other menu defaults")
+
+	scene.record_mode.select(1)
+	scene.resolution_choice.select(0)
+	scene.fps_choice.select(1)
+	settings.default_buttons.recording.pressed.emit()
+	scene.mood.preset.select(1)
+	scene.mood.preset.item_selected.emit(1)
+	settings.default_buttons.mood.pressed.emit()
+	scene.island_controls.radius_input.value = 73
+	scene.island_controls.height_input.value = 46
+	scene.island_controls.ridges_input.value = 0.65
+	scene.island_controls.resolution_input.select(0)
+	scene.island_controls.populate_input.button_pressed = false
+	var old_radius: float = scene.get_node("Island").radius
+	settings.default_buttons.island_assets.pressed.emit()
+	saved = model.load_preferences(path)
+	check(saved.menus.island.radius == 73 and is_equal_approx(saved.menus.island.ridges, 0.65) and scene.get_node("Island").radius == old_radius, "island saves edited terrain and asset choices without requiring or triggering Generate")
+	scene.ripple_controls.strength.value = 0.9
+	scene.ripple_controls.radius.value = 1.4
+	settings.default_buttons.ripples.pressed.emit()
+	scene.cloud_controls._create()
+	scene.cloud_controls.size_inputs[0].value = 16
+	scene.cloud_controls.brightness.value = 3.4
+	settings.default_buttons.clouds.pressed.emit()
+	scene.smoothing_slider.value = 2.7
+	scene.strength_slider.value = 1.4
+	scene.ambient_volume_slider.value = 0.17
+	scene.music_volume_slider.value = 0.65
+	settings.default_buttons.main.pressed.emit()
+	saved = model.load_preferences(path)
+	check(saved.menus.size() == 6 and saved.menus.island.radius == 73 and saved.menus.clouds.size() == 1, "saving main defaults preserves all independent menu snapshots")
+	settings.pressed.emit()
+	settings.fields.midi_directory.text = folder
+	settings.fields.ambient_volume.value = 0.21
+	await process_frame
+	settings.dialog.confirmed.emit()
+	await process_frame
+	saved = model.load_preferences(path)
+	check(saved.menus.flight.duration == 91 and saved.menus.main.playback.ambient_volume == 0.21, "general settings preserve menu defaults and keep shared volume defaults synchronized")
+
+	var original := FileAccess.get_file_as_bytes(path)
+	scene.preferences_path = folder.path_join("missing/preferences.cfg")
+	scene.flight_controls.duration.value = 95
+	settings.default_buttons.flight.pressed.emit()
+	check(scene.status.text.contains("Cannot save") and settings.menu_defaults.flight.duration == 91 and FileAccess.get_file_as_bytes(path) == original, "write failure preserves both existing disk defaults and cached menu defaults")
+	scene.preferences_path = path
+	scene.take_capture.active = true
+	settings.default_buttons.flight.pressed.emit()
+	check(scene.status.text.contains("Stop recording") and FileAccess.get_file_as_bytes(path) == original, "capture guards prevent saving an unstable scene")
+	scene.take_capture.active = false
+
+	scene.smoothing_slider.value = 7
+	scene.mood.preset.select(0)
+	scene.mood.preset.item_selected.emit(0)
+	scene.cloud_controls.brightness.value = 8
+	check(scene.SettingsFile.new().export_settings(scene, scene_path).is_empty(), "create a deliberately different startup scene")
+	var values: Dictionary = saved.values
+	values.scene_file = scene_path
+	values.load_scene_on_start = true
+	check(model.save_preferences(path, values, saved.menus).is_empty(), "save startup JSON alongside menu-specific overrides")
+	scene.queue_free()
+	await process_frame
+
+	var restarted = load("res://waves1.tscn").instantiate()
+	restarted.preferences_path = path
+	root.add_child(restarted)
+	await process_frame
+	check(is_equal_approx(restarted.smoothing_slider.value, 2.7) and is_equal_approx(restarted.ambient_volume_slider.value, 0.21), "saved main defaults override a startup JSON's different values")
+	check(restarted.mood.preset.selected == 1, "saved lighting restores independently")
+	check(restarted.get_node("Island").radius == 73 and is_equal_approx(restarted.get_node("Island").ridges, 0.65) and not restarted.get_node("Island").populate_enabled, "pending island settings become the actual generated island on restart")
+	check(restarted.flight_controls.duration.value == 91 and restarted.flight_controls.preset.selected == 3 and restarted.flight_controls.smooth_dome.button_pressed, "flight settings restore without starting a flight")
+	check(is_equal_approx(restarted.ripple_controls.strength.value, 0.9) and is_equal_approx(restarted.ripple_controls.radius.value, 1.4), "ripple settings restore")
+	check(restarted.get_node("Clouds").objects.size() == 1 and is_equal_approx(restarted.get_node("Clouds").configurations[0].light_energy, 3.4), "saved cloud objects and their lights return")
+	check(restarted.xylophone.enabled and restarted.xylophone.sound_bank == 1 and restarted.xylophone.drop_height == 5 and not restarted.xylophone.note_labels_visible, "instrument enabled state, timbre, height and labels restore")
+	check(restarted.xylophone.score.path == score_path and restarted.xylophone.score.include_percussion and restarted.xylophone_controls.notes.get_selected_id() == 79 - restarted.xylophone.FIRST_NOTE, "MIDI selection, percussion and note picker restore")
+	check(restarted.xylophone.score.loop_enabled and restarted.xylophone.score.custom_silence and is_equal_approx(restarted.xylophone.score.silence_before, 0.3) and is_equal_approx(restarted.xylophone.score.silence_after, 0.4), "saved loop and custom-silence choices restore without starting playback")
+	check(restarted.record_mode.selected == 1 and restarted.resolution_choice.selected == 0 and restarted.fps_choice.selected == 1, "recording defaults restore")
+	check(not restarted.music.playing and not restarted.xylophone.score.active and restarted.xylophone.hail.is_empty() and not restarted.auto_flight.active and restarted.recorder.state == restarted.recorder.State.IDLE, "restart does not resume music, hail, camera flight or recording")
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty():
+		restarted.xylophone_controls.pressed.emit()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0].path_join("save-menu-defaults.png")) == OK, "capture menu save button evidence")
+		restarted.xylophone_controls.dialog.hide()
+		await process_frame
+
+	saved = model.load_preferences(path)
+	saved.menus.flight.duration = -20
+	check(model.save_preferences(path, saved.values, saved.menus).is_empty(), "prepare a malformed saved menu")
+	restarted.queue_free()
+	await process_frame
+	var invalid = load("res://waves1.tscn").instantiate()
+	invalid.preferences_path = path
+	root.add_child(invalid)
+	await process_frame
+	check(invalid.status.text.contains("Cannot restore flight") and invalid.flight_controls.duration.value == 95 and invalid.mood.preset.selected == 1, "an invalid menu warns and leaves that menu at its scene baseline without blocking valid defaults")
+	invalid.general_settings.pressed.emit()
+	invalid.general_settings.reset_button.pressed.emit()
+	await process_frame
+	invalid.general_settings.dialog.confirmed.emit()
+	await process_frame
+	check(model.load_preferences(path).menus.is_empty() and not model.load_preferences(path).values.instrument_enabled, "restoring standard defaults clears saved menu overrides")
+	invalid.queue_free()
+	await process_frame
+	var standard = load("res://waves1.tscn").instantiate()
+	standard.preferences_path = path
+	root.add_child(standard)
+	await process_frame
+	check(not standard.xylophone.enabled and standard.mood.preset.selected == 0 and standard.general_settings.menu_defaults.is_empty(), "cleared defaults remain cleared on the next restart")
+	standard.queue_free()
+	await process_frame
+	root.content_scale_factor = 1.0
+	for name in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(name))
+	DirAccess.remove_absolute(folder)
+	print("Saved menu defaults: ", "PASS" if failures == 0 else "%d failures" % failures)
+	quit(int(failures != 0))

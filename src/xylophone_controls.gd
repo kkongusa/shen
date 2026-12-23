@@ -27,6 +27,10 @@ var midi_play: Button
 var midi_pause: Button
 var midi_stop: Button
 var midi_drums: CheckBox
+var midi_loop: CheckBox
+var midi_custom_silence: CheckBox
+var midi_before: SpinBox
+var midi_after: SpinBox
 var midi_status: Label
 
 
@@ -73,6 +77,24 @@ func _ready() -> void:
 	midi_drums.tooltip_text = "Include MIDI channel 10 as pitched mallet notes. Other tracks/channels are always merged."
 	midi_row.add_child(midi_drums)
 	midi_drums.toggled.connect(_set_percussion)
+	var timing := HBoxContainer.new()
+	layout.add_child(timing)
+	midi_loop = CheckBox.new()
+	midi_loop.text = "Loop MIDI"
+	timing.add_child(midi_loop)
+	midi_custom_silence = CheckBox.new()
+	midi_custom_silence.text = "Custom silence (replace MIDI edge rests)"
+	timing.add_child(midi_custom_silence)
+	var silence := HBoxContainer.new()
+	layout.add_child(silence)
+	midi_before = _silence_input(silence, "Before first note (s)")
+	midi_after = _silence_input(silence, "After ringing (s)")
+	midi_before.tooltip_text = "Time from Play MIDI to the first impact. Short delays start hail already in flight; no extra pre-roll is added."
+	midi_after.tooltip_text = "Quiet seconds after all mallet ringing finishes. The next loop adds its Before delay."
+	for toggle in [midi_loop, midi_custom_silence]:
+		toggle.toggled.connect(func(_value): _set_playback_options())
+	for input in [midi_before, midi_after]:
+		input.value_changed.connect(func(_value): _set_playback_options())
 	midi_status = Label.new()
 	midi_status.custom_minimum_size.x = 480
 	midi_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -137,7 +159,7 @@ func _ready() -> void:
 	last_hit.text = "No impacts yet."
 	layout.add_child(last_hit)
 	var explanation := Label.new()
-	explanation.text = "Sound starts on physical impact, not when you click.\nMIDI uses pre-roll so even the first notes arrive on time.\nView all or View octave; Clear hail also stops MIDI/ringing.\nUse Real time recording; offline takes omit this instrument.\nCloud rain and ocean emergence come later."
+	explanation.text = "Sound starts on physical impact, not when you click.\nDefault MIDI uses pre-roll; custom silence starts at Play.\nEnding silence starts after mallet ringing finishes.\nView all or View octave; Clear hail also stops MIDI/ringing.\nUse Real time recording; offline takes omit this instrument."
 	layout.add_child(explanation)
 	play_hint = Label.new()
 	play_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -169,6 +191,18 @@ func _button(parent: Node, title: String, action: Callable) -> Button:
 	parent.add_child(button)
 	button.pressed.connect(action)
 	return button
+
+
+func _silence_input(parent: Node, title: String) -> SpinBox:
+	var label := Label.new()
+	label.text = title
+	parent.add_child(label)
+	var input := SpinBox.new()
+	input.min_value = 0.0
+	input.max_value = instrument.score.MAX_SILENCE
+	input.step = 0.1
+	parent.add_child(input)
+	return input
 
 
 func _enable(value: bool) -> void:
@@ -223,6 +257,13 @@ func _set_percussion(value: bool) -> void:
 		app.status.text = error
 
 
+func _set_playback_options() -> void:
+	var error: String = instrument.score.set_playback_options(midi_loop.button_pressed, midi_custom_silence.button_pressed, midi_before.value, midi_after.value)
+	if not error.is_empty():
+		app.status.text = error
+	update_controls()
+
+
 func _midi_text() -> String:
 	var progress: String = instrument.score.progress_text()
 	return instrument.score.path.get_file() + "\n" + progress if not instrument.score.path.is_empty() else progress
@@ -238,7 +279,7 @@ func update_controls() -> void:
 	var playing: bool = instrument.score.active
 	enabled.disabled = take_capture.active
 	show_labels.disabled = take_capture.active
-	sound.disabled = not available
+	sound.disabled = not available or (playing and instrument.score.custom_silence)
 	sound_info.text = "CC0 sampled instruments. Credit: Versilian Studios / Sam Gossner."
 	if available:
 		var recorded: Vector2i = instrument.samples.recorded_range(instrument.sound_bank)
@@ -259,6 +300,14 @@ func update_controls() -> void:
 	midi_pause.text = "Resume" if instrument.score.paused else "Pause"
 	midi_stop.disabled = not available or instrument.score.path.is_empty()
 	midi_drums.disabled = take_capture.active or playing
+	midi_loop.set_pressed_no_signal(instrument.score.loop_enabled)
+	midi_custom_silence.set_pressed_no_signal(instrument.score.custom_silence)
+	midi_before.set_value_no_signal(instrument.score.silence_before)
+	midi_after.set_value_no_signal(instrument.score.silence_after)
+	midi_loop.disabled = take_capture.active or playing
+	midi_custom_silence.disabled = take_capture.active or playing
+	midi_before.editable = not take_capture.active and not playing and instrument.score.custom_silence
+	midi_after.editable = midi_before.editable
 	midi_status.text = _midi_text()
 	midi_choose.tooltip_text = instrument.score.path if not instrument.score.path.is_empty() else "Open any local .mid or .midi file; no matching WAV is required."
 

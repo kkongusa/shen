@@ -46,7 +46,7 @@ fi
 mkdir -p "$runtime/addons/imgui-godot/bin" "$runtime/tests"
 rsync -a "$ocean/assets" "$runtime/"
 rsync -a "$imgui/addons/imgui-godot/" "$runtime/addons/imgui-godot/"
-rsync -a "$app/"*.gd "$app/"*.gdshader "$app/"*.glsl "$app/"*.tscn "$app/project.godot" "$runtime/"
+rsync -a "$app/"*.gd "$app/"*.gdshader "$app/"*.glsl "$app/"*.tscn "$app/"*.svg "$app/project.godot" "$runtime/"
 rsync -a "$app/tests/" "$runtime/tests/"
 node "$root/build_support/stage-island-assets.mjs"
 node "$root/build_support/stage-mallet-assets.mjs"

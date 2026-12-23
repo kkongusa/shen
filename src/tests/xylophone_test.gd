@@ -89,6 +89,7 @@ func save_frame(title: String) -> void:
 func _run() -> void:
 	var original_buses := AudioServer.bus_count
 	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
 	root.add_child(scene)
 	await process_frame
 	var instrument = scene.xylophone
