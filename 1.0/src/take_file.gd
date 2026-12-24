@@ -135,6 +135,7 @@ func apply_at(time: float, scene: Node) -> String:
 			weather_cursor += 1
 		var entry: Dictionary = data.weather_track[weather_cursor]
 		scene.weather.restore_settings(entry.state, true, maxf(0.0, time - float(entry.time)))
+	scene.bonfire.render_frame()
 	return ""
 
 

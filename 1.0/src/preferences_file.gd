@@ -7,7 +7,7 @@ const DEFAULTS := {
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
 	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
 }
-const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "flight", "ripples", "instruments", "clouds"]
+const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "flight", "ripples", "instruments", "clouds", "bonfire"]
 const RANGES := {
 	"ui_scale": [0.6, 1.4, 0.1], "ambient_volume": [0.0, 1.0, 0.01],
 	"music_volume": [0.0, 1.0, 0.01],

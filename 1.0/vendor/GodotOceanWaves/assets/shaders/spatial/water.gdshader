@@ -201,11 +201,12 @@ void fragment() {
 		surface_uv = surface_position.xz;
 		ripple_position = surface_position.xz;
 		water_vertex = (VIEW_MATRIX * vec4(surface_position, 1.0)).xyz;
-		LIGHT_VERTEX = water_vertex;
 		water_view = normalize(-water_vertex);
 		vec4 projected = PROJECTION_MATRIX * vec4(water_vertex, 1.0);
 		DEPTH = clamp(projected.z / projected.w, 0.0, 1.0);
 	}
+	// Local lights also need a valid position on the finite clipmap tiles.
+	LIGHT_VERTEX = water_vertex;
 	float map_size = float(textureSize(normals, 0).x);
 	float dist = length(water_vertex.xz);
 	// Read foam and normal information from normal maps.

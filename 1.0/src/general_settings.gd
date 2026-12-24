@@ -290,6 +290,7 @@ func install_default_buttons() -> void:
 		"instrument": app.xylophone_controls.dialog,
 		"recording": app.offline_options,
 		"island_assets": app.island_controls.asset_gallery,
+		"bonfire": app.bonfire_controls.dialog,
 	}
 	for scope in windows:
 		var window: AcceptDialog = windows[scope]

@@ -39,6 +39,7 @@ var population_assets := preload("res://island_asset_catalog.gd").defaults()
 var surface_materials := preload("res://island_asset_catalog.gd").surface_defaults()
 var height_texture: ImageTexture
 var terrain_extent := Vector2.ZERO
+var terrain_heights: PackedFloat32Array
 
 func _ready() -> void:
 	var material := ShaderMaterial.new()
@@ -153,8 +154,13 @@ func generate(new_seed: int, new_radius: float, new_height: float) -> void:
 	terrain_extent = Vector2(extent_x, extent_z)
 	var height_image := Image.create_from_data(side, side, false, Image.FORMAT_RF, heights.to_byte_array())
 	height_texture = ImageTexture.create_from_image(height_image)
+	terrain_heights = heights
 	$Population.rebuild(self, heights)
 	terrain_changed.emit()
+
+
+func ground_at(point: Vector2) -> Vector2:
+	return preload("res://island_population.gd").sample_grid(point, terrain_heights, resolution, terrain_extent)
 
 
 func _smooth_shoreline(heights: PackedFloat32Array, vertices: PackedVector3Array, side: int, spacing_x: float, spacing_z: float, sea_level: float) -> void:

@@ -3,6 +3,7 @@ extends RefCounted
 const Instruments = preload("res://instruments.gd")
 const Hail = preload("res://hail_system.gd")
 const Settings = preload("res://settings_file.gd")
+const Bonfire = preload("res://bonfire.gd")
 
 var frames: Array = []
 var last_instruments: Array = []
@@ -15,12 +16,21 @@ var impact_cursor := 0
 var last_hits: Dictionary = {}
 var impact_by_hail: Dictionary = {}
 var last_time := -1.0
+var last_bonfire: Dictionary = {}
+var bonfire_anchor: Dictionary = {}
+var bonfire_time := 0.0
 
 
 func capture(time: float, scene: Node) -> void:
 	if not frames.is_empty() and time <= float(frames.back().time):
 		return
 	var frame := {"time": time, "hail": [], "flashes": {}}
+	var fire: Dictionary = scene.bonfire.settings_snapshot()
+	var configuration := fire.duplicate(true)
+	configuration.erase("clock")
+	if frames.is_empty() or configuration != last_bonfire:
+		frame.bonfire = fire
+		last_bonfire = configuration
 	var instruments: Array = scene.get_node("Instruments").settings_snapshot()
 	var clouds: Array = scene.get_node("Clouds").configurations.duplicate(true)
 	for cloud in clouds:
@@ -58,6 +68,12 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 			return "Invalid performance sample time."
 		if previous < 0 and (float(frame.time) != 0.0 or not frame.has("instruments") or not frame.has("clouds")):
 			return "Missing initial performance state."
+		if frame.has("bonfire"):
+			if not data[0].has("bonfire"):
+				return "Missing initial bonfire performance state."
+			var error := Bonfire.validate(frame.bonfire)
+			if not error.is_empty():
+				return error
 		if frame.has("instruments"):
 			var error := Instruments.validate_settings(frame.instruments)
 			if not error.is_empty():
@@ -153,6 +169,12 @@ func apply_at(time: float, scene: Node) -> String:
 		target += 1
 	for index in range(cursor + 1, target + 1):
 		var frame: Dictionary = frames[index]
+		if frame.has("bonfire"):
+			var error: String = scene.bonfire.apply_settings(frame.bonfire, true)
+			if not error.is_empty():
+				return error
+			bonfire_anchor = frame.bonfire
+			bonfire_time = frame.time
 		if frame.has("instruments"):
 			var error: String = scene.get_node("Instruments").apply_settings(frame.instruments)
 			if not error.is_empty():
@@ -162,6 +184,8 @@ func apply_at(time: float, scene: Node) -> String:
 		if frame.has("clouds"):
 			scene.get_node("Clouds").apply_settings(frame.clouds)
 	cursor = target
+	if not bonfire_anchor.is_empty():
+		scene.bonfire.state.clock = minf(1000000000.0, float(bonfire_anchor.clock) + maxf(0.0, time - bonfire_time))
 	var a: Dictionary = frames[target]
 	var b: Dictionary = frames[mini(target + 1, frames.size() - 1)]
 	var weight := 0.0 if a == b else clampf((time - float(a.time)) / (float(b.time) - float(a.time)), 0.0, 1.0)

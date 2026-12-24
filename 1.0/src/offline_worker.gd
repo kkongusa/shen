@@ -76,6 +76,7 @@ func _run() -> void:
 		_finish()
 		return
 	var replay_settings: Dictionary = take.data.settings.duplicate(true)
+	AudioServer.set_bus_mute(0, true)
 	if take.data.has("performance"):
 		for cloud in replay_settings.get("clouds", []):
 			if cloud.has("midi"):
@@ -99,7 +100,6 @@ func _run() -> void:
 		return
 	scene.ocean.should_render_imgui = false
 	scene.get_node("Controls").visible = false
-	AudioServer.set_bus_mute(0, true)
 	var source: Camera3D = scene.ocean.get_node("Camera")
 	source.set_process(false)
 	source.set_process_input(false)

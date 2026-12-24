@@ -124,6 +124,10 @@ func _overlaps(point: Vector2, clearance: float) -> bool:
 
 
 func _sample(point: Vector2) -> Vector2:
+	return sample_grid(point, heights, resolution, extent)
+
+
+static func sample_grid(point: Vector2, heights: PackedFloat32Array, resolution: int, extent: Vector2) -> Vector2:
 	var uv := point / (extent * 2.0) + Vector2(0.5, 0.5)
 	if uv.x < 0.0 or uv.x >= 1.0 or uv.y < 0.0 or uv.y >= 1.0:
 		return Vector2(-INF, INF)

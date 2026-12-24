@@ -41,6 +41,8 @@ enum Mode { MIDI, AUDIO }
 @onready var cloud_controls = $Controls/Panel/Layout/SettingsButtons/Clouds
 @onready var instruments = $Instruments
 @onready var weather = $Weather
+@onready var bonfire = $Bonfire
+@onready var bonfire_controls = $Controls/Panel/Layout/SettingsButtons/Bonfire
 var xylophone: Node3D:
 	get:
 		return get_node("Instruments").get_instrument("xylophone")
@@ -282,6 +284,7 @@ func _toggle_preview_pause() -> void:
 	preview_pause.text = "Resume preview" if preview_paused else "Pause preview"
 	$Hail.set_paused(preview_paused)
 	weather.set_paused(preview_paused)
+	bonfire.set_paused(preview_paused)
 	_update_recording_controls()
 
 func _update_recording_controls() -> void:

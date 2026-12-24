@@ -170,7 +170,8 @@ Use **Save as default** in these locations:
   camera position, viewing direction, FOV and movement speed; applied island
   terrain, population and materials; weather preset and transition progress;
   sun heading, elevation, size and glow; Moon position, phase, motion progress
-  and appearance; ocean, mood, instruments, clouds, ripples, music selection,
+  and appearance; bonfire placement, appearance, lighting and audio; ocean,
+  mood, instruments, clouds, ripples, music selection,
   wave response, audio volumes, flight settings and recording configuration.
   Move to your preferred view, apply your scene changes, then click this button.
   It does not move the camera, regenerate terrain or interrupt the current scene.
@@ -192,6 +193,7 @@ Use **Save as default** in these locations:
   Per-instance quiet-tail overrides are included.
   MIDI and spatial launch maps belong to clouds, independently of receivers.
 - **Offline recording options:** recording mode, resolution and frame rate.
+- **Bonfire:** the single fire's placement, appearance, lighting and audio.
 
 Other menus change only their area's saved defaults; saving one after the main
 snapshot overrides just that area on the next launch. No save button imports a
@@ -1164,6 +1166,58 @@ with staggered natural/accidental rows, a uniform horizontal shift is **not**
 a general semitone transposition control. Reliable uniform physical transposition
 would require an evenly spaced chromatic receiver. Keep the cloud aligned with
 the calibrated, stationary instrument to preserve the original song's notes and timing.
+
+### Beach bonfire
+
+Open **Bonfire...**, choose **Place / move on beach...**, then left-click dry,
+fairly level island ground. The island must be visible. **Esc** cancels placement;
+right-mouse camera flight remains available. Invalid placements report an error
+and leave the existing fire unchanged. There is one reusable bonfire, initially
+off. **Remove** hides it and stops its sound; placing it again enables it.
+
+Use the panel to adjust:
+
+- Position X/Y/Z and rotation. **Snap to ground** resnaps the current horizontal
+  position to the generated terrain. Click placement rejects underwater ground
+  and steep slopes; manual coordinates remain available for artistic placement.
+- Overall scale and flame height, flicker, ember amount and smoke amount.
+- Weather-wind influence and variation seed.
+- Fire/light color, light brightness and finite light range.
+- Optional firelight shadows and spatial crackle audio, with independent volume.
+
+The logs use textured wood with procedural end grain, charring and glowing cracks.
+Animated flame billboards, rising embers and smoke run as GPU-instanced effects.
+One flickering local light illuminates nearby scenery and the ocean's wave
+highlights. Shadows affect opaque scenery; the ocean retains its existing
+shadow-disabled water material. This does **not** add recognizable flame-image
+reflections, physically simulated combustion, fluid smoke or indirect/global
+illumination. Wind response is an artistic approximation.
+
+The optional looping crackle is synthesized originally in source, not a downloaded
+recording. It is positional and distance-attenuated. Preview pause freezes the
+visual fire while audio continues, consistent with the rest of the preview.
+Turn sound off in the panel to silence it.
+
+The main **Save as default** includes the fire in the complete startup scene.
+The panel's **Save as default** saves only the bonfire. Scene JSON includes it
+too; earlier compatible scenes without bonfire data load with the fire off.
+Performance takes capture fire configuration changes and an explicit animation
+clock, allowing repeatable visual seeking and offline MP4 rendering. Crackle is
+captured through the normal Master audio recording, including camera attenuation;
+offline replay uses that recording rather than synthesizing duplicate sound.
+Editing is disabled during preview pause and offline replay/rendering.
+
+For lower rendering cost, disable shadows or reduce smoke/embers. Large flames
+and smoke increase transparent overdraw. A controlled 1440x900 Intel GPU fixture
+measured about 1 ms additional GPU time with a shadowed fire; this is not a
+frame-rate guarantee for other hardware or scenes.
+
+The build reuses the existing **ambientCG Wood066, CC0 1.0** maps and stages their
+license with the bonfire textures. See the shared
+[hut material provenance](../../assets/shen/huts/README.md) and
+[CC0 license](../../assets/shen/huts/textures/wood/LICENSE-CC0.txt).
+Geometry, effects and crackle are generated in source; no new asset download is
+required.
 
 ### Procedural island
 
