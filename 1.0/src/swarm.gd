@@ -12,7 +12,7 @@ const DEFAULTS := {
 	"size": 0.4, "brightness": 3.0, "color": [1.0, 0.65, 0.12], "color2": [0.25, 1.0, 0.55],
 	"seed": 7341, "speed": 15.0, "launch": 4.0, "formation": 5.0,
 	"hold": 5.0, "wander": 5.0, "return": 5.0, "loops": 1, "start": "home",
-	"mode": "show", "elapsed": 0.0, "running": false, "anchor": [],
+	"mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "motion_version": 2,
 }
 const RANGES := {
 	"count": [32.0, 1000.0], "width": [2.0, 500.0], "height": [2.0, 200.0],
@@ -23,10 +23,14 @@ const RANGES := {
 }
 const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor"]
 const APPEARANCE := ["profile", "color", "color2", "brightness", "size"]
+const FLIGHT_SPREAD := 0.22
+const STAGGER := 0.08
+const CLOUD_SPEED_SHARE := 0.1
 
 var state: Dictionary = DEFAULTS.duplicate(true)
 var compiled: Dictionary = {}
 var phases := PackedVector3Array()
+var cloud_offsets := PackedVector3Array()
 var homes := PackedVector3Array()
 var wander_start := PackedVector3Array()
 var wander_end := PackedVector3Array()
@@ -59,6 +63,9 @@ static func validate(data: Variant) -> String:
 		return "Invalid swarm enabled/running state."
 	if data.get("profile") not in Profiles.PROFILES or data.get("start") not in ["home", "airborne"] or data.get("mode") not in ["show", "disperse", "return"]:
 		return "Invalid swarm profile, start or transport mode."
+	var motion_version: Variant = data.get("motion_version", 2)
+	if not _number(motion_version, 1.0, 2.0) or float(motion_version) != floorf(float(motion_version)):
+		return "Unsupported swarm motion version."
 	for key in RANGES:
 		if not _number(data.get(key), RANGES[key][0], RANGES[key][1]):
 			return "Invalid swarm " + key
@@ -107,11 +114,11 @@ func configure(values: Dictionary) -> String:
 	if not error.is_empty():
 		return error
 	for key in values:
-		if key not in DEFAULTS or key in TRANSPORT:
+		if key not in DEFAULTS or key in TRANSPORT or key == "motion_version":
 			return "Unknown or transport-only swarm setting: " + key
 	var candidate := state.duplicate(true)
 	candidate.merge(values, true)
-	candidate.merge({"enabled": true, "mode": "show", "elapsed": 0.0, "running": false, "anchor": []}, true)
+	candidate.merge({"enabled": true, "mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "motion_version": 2}, true)
 	return apply_settings(candidate)
 
 
@@ -140,6 +147,8 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 	if not error.is_empty():
 		return error
 	state = data.duplicate(true)
+	# Pre-cloud takes retain their original paths and timing; ordinary old settings upgrade.
+	state.motion_version = int(data.get("motion_version", 1 if replay else 2))
 	replaying = replay
 	if not replay:
 		state.running = false
@@ -161,12 +170,53 @@ func _vector(key: String) -> Vector3:
 	return Vector3(state[key][0], state[key][1], state[key][2])
 
 
-func _stage(kind: String, start: PackedVector3Array, end: PackedVector3Array, seconds: float, word: String = "") -> Dictionary:
+func _centroid(points: PackedVector3Array) -> Vector3:
+	var center := Vector3.ZERO
+	for point in points:
+		center += point / float(points.size())
+	return center
+
+
+func _stage(kind: String, start: PackedVector3Array, end: PackedVector3Array, seconds: float, word: String = "", cloud_from: bool = false, cloud_to: bool = false) -> Dictionary:
+	if state.motion_version == 1:
+		var legacy_distance := 0.0
+		for index in start.size():
+			legacy_distance = maxf(legacy_distance, start[index].distance_to(end[index]))
+		return {"kind": kind, "from": start, "to": end, "duration": maxf(seconds, legacy_distance * 1.875 / float(state.speed)), "word": word}
+	var bounds := _vector("bounds")
+	var radius := bounds[bounds.max_axis_index()] * 0.5
+	var origin := _vector("center") if cloud_from else _centroid(start)
+	var destination := _vector("center") if cloud_to else _centroid(end)
+	var travel := kind in ["launch", "return"]
+	var control1 := Vector3.ZERO
+	var control2 := Vector3.ZERO
 	var distance := 0.0
-	for index in start.size():
-		distance = maxf(distance, start[index].distance_to(end[index]))
-	# Quintic smoothstep's peak derivative is 1.875.
-	return {"kind": kind, "from": start, "to": end, "duration": maxf(seconds, distance * 1.875 / float(state.speed)), "word": word}
+	if travel:
+		var delta := destination - origin
+		var side := delta.cross(Vector3.UP).normalized()
+		if side.length_squared() < 0.000001:
+			side = Vector3.RIGHT
+		var lift := Vector3.UP * minf(Vector2(delta.x, delta.z).length() * 0.18, 25.0)
+		var bend := side * minf(delta.length() * 0.1, 15.0) * sin(phases[0].x)
+		control1 = origin + delta / 3.0 + lift + bend
+		control2 = origin + delta * (2.0 / 3.0) + lift - bend
+		var first := origin.distance_to(control1) + (1.0 - FLIGHT_SPREAD) * radius if cloud_from else 0.0
+		var last := destination.distance_to(control2) + (1.0 - FLIGHT_SPREAD) * radius if cloud_to else 0.0
+		for index in start.size():
+			if not cloud_from:
+				first = maxf(first, start[index].distance_to(control1) + FLIGHT_SPREAD * radius)
+			if not cloud_to:
+				last = maxf(last, end[index].distance_to(control2) + FLIGHT_SPREAD * radius)
+		# A cubic Bezier's derivative stays within three times its longest control edge.
+		distance = 3.0 * maxf(first, maxf(last, control1.distance_to(control2)))
+	else:
+		for index in start.size():
+			var separation := end[index].distance_to(origin) + radius if cloud_from else (start[index].distance_to(destination) + radius if cloud_to else start[index].distance_to(end[index]))
+			distance = maxf(distance, separation)
+	# Quintic easing peaks at 1.875; reserve speed for cloud motion and member staggering.
+	var duration := distance * 1.875 / ((1.0 - 2.0 * STAGGER) * (1.0 - CLOUD_SPEED_SHARE) * float(state.speed))
+	return {"kind": kind, "from": start, "to": end, "duration": maxf(seconds, duration), "word": word,
+		"cloud_from": cloud_from, "cloud_to": cloud_to, "control1": control1, "control2": control2}
 
 
 func _prepare() -> void:
@@ -183,10 +233,16 @@ func _prepare() -> void:
 		var angle := index * 2.39996323
 		var radius := sqrt((float(index) + 0.5) / float(state.count)) * float(state.home_spread)
 		homes.append(_vector("home") + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius))
+	cloud_offsets.clear()
+	var cloud_rng := RandomNumberGenerator.new()
+	cloud_rng.seed = int(state.seed) ^ 0x5EED
+	for index in int(state.count):
+		var offset := Vector3(cloud_rng.randfn(0.0, 0.45), cloud_rng.randfn(0.0, 0.45), cloud_rng.randfn(0.0, 0.45))
+		cloud_offsets.append(offset * (0.78 / sqrt(1.0 + offset.length_squared())))
 	wander_start = _wander_positions(0.0)
 	wander_end = _wander_positions(state.wander)
-	launch_stage = _stage("launch", homes, wander_start, state.launch)
-	return_stage = _stage("return", wander_start, homes, state["return"])
+	launch_stage = _stage("launch", homes, wander_start, state.launch, "", false, true)
+	return_stage = _stage("return", wander_start, homes, state["return"], "", true, false)
 	cycle.clear()
 	cycle_duration = 0.0
 	var orientation := Basis.from_euler(_vector("rotation") * PI / 180.0)
@@ -218,9 +274,9 @@ func _prepare() -> void:
 			used[nearest] = 1
 			assigned.append(targets[nearest])
 		cycle.append({"kind": "wander", "from": wander_start, "to": wander_end, "duration": state.wander, "word": ""})
-		cycle.append(_stage("form", wander_end, assigned, state.formation, word))
+		cycle.append(_stage("form", wander_end, assigned, state.formation, word, true, false))
 		cycle.append({"kind": "hold", "from": assigned, "to": assigned, "duration": state.hold, "word": word})
-		cycle.append(_stage("disperse", assigned, wander_start, state.formation))
+		cycle.append(_stage("disperse", assigned, wander_start, state.formation, "", false, true))
 	for stage in cycle:
 		cycle_duration += float(stage.duration)
 
@@ -228,12 +284,28 @@ func _prepare() -> void:
 func _wander_positions(time: float) -> PackedVector3Array:
 	var result := PackedVector3Array()
 	var extent := _vector("bounds") * 0.5
-	var rate := float(state.speed) * 0.2 / extent.length()
-	for phase in phases:
-		result.append(_vector("center") + Vector3(
-			sin(phase.x + time * rate * 0.7) * extent.x,
-			sin(phase.y + time * rate * 0.87) * extent.y,
-			sin(phase.z + time * rate * 0.61) * extent.z))
+	var center := _vector("center")
+	if state.motion_version == 1:
+		var rate := float(state.speed) * 0.2 / extent.length()
+		for phase in phases:
+			result.append(center + Vector3(sin(phase.x + time * rate * 0.7) * extent.x,
+				sin(phase.y + time * rate * 0.87) * extent.y, sin(phase.z + time * rate * 0.61) * extent.z))
+		return result
+	# These rates keep circulation, breathing and flutter within CLOUD_SPEED_SHARE * speed.
+	var clock := time * float(state.speed) * 0.07 / extent.length()
+	var flow := Basis(Vector3.UP, clock * 0.2) * Basis(Vector3.RIGHT, sin(clock * 0.31) * 0.25)
+	var drift := Vector3(sin(clock * 0.23), sin(clock * 0.31 + 0.8), sin(clock * 0.19 + 1.6)) * 0.05
+	var flutter_size := minf(extent[extent.min_axis_index()] * 0.025, 0.6)
+	var flutter_clock := time * minf(2.0, float(state.speed) * 0.015 / flutter_size)
+	for index in phases.size():
+		var phase := phases[index]
+		var offset := cloud_offsets[index]
+		var angle := clock * (0.45 + 0.2 * phase.y / TAU)
+		var point := Vector3(offset.x * cos(angle) - offset.z * sin(angle), offset.y, offset.x * sin(angle) + offset.z * cos(angle))
+		point.y += sin(clock * 0.8 + phase.z) * 0.04 * (1.0 - offset.length())
+		var puff := 1.0 + 0.06 * sin(clock * 0.7 + phase.x) + 0.02 * sin(clock * 1.1 + phase.z)
+		var flutter := Vector3(sin(flutter_clock + phase.x), sin(flutter_clock * 0.79 + phase.y), sin(flutter_clock * 1.13 + phase.z)) * flutter_size
+		result.append(center + extent * (drift + flow * point * puff) + flutter)
 	return result
 
 
@@ -250,7 +322,7 @@ func phase_at(time: float) -> Dictionary:
 		var anchor := PackedVector3Array()
 		for point in state.anchor:
 			anchor.append(Vector3(point[0], point[1], point[2]))
-		stage = _stage(state.mode, anchor, homes if state.mode == "return" else wander_start, state["return"] if state.mode == "return" else state.formation)
+		stage = _stage(state.mode, anchor, homes if state.mode == "return" else wander_start, state["return"] if state.mode == "return" else state.formation, "", false, state.mode == "disperse")
 		if remaining < float(stage.duration):
 			return _progress(stage, remaining)
 		return {"kind": "complete", "word": "", "progress": 1.0} if state.mode == "return" else {"kind": "free", "word": "", "time": remaining - float(stage.duration), "progress": 0.0}
@@ -285,6 +357,37 @@ func positions_at(time: float) -> PackedVector3Array:
 	var stage := phase_at(time)
 	if stage.kind == "complete":
 		return homes.duplicate()
+	if state.motion_version == 1:
+		return _legacy_positions(time, stage)
+	if stage.kind in ["free", "wander"]:
+		return _wander_positions(time)
+	var result := PackedVector3Array()
+	var travel: bool = stage.kind in ["launch", "return"]
+	var cloud := _wander_positions(time) if stage.kind != "hold" else PackedVector3Array()
+	var center := _vector("center")
+	var start: PackedVector3Array = cloud if stage.get("cloud_from", false) else stage.from
+	var end: PackedVector3Array = cloud if stage.get("cloud_to", false) else stage.to
+	var drift: float = Profiles.PROFILES[state.profile].drift if stage.kind == "hold" else 0.0
+	drift = minf(drift, float(state.speed) / (sqrt(2.0) * (0.9 + PI / float(stage.duration))))
+	for index in int(state.count):
+		var delay := STAGGER * phases[index].x / TAU
+		var settle := STAGGER * phases[index].z / TAU
+		var progress := clampf((float(stage.progress) - delay) / (1.0 - delay - settle), 0.0, 1.0)
+		var weight := _ease(progress)
+		var point := start[index].lerp(end[index], weight)
+		if travel and progress > 0.0 and progress < 1.0:
+			var offset := (cloud[index] - center) * FLIGHT_SPREAD
+			var inverse := 1.0 - weight
+			point = start[index] * inverse * inverse * inverse \
+				+ (stage.control1 + offset) * (3.0 * inverse * inverse * weight) \
+				+ (stage.control2 + offset) * (3.0 * inverse * weight * weight) \
+				+ end[index] * weight * weight * weight
+		point += Vector3(sin(time * 0.7 + phases[index].x), sin(time * 0.9 + phases[index].y), 0.0) * drift * pow(sin(float(stage.progress) * PI), 2.0)
+		result.append(point)
+	return result
+
+
+func _legacy_positions(time: float, stage: Dictionary) -> PackedVector3Array:
 	if stage.kind == "free":
 		return _wander_positions(float(state.wander) * _ease(pingpong(float(stage.time) / float(state.wander), 1.0)))
 	if stage.kind == "wander":

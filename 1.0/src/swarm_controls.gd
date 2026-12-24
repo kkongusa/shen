@@ -87,7 +87,7 @@ func _ready() -> void:
 		actions[pair[0]] = button
 		button.pressed.connect(func(): _place(pair[0]))
 	for key in ["center", "home", "bounds", "rotation"]:
-		var line := _row(layout, {"center": "Word center X/Y/Z (m)", "home": "Home X/Y/Z (m)", "bounds": "Wander width/height/depth (m)", "rotation": "Word pitch/yaw/roll (deg)"}[key])
+		var line := _row(layout, {"center": "Word center X/Y/Z (m)", "home": "Home X/Y/Z (m)", "bounds": "Cloud width/height/depth (m)", "rotation": "Word pitch/yaw/roll (deg)"}[key])
 		var numbers: Array[SpinBox] = []
 		for axis in 3:
 			var number := SpinBox.new()

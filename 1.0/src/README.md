@@ -1194,11 +1194,13 @@ Controls:
   Its aspect ratio is preserved inside the selected maximum dimensions.
   **Face camera now** sets the staged orientation once; the words do not follow
   later camera movement. Viewed side-on, they naturally become less readable.
-- **Home X/Y/Z**, home radius and wander width/height/depth determine the flight
-  region. **Home at camera** copies the current camera location into the form.
+- **Home X/Y/Z**, home radius and cloud width/height/depth determine the flight
+  region. Cloud dimensions describe a soft ellipsoidal envelope, not a box.
+  **Home at camera** copies the current camera location into the form.
   Place the region and routes clear of terrain, water and buildings.
 - Launch, formation/disperse and return times are **minimums**. They grow as
-  necessary to respect maximum travel speed using smooth quintic trajectories.
+  necessary to respect maximum travel speed, including bends, member staggering
+  and motion within the cloud; curved flights can take longer than straight ones.
   Hold and wandering intervals are configurable separately.
 - **Hold / Resume** stop/continue the show clock. **Show preview (%)** scrubs a
   held composition; an indefinitely repeating show's slider covers its first
@@ -1209,6 +1211,14 @@ Controls:
   control appearance. Drones use procedural quadcopter geometry and steady
   lights; fireflies use small bodies, blinking soft sprites and subtle held-word
   drift. Both reuse the same choreography.
+
+Launches and returns follow a shared curved, leader-style route. Members leave
+and arrive at slightly different times, gather into a loose traveling cluster,
+and weave individually rather than stretching into a rectangular fan. At the
+destination they circulate through a centrally concentrated, breathing cloud.
+The cloud keeps evolving between phrases and during indefinite dispersal,
+without flat boundary faces, synchronized reversals or replaying one short path
+backward. Members still settle into precise lettering when forming a phrase.
 
 The original built-in **5x7 dot lettering** supports uppercase A-Z, digits,
 spaces and `- . ! ? : '`. Typed lowercase is converted to uppercase. There can
@@ -1231,6 +1241,9 @@ Takes capture configuration, transport changes and interrupted-flight anchors.
 Positions, profile variation and blinking derive from the saved seed and
 playhead, so backward seeking and offline MP4 rendering do not depend on frame
 rate or a physics simulation. There is no swarm audio in this version.
+Motion is versioned so older recorded takes retain their original choreography
+and timing. Ordinary older scene/default settings adopt the cloud motion when
+loaded; applying a configuration also upgrades an explicitly legacy show.
 
 Rendering uses two GPU-instanced batches (bodies and emissive sprites), with no
 per-member physics bodies, shadows or lights. Glowing flyers do **not** illuminate

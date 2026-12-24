@@ -46,6 +46,17 @@ func gpu_ms() -> float:
 	return total / 8.0
 
 
+func check_speed(swarm: Node, start: float, duration: float, title: String) -> void:
+	var peak := 0.0
+	for fraction in [0.0, 0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.98]:
+		var time: float = start + duration * fraction
+		var before: PackedVector3Array = swarm.positions_at(time)
+		var after: PackedVector3Array = swarm.positions_at(time + 0.001)
+		for index in before.size():
+			peak = maxf(peak, before[index].distance_to(after[index]) / 0.001)
+	check(peak <= float(swarm.state.speed) * 1.01 + 0.005, "%s respects the speed limit (peak %.3f m/s)" % [title, peak])
+
+
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	evidence = args[0] if not args.is_empty() else ""
@@ -62,7 +73,7 @@ func _run() -> void:
 	scene.ocean.get_node("Water").map_size = 128
 	scene.ocean.get_node("Water/WaterSprayEmitter").hide()
 	check(not swarm.visible and swarm.body == null, "disabled swarm allocates no rendering resources")
-	for change in [{"count": 1001}, {"count": 42.5}, {"words": [""]}, {"words": ["lowercase"]}, {"words": ["\u2603"]}, {"profile": "missing"}, {"speed": NAN}, {"bounds": [2, -1, 2]}, {"mode": "return"}]:
+	for change in [{"count": 1001}, {"count": 42.5}, {"words": [""]}, {"words": ["lowercase"]}, {"words": ["\u2603"]}, {"profile": "missing"}, {"speed": NAN}, {"bounds": [2, -1, 2]}, {"mode": "return"}, {"motion_version": 3}, {"motion_version": 1.5}]:
 		var invalid: Dictionary = swarm.DEFAULTS.duplicate(true)
 		invalid.merge(change, true)
 		check(not swarm.validate(invalid).is_empty(), "invalid configuration fails explicitly: " + str(change))
@@ -87,6 +98,33 @@ func _run() -> void:
 	panel.actions.start.pressed.emit()
 	panel.actions.pause.pressed.emit()
 	panel.dialog.hide()
+	var cloud_radius := 0.0
+	var central_members := 0
+	for sample_time in [0.0, 5.0, 50.0, 10000.0]:
+		for point in swarm._wander_positions(sample_time):
+			var normalized: Vector3 = (point - Vector3(0, 55, 0)) / Vector3(40, 10, 12.5)
+			cloud_radius = maxf(cloud_radius, normalized.length())
+			if sample_time == 0.0 and normalized.length() < 0.5:
+				central_members += 1
+	check(cloud_radius <= 1.0, "wandering occupies a soft ellipsoidal cloud, not rectangular corners (radius %.3f)" % cloud_radius)
+	check(central_members > 125, "cloud members gather toward a soft center rather than piling up at boundary faces")
+	var departure: PackedVector3Array = swarm.positions_at(swarm.launch_stage.duration * 0.3)
+	var departure_bend := 0.0
+	for index in departure.size():
+		var straight: Vector3 = swarm.homes[index].lerp(swarm.wander_start[index], swarm._ease(0.3))
+		departure_bend += departure[index].distance_to(straight) / departure.size()
+	check(departure_bend > 0.5, "departures follow curved, varied paths instead of a synchronized straight-line fan")
+	var new_motion: Dictionary = swarm.settings_snapshot()
+	var legacy_motion: Dictionary = new_motion.duplicate(true)
+	legacy_motion.erase("motion_version")
+	check(swarm.apply_settings(legacy_motion, true).is_empty() and swarm.state.motion_version == 1, "unversioned recorded swarms retain original choreography")
+	var legacy_departure: PackedVector3Array = swarm.positions_at(swarm.launch_stage.duration * 0.3)
+	var legacy_drift := 0.0
+	for index in legacy_departure.size():
+		var expected: Vector3 = swarm.homes[index].lerp(swarm.wander_start[index], swarm._ease(0.3))
+		legacy_drift = maxf(legacy_drift, legacy_departure[index].distance_to(expected))
+	check(legacy_drift < 0.000001, "legacy takes preserve their original flight paths and timing")
+	check(swarm.apply_settings(legacy_motion).is_empty() and swarm.state.motion_version == 2, "ordinary unversioned scene settings upgrade to natural cloud motion")
 	var span: float = swarm.preview_span()
 	var hold_time: float = swarm.launch_stage.duration + swarm.state.wander + swarm.cycle[1].duration + 1.0
 	check(swarm.positions_at(0.0) == swarm.homes, "home start places every member at its own launch slot")
@@ -95,6 +133,7 @@ func _run() -> void:
 	for point in formed:
 		check(absf(point.z) < 0.0001 and absf(point.y - 55.0) <= 9.0, "word targets lie in the configured world-space text plane")
 	var boundary: float = swarm.launch_stage.duration
+	check_speed(swarm, 0.0, boundary, "curved staggered launch")
 	for stage in swarm.cycle:
 		var before: PackedVector3Array = swarm.positions_at(boundary - 0.00001)
 		var after: PackedVector3Array = swarm.positions_at(boundary + 0.00001)
@@ -106,7 +145,20 @@ func _run() -> void:
 			after = swarm.positions_at(middle + 0.001)
 			for index in 500:
 				check(before[index].distance_to(after[index]) / 0.001 <= 101.0, "formation trajectories obey the configured speed limit")
+		check_speed(swarm, boundary, stage.duration, stage.kind)
 		boundary += float(stage.duration)
+	check_speed(swarm, boundary, swarm.return_stage.duration, "curved scheduled return")
+	var cycle_end := boundary
+	var last_cloud: PackedVector3Array = swarm.positions_at(cycle_end - 0.00001)
+	var return_cloud: PackedVector3Array = swarm.positions_at(cycle_end + 0.00001)
+	for index in last_cloud.size():
+		check(last_cloud[index].distance_to(return_cloud[index]) < 0.005, "the evolving cloud joins the return route without a jump")
+	var returning: PackedVector3Array = swarm.positions_at(cycle_end + swarm.return_stage.duration * 0.3)
+	var return_bend := 0.0
+	for index in returning.size():
+		var straight: Vector3 = swarm.wander_start[index].lerp(swarm.homes[index], swarm._ease(0.3))
+		return_bend += returning[index].distance_to(straight) / returning.size()
+	check(return_bend > 0.5, "returns use a curved traveling cluster instead of a synchronized straight-line fan")
 	check(swarm.phase_at(span).kind == "complete" and swarm.positions_at(span) == swarm.homes, "finite sequence eventually returns everyone home")
 	var saved: Dictionary = swarm.settings_snapshot()
 	saved.loops = 0
@@ -119,11 +171,20 @@ func _run() -> void:
 	var at_return: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
 	check(swarm.command("return").is_empty(), "interrupt formation with Return home")
 	check(swarm.positions_at(0.0) == at_return, "return starts at actual current positions")
+	check_speed(swarm, 0.0, swarm.phase_at(0.0).duration, "interrupted return")
 	check(swarm.command("pause").is_empty(), "hold an interrupted return")
 	at_return = swarm.positions_at(swarm.state.elapsed)
 	check(swarm.command("disperse").is_empty(), "interrupt return with Disperse")
 	check(swarm.positions_at(0.0) == at_return, "repeated interruption also preserves positions")
 	check(swarm.phase_at(10000.0).kind == "free", "dispersed members keep wandering rather than restarting lettering")
+	var free_start: float = swarm.phase_at(0.0).duration
+	var early_cloud: PackedVector3Array = swarm.positions_at(free_start + swarm.state.wander * 0.3)
+	var later_cloud: PackedVector3Array = swarm.positions_at(free_start + swarm.state.wander * 1.7)
+	var cloud_movement := 0.0
+	for index in early_cloud.size():
+		cloud_movement += early_cloud[index].distance_to(later_cloud[index]) / early_cloud.size()
+	check(cloud_movement > 0.05, "free flight evolves instead of rewinding the same cloud motion")
+	check_speed(swarm, free_start, swarm.state.wander * 10.0, "free cloud flight")
 	check(swarm.command("pause").is_empty(), "hold an interrupted dispersal")
 	var anchored: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
 	scene.general_settings.default_buttons.swarm.pressed.emit()
@@ -154,6 +215,16 @@ func _run() -> void:
 	var fireflies := await image("fireflies-HI")
 	check(red_pixels(fireflies) > 100 and swarm.body.multimesh.mesh is SphereMesh, "firefly profile changes actual geometry and emissive rendering")
 	var original_state: Dictionary = swarm.settings_snapshot()
+	for sample in [["launch-cloud", swarm.launch_stage.duration * 0.4], ["destination-cloud", swarm.launch_stage.duration + swarm.state.wander * 0.5], ["return-cloud", span - swarm.return_stage.duration * 0.5]]:
+		check(swarm.preview(sample[1]).is_empty(), "preview natural " + sample[0])
+		var cloud_frame := await image(sample[0])
+		check(red_pixels(cloud_frame) > 40, "actual " + sample[0] + " renders a visible cluster")
+	check(swarm.apply_settings(original_state).is_empty(), "restore lettering after cloud previews")
+	check(swarm.configure({"count": 128, "bounds": [500.0, 1.0, 1.0], "speed": 1.0}).is_empty(), "configure a slow, extremely elongated cloud")
+	check_speed(swarm, 0.0, swarm.launch_stage.duration, "elongated cloud launch")
+	check_speed(swarm, swarm.launch_stage.duration, swarm.state.wander, "elongated live cloud")
+	check_speed(swarm, swarm.preview_span() - swarm.return_stage.duration, swarm.return_stage.duration, "elongated cloud return")
+	check(swarm.apply_settings(original_state).is_empty(), "restore original show after extreme speed checks")
 	var original_custom: Color = swarm.lights.multimesh.get_instance_custom_data(0)
 	check(swarm.configure({"seed": 9753}).is_empty() and swarm.lights.multimesh.get_instance_custom_data(0) != original_custom, "changing the seed refreshes per-member GPU blink phases")
 	check(swarm.apply_settings(original_state).is_empty() and swarm.lights.multimesh.get_instance_custom_data(0) == original_custom, "restoring a seed restores GPU variation as well as positions")
@@ -190,7 +261,7 @@ func _run() -> void:
 	swarm.set_parameter("enabled", false)
 	var base_ms := await gpu_ms()
 	print("500-member swarm GPU ms at ", root.size, ": baseline ", base_ms, ", with fireflies ", swarm_ms)
-	check(swarm.set_parameter("enabled", true).is_empty() and swarm.command("resume").is_empty(), "resume held formation for actual take capture")
+	check(swarm.set_parameter("enabled", true).is_empty() and swarm.preview(swarm.launch_stage.duration * 0.4).is_empty() and swarm.command("resume").is_empty(), "capture actual curved cloud flight, not just stationary lettering")
 	var take_path := prefix + ".json"
 	check(scene.take_capture.start(take_path, scene).is_empty(), "start actual swarm take")
 	await create_timer(0.2).timeout
@@ -238,6 +309,16 @@ func _run() -> void:
 			if decoded.size() == 2:
 				print("Exported swarm red pixels: visible ", red_pixels(decoded[0]), ", hidden ", red_pixels(decoded[1]))
 				check(red_pixels(decoded[0]) > red_pixels(decoded[1]) + 50, "actual MP4 reproduces visible then hidden swarm")
+		var legacy_performance = preload("res://performance_take.gd").new()
+		legacy_performance.frames = take.data.performance.duplicate(true)
+		for frame in legacy_performance.frames:
+			if frame.has("swarm"):
+				frame.swarm.erase("motion_version")
+		check(legacy_performance.validate(legacy_performance.frames, take.data.duration, scene, take.data.settings).is_empty(), "pre-cloud recorded performance frames remain valid")
+		check(legacy_performance.apply_at(0.15, scene).is_empty() and swarm.state.motion_version == 1, "actual performance replay selects legacy motion for unversioned frames")
+		var legacy_first: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
+		check(legacy_performance.apply_at(0.6, scene).is_empty() and legacy_performance.apply_at(0.15, scene).is_empty() and swarm.positions_at(swarm.state.elapsed) == legacy_first, "legacy performance frames remain deterministic across backward seeks")
+		check(swarm.apply_settings(swarm.settings_snapshot()).is_empty() and swarm.state.motion_version == 1 and swarm.configure({}).is_empty() and swarm.state.motion_version == 2, "applying a configuration upgrades an explicitly legacy show")
 	scene.queue_free()
 	await process_frame
 	if failures == 0:
