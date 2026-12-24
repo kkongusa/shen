@@ -599,13 +599,34 @@ The **Sun positioning (world-fixed)** section in **Performance...** provides:
 - **Reset sun positioning:** restore preset direction, automatic elevation,
   and the default -7/18-degree sunrise range, without restarting the current
   lighting transition or changing held progress.
+- **Sun size:** choose **Earth-realistic** for the Earth's approximate annual
+  0.524-0.542-degree diameter range, or **Artistic** for 0.05-10 degrees.
+  Switching back to Earth-realistic clamps the current diameter to that range.
+- **Angular diameter (deg):** adjust the solar disk with the slider or numeric
+  input. The default is 0.53 degrees. Its angular boundary follows
+  `diameter = 2 * asin(sun radius / distance)` and perspective projection:
+  narrowing camera FOV makes it larger in the frame without changing its angle.
+  The disk sets progressively behind the ocean horizon, rather than disappearing
+  as soon as its center passes the waterline.
+- **Sun glow strength:** independently scale the artistic atmospheric halo from
+  0 to 3; zero removes the halo, not the disk. **Reset to Earth size** restores
+  Earth-realistic mode, 0.53-degree diameter and default glow, without changing
+  sun direction, elevation or the weather transition.
+
+Sun sizing models angular geometry, not a complete atmospheric or area-light
+simulation. Disk resizing preserves direct sunlight intensity and does not widen
+the current water-specular lobe or change shadow softness. The disk is excluded
+from sky-based indirect lighting to avoid counting the direct sun twice; its
+visible surface brightness stays fixed, so a larger disk occupies more bright
+pixels, not more direct illumination. Glow can still affect sky reflections.
+There is no atmospheric refraction, limb darkening or automatic orbital animation.
 
 For a beach-and-hut composition, first find the desired viewpoint, aim briefly
 toward the intended sun location, click **Use camera heading**, and return to
 your framing. Scrub **Sunrise preview** to choose a moment, then hold it or resume
 for a timed shot. Settings export/import and offline takes preserve the
-direction, elevation mode, custom endpoints, and held progress. Direction and
-elevation overrides can also be prepared while weather is Off; they become
+direction, elevation mode, custom endpoints, held progress, sun diameter, sizing
+mode and glow. Direction, elevation and sizing can also be prepared while weather is Off; they become
 visible when weather is enabled. Off still restores the original manual mood
 and sun orientation, retaining the composition for the next weather cue.
 
@@ -624,12 +645,13 @@ Sun composition commands also return an error string (`""` on success):
 `set_sun_direction(200.0)`, `use_camera_heading()`,
 `set_sun_elevation(12.0)`, `set_fixed_elevation(false)`,
 `set_sunrise_range(-5.0, 25.0)`, `preview_sunrise(0.4, 30.0)`,
-`resume_sunrise()`, and `reset_sun_position()`, all on `$Weather`.
+`resume_sunrise()`, `reset_sun_position()`, `set_sun_size_mode("artistic")`,
+`set_sun_diameter(2.0)`, `set_sun_glow(0.5)` and `reset_sun_size()`, all on `$Weather`.
 Preview progress is a fraction from 0 to 1; duration is in seconds.
 Resuming emits `started` again and eventually `finished`; a held preview itself
 does not start a timed operation. Existing version-4 weather recordings without
-sun-positioning or hold fields remain readable without inheriting overrides from
-the current scene.
+sun-positioning, appearance or hold fields remain readable without inheriting
+overrides from the current scene; missing appearance defaults to Earth size.
 
 Choose cues explicitly for a song, or issue these commands from a script.
 There is no automatic Christmas/epic-song classifier, song-cue editor, storm

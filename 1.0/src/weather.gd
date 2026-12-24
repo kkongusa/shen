@@ -19,6 +19,8 @@ const SUN_DEFAULTS := {
 	"sunrise_start": -7.0, "sunrise_end": 18.0,
 }
 const SUN_RANGES := {"direction": [0.0, 360.0], "elevation": [-15.0, 85.0], "sunrise_start": [-15.0, 85.0], "sunrise_end": [-15.0, 85.0]}
+const SUN_APPEARANCE_DEFAULTS := {"mode": "earth", "diameter": 0.53, "glow": 1.0}
+const SUN_DIAMETER_RANGES := {"earth": [0.524, 0.542], "artistic": [0.05, 10.0]}
 
 @onready var app = get_parent()
 @onready var world: WorldEnvironment = $"../Ocean/Environment"
@@ -41,6 +43,7 @@ var paused := false
 var operation_active := false
 var transition_held := false
 var sun_position: Dictionary = SUN_DEFAULTS.duplicate()
+var sun_appearance: Dictionary = SUN_APPEARANCE_DEFAULTS.duplicate()
 var last_usec := 0
 var base_environment: Environment
 var base_rotation := Vector3.ZERO
@@ -163,6 +166,7 @@ func reset() -> void:
 		enabled = false
 		_restore_base()
 	sun_position = SUN_DEFAULTS.duplicate()
+	sun_appearance = SUN_APPEARANCE_DEFAULTS.duplicate()
 	transition_held = false
 	changed.emit()
 
@@ -304,6 +308,59 @@ func set_snow_strength(value: float) -> String:
 	return ""
 
 
+func set_sun_size_mode(mode: String) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if mode not in SUN_DIAMETER_RANGES:
+		return "Choose Earth-realistic or Artistic sun sizing."
+	_advance(Time.get_ticks_usec())
+	sun_appearance.mode = mode
+	var limits: Array = SUN_DIAMETER_RANGES[mode]
+	sun_appearance.diameter = clampf(sun_appearance.diameter, limits[0], limits[1])
+	_apply()
+	changed.emit()
+	return ""
+
+
+func set_sun_diameter(degrees: float) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	var limits: Array = SUN_DIAMETER_RANGES[sun_appearance.mode]
+	if not _number(degrees, limits[0], limits[1]):
+		return "Sun angular diameter must be between %s and %s degrees in %s mode." % [limits[0], limits[1], sun_appearance.mode]
+	_advance(Time.get_ticks_usec())
+	sun_appearance.diameter = degrees
+	_apply()
+	changed.emit()
+	return ""
+
+
+func set_sun_glow(value: float) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not _number(value, 0.0, 3.0):
+		return "Sun glow strength must be between 0 and 3."
+	_advance(Time.get_ticks_usec())
+	sun_appearance.glow = value
+	_apply()
+	changed.emit()
+	return ""
+
+
+func reset_sun_size() -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	_advance(Time.get_ticks_usec())
+	sun_appearance = SUN_APPEARANCE_DEFAULTS.duplicate()
+	_apply()
+	changed.emit()
+	return ""
+
+
 func _capture_base() -> void:
 	if enabled:
 		return
@@ -411,6 +468,8 @@ func _apply() -> void:
 		sky_material.set_shader_parameter(key, _color(look[key]))
 	sky_material.set_shader_parameter("coverage", look.coverage)
 	sky_material.set_shader_parameter("wind_offset", wind_offset)
+	sky_material.set_shader_parameter("sun_angular_diameter", sun_appearance.diameter)
+	sky_material.set_shader_parameter("sun_glow", sun_appearance.glow)
 	if sun_position.direction_enabled:
 		sun.global_rotation_degrees = Vector3(-look.elevation, look.azimuth, 0.0)
 	else:
@@ -495,6 +554,7 @@ func settings_snapshot() -> Dictionary:
 		"snow_strength": snow_strength, "from": from.duplicate(true), "target": target.duplicate(true),
 		"base_sun_rotation": [base_rotation.x, base_rotation.y, base_rotation.z],
 		"sun_position": sun_position.duplicate(), "transition_held": transition_held,
+		"sun_appearance": sun_appearance.duplicate(),
 	}
 
 
@@ -520,6 +580,13 @@ static func validate_settings(data: Variant) -> String:
 				return "Invalid sun positioning " + key
 		if position.sunrise_start >= position.sunrise_end:
 			return "Sunrise end must be higher than start."
+	if data.has("sun_appearance"):
+		var appearance: Variant = data.sun_appearance
+		if not appearance is Dictionary or appearance.get("mode") not in SUN_DIAMETER_RANGES:
+			return "Invalid sun sizing mode."
+		var limits: Array = SUN_DIAMETER_RANGES[appearance.mode]
+		if not _number(appearance.get("diameter"), limits[0], limits[1]) or not _number(appearance.get("glow"), 0.0, 3.0):
+			return "Invalid sun angular diameter or glow."
 	for name in ["from", "target"]:
 		var look: Variant = data.get(name)
 		if not look is Dictionary:
@@ -563,6 +630,7 @@ func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.
 	duration = data.duration
 	transition_held = data.get("transition_held", false)
 	sun_position = data.get("sun_position", SUN_DEFAULTS).duplicate()
+	sun_appearance = data.get("sun_appearance", SUN_APPEARANCE_DEFAULTS).duplicate()
 	elapsed = minf(duration, float(data.elapsed) + (offset if enabled and not transition_held else 0.0))
 	snow_strength = data.snow_strength
 	from = data.from.duplicate(true)

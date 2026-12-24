@@ -377,6 +377,137 @@ func sun_composition(scene: Node, settings_file: RefCounted, settings_path: Stri
 	weather.reset()
 
 
+func sun_sizing(scene: Node, settings_file: RefCounted, settings_path: String) -> void:
+	var weather = scene.weather
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var old_camera := camera.global_transform
+	var old_fov := camera.fov
+	var old_aspect := camera.keep_aspect
+	var old_mode := scene.process_mode
+	check(not weather.set_sun_size_mode("unknown").is_empty(), "invalid sun size mode fails explicitly")
+	check(not weather.set_sun_diameter(2.0).is_empty(), "Earth mode rejects artistic diameters")
+	check(weather.set_sun_size_mode("artistic").is_empty(), "enable artistic sun sizing")
+	for value in [NAN, INF, -1.0, 0.0, 10.001]:
+		check(not weather.set_sun_diameter(value).is_empty(), "invalid angular diameter fails explicitly")
+	check(not weather.set_sun_glow(NAN).is_empty() and not weather.set_sun_glow(3.01).is_empty(), "invalid halo strength fails explicitly")
+	check(weather.set_sun_diameter(2.0).is_empty() and weather.set_sun_glow(0.4).is_empty(), "compose sun size while weather is Off")
+	check(weather.set_preset("clear_day", 0.0).is_empty(), "enable composed sun appearance")
+	check(settings_file.export_settings(scene, settings_path).is_empty(), "export sun angular size and glow")
+	check(weather.reset_sun_size().is_empty() and settings_file.import_settings(scene, settings_path).is_empty(), "restore composed sun appearance")
+	check(weather.sun_appearance == {"mode": "artistic", "diameter": 2.0, "glow": 0.4}, "scene settings preserve disk size, mode and independent glow")
+	var snapshot: Dictionary = weather.settings_snapshot()
+	for field in ["mode", "diameter", "glow"]:
+		var invalid := snapshot.duplicate(true)
+		invalid.sun_appearance[field] = "invalid"
+		check(not weather.validate_settings(invalid).is_empty(), "malformed sun appearance is rejected: " + field)
+	var invalid := snapshot.duplicate(true)
+	invalid.sun_appearance.mode = "earth"
+	check(not weather.validate_settings(invalid).is_empty(), "serialized Earth mode enforces Earth-sized diameter")
+	var legacy := snapshot.duplicate(true)
+	legacy.erase("sun_appearance")
+	check(weather.validate_settings(legacy).is_empty(), "older weather snapshots without appearance remain readable")
+	weather.restore_settings(legacy, true)
+	check(weather.sun_appearance == weather.SUN_APPEARANCE_DEFAULTS, "legacy replay does not inherit the current sun size")
+	check(not weather.set_sun_diameter(0.53).is_empty() and not weather.reset_sun_size().is_empty(), "replay locks sun appearance commands")
+	weather.restore_settings(snapshot)
+	check(weather.set_sun_size_mode("earth").is_empty() and is_equal_approx(weather.sun_appearance.diameter, 0.542), "returning to Earth mode clamps artistic diameter")
+	check(weather.reset_sun_size().is_empty() and weather.sun_appearance == weather.SUN_APPEARANCE_DEFAULTS, "Earth reset restores physical diameter, mode and default glow")
+	check(weather.set_sun_size_mode("artistic").is_empty() and weather.set_sun_glow(0.0).is_empty(), "isolate the solar disk from its halo")
+	check(weather.set_sun_direction(0.0).is_empty() and weather.set_sun_elevation(20.0).is_empty(), "aim sun for angular measurement")
+	scene.process_mode = Node.PROCESS_MODE_DISABLED
+	scene.get_node("Controls").hide()
+	camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	camera.global_position = Vector3(0, 10, 0)
+	camera.look_at(camera.global_position + weather.sun.global_basis.z, Vector3.UP)
+	var baseline: Image
+	var full_disk_pixels := 0
+	for sample in [[0.53, 60.0], [2.0, 60.0], [0.53, 30.0], [10.0, 60.0]]:
+		var energy: float = weather.sun.light_energy
+		check(weather.set_sun_diameter(sample[0]).is_empty(), "set measured angular diameter")
+		check(weather.sun.light_energy == energy, "resizing the disk preserves direct solar intensity")
+		camera.fov = sample[1]
+		weather.weather_environment.fog_enabled = false
+		weather.weather_environment.adjustment_enabled = false
+		for key in ["sky_top", "sky_horizon", "cloud_color"]:
+			weather.sky_material.set_shader_parameter(key, Color.BLACK)
+		weather.sky_material.set_shader_parameter("coverage", 0.0)
+		await ticks(12)
+		await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		var width := 0
+		for x in image.get_width():
+			if image.get_pixel(x, image.get_height() / 2).get_luminance() > 0.5:
+				width += 1
+		var focal := float(image.get_height()) / (2.0 * tan(deg_to_rad(camera.fov) * 0.5))
+		var expected := 2.0 * focal * tan(deg_to_rad(sample[0]) * 0.5)
+		print("Solar disk %.3f deg, FOV %.1f: measured %d px, expected %.2f" % [sample[0], camera.fov, width, expected])
+		check(absf(float(width) - expected) < 2.0, "rendered solar diameter follows perspective angular geometry, including camera zoom")
+		if sample[0] == 0.53 and sample[1] == 60.0:
+			baseline = image
+		if sample[0] == 2.0:
+			full_disk_pixels = _disk_pixels(image, false)
+			check(water_difference(baseline, image).x < 0.001, "disk resizing does not inject duplicate sunlight into ocean sky reflections")
+		await screenshot("weather-sun-diameter-%s-fov-%s" % [sample[0], sample[1]])
+	camera.fov = 60.0
+	check(weather.set_sun_diameter(2.0).is_empty() and weather.set_sun_elevation(0.0).is_empty(), "place the center of a large solar disk on the horizon")
+	weather.weather_environment.fog_enabled = false
+	weather.weather_environment.adjustment_enabled = false
+	for key in ["sky_top", "sky_horizon", "cloud_color"]:
+		weather.sky_material.set_shader_parameter(key, Color.BLACK)
+	weather.sky_material.set_shader_parameter("coverage", 0.0)
+	camera.look_at(camera.global_position + Vector3.FORWARD, Vector3.UP)
+	await ticks(12)
+	await RenderingServer.frame_post_draw
+	var half_disk := root.get_texture().get_image()
+	var visible_pixels := _disk_pixels(half_disk, true)
+	check(float(visible_pixels) / full_disk_pixels > 0.4 and float(visible_pixels) / full_disk_pixels < 0.6, "solar disk sets progressively: half is visible with its center on the waterline")
+	await screenshot("weather-sun-half-set")
+	weather.sun.hide()
+	await ticks(12)
+	await RenderingServer.frame_post_draw
+	var hidden := root.get_texture().get_image()
+	var center := Vector2i(hidden.get_width() / 2, hidden.get_height() / 2)
+	var below_difference := 0.0
+	for y in range(center.y, center.y + 100):
+		for x in range(center.x - 100, center.x + 100):
+			var a := half_disk.get_pixel(x, y)
+			var b := hidden.get_pixel(x, y)
+			below_difference = maxf(below_difference, maxf(absf(a.r - b.r), maxf(absf(a.g - b.g), absf(a.b - b.b))))
+	check(below_difference < 0.02, "solar disk does not leak beneath the ocean horizon: %.4f" % below_difference)
+	var halo_images: Array[Image] = []
+	for strength in [0.0, 2.0]:
+		check(weather.set_sun_elevation(20.0).is_empty() and weather.set_sun_glow(strength).is_empty(), "compose independent halo rendering")
+		weather.weather_environment.fog_enabled = false
+		weather.weather_environment.adjustment_enabled = false
+		for key in ["sky_top", "sky_horizon", "cloud_color"]:
+			weather.sky_material.set_shader_parameter(key, Color.BLACK)
+		weather.sky_material.set_shader_parameter("coverage", 0.0)
+		camera.look_at(camera.global_position + weather.sun.global_basis.z, Vector3.UP)
+		await ticks(12)
+		await RenderingServer.frame_post_draw
+		halo_images.append(root.get_texture().get_image())
+	var halo_position := center + Vector2i(100, 0)
+	check(halo_images[1].get_pixelv(halo_position).r > halo_images[0].get_pixelv(halo_position).r + 0.05, "glow control changes the actual halo outside the disk")
+	scene.process_mode = old_mode
+	scene.get_node("Controls").show()
+	camera.global_transform = old_camera
+	camera.fov = old_fov
+	camera.keep_aspect = old_aspect
+	weather.reset()
+	scene.ocean._physics_process(0.0)
+	await ticks(2)
+
+
+func _disk_pixels(image: Image, above_horizon: bool) -> int:
+	var count := 0
+	var center := Vector2i(image.get_width() / 2, image.get_height() / 2)
+	for y in range(center.y - 100, center.y if above_horizon else center.y + 100):
+		for x in range(center.x - 100, center.x + 100):
+			if image.get_pixel(x, y).get_luminance() > 0.5:
+				count += 1
+	return count
+
+
 func _run() -> void:
 	var scene = load("res://waves1.tscn").instantiate()
 	scene.use_preferences = false
@@ -500,6 +631,7 @@ func _run() -> void:
 	weather.reset()
 	check(not weather.enabled and finishes.size() == 3 and not finishes[2][1], "scene restoration cancels an outstanding scripted transition")
 	await sun_composition(scene, settings_file, settings_path)
+	await sun_sizing(scene, settings_file, settings_path)
 	var panel = scene.performance_controls
 	panel.pressed.emit()
 	await ticks(3)
@@ -530,9 +662,25 @@ func _run() -> void:
 	await screenshot("weather-sun-controls")
 	await click(panel.actions.sun_resume)
 	check(weather.operation_active and not weather.transition_held, "native Resume continues the scrubbed sunrise")
+	panel.sun_size_mode.select(1)
+	panel.sun_size_mode.item_selected.emit(1)
+	line = panel.numbers.sun_diameter.get_line_edit()
+	line.grab_focus()
+	await ticks(1)
+	line.text = "2.5"
+	await click(panel.actions.sun_preview)
+	check(is_equal_approx(weather.sun_appearance.diameter, 2.5), "native sun diameter commits typed artistic size")
+	panel.sun_sliders.sun_glow.value = 0.4
+	check(is_equal_approx(weather.sun_appearance.glow, 0.4) and is_equal_approx(weather.sun_appearance.diameter, 2.5), "glow slider changes halo independently from disk size")
+	panel.sun_size_mode.select(0)
+	panel.sun_size_mode.item_selected.emit(0)
+	check(is_equal_approx(weather.sun_appearance.diameter, 0.542) and is_equal_approx(panel.sun_sliders.sun_diameter.max_value, 0.542), "Earth mode updates shared slider limits and clamps the actual diameter")
+	await click(panel.actions.sun_size_reset)
+	check(weather.sun_appearance == weather.SUN_APPEARANCE_DEFAULTS, "native Earth reset restores sun appearance defaults")
 	scene._toggle_preview_pause()
 	panel._refresh()
 	check(not panel.numbers.sun_direction.editable and not panel.sun_sliders.sun_progress.editable and panel.actions.sun_camera.disabled and not weather.set_sun_direction(0.0).is_empty(), "sun controls and script commands obey preview pause")
+	check(panel.sun_size_mode.disabled and not panel.numbers.sun_diameter.editable and not panel.sun_sliders.sun_glow.editable and panel.actions.sun_size_reset.disabled and not weather.set_sun_glow(0.0).is_empty(), "sun size and halo controls obey preview pause")
 	scene._toggle_preview_pause()
 	panel.dialog.hide()
 	check(weather.disable().is_empty(), "reset before recording")
@@ -544,6 +692,7 @@ func _run() -> void:
 	check(weather.set_preset("winter_snow", 0.0).is_empty(), "record snowfall cue")
 	await create_timer(0.25).timeout
 	check(weather.set_snow_strength(0.45).is_empty(), "record a snow-density cue")
+	check(weather.set_sun_size_mode("artistic").is_empty() and weather.set_sun_diameter(2.0).is_empty() and weather.set_sun_glow(0.3).is_empty(), "record sun appearance cues")
 	await ticks(3)
 	check(weather.set_preset("sunrise", 1.0).is_empty(), "record sunrise cue")
 	await create_timer(1.2).timeout
@@ -582,6 +731,7 @@ func _run() -> void:
 		check(weather.clock == state[0] and water.parameters[0].displacement_scale == wave, "replay ignores wall-clock weather and does not rescale recorded wave samples")
 		check(take.apply_at(take.data.duration, scene).is_empty() and not weather.enabled, "recorded Off restores the base scene")
 		check(take.apply_at(track[sunrise_index].time + 0.25, scene).is_empty() and weather.current_look().elevation > -5.0 and weather.current_look().elevation < 25.0 and is_equal_approx(weather.sun_heading(), 137.0), "recorded sunrise reconstructs composed direction and endpoints at arbitrary export time")
+		check(weather.sun_appearance == {"mode": "artistic", "diameter": 2.0, "glow": 0.3} and is_equal_approx(weather.sky_material.get_shader_parameter("sun_angular_diameter"), 2.0), "offline seeks reproduce recorded disk size and halo in the actual shader")
 		check(held_index > sunrise_index, "recorded timeline retains held sunrise composition")
 		if held_index >= 0:
 			check(take.apply_at(track[held_index].time + 0.02, scene).is_empty(), "seek into held sunrise")
