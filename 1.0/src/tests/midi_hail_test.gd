@@ -659,6 +659,9 @@ func test_physical_receivers(scene: Node) -> void:
 	if not contacts.is_empty() and not splashes.is_empty():
 		check(splashes[0].distance_to(Vector2(contacts[0].x, contacts[0].z)) < 0.01, "the ripple is created at the actual water contact, not at a scheduled note position")
 	check(water.sample != null and not water.voices.is_empty() and scene.get_node("Ripples").enabled and score.ring_end >= 0 and score.clock >= score.ring_end + 0.2 - score.step, "water collision produces splash audio and enables ripples; custom ending waits for its own splash tail")
+	check(water.sample.resource_path == "res://water_samples/stone-water-02-soft.wav" and not water.sample.stereo and water.sample.mix_rate == 48000, "physical water impacts use the imported mono stone-in-water recording")
+	var splash_peak: float = linear_to_db(AudioTail.peak_after(water.sample, 0.0))
+	check(absf(splash_peak + 18.0) < 0.1 and water.sample.get_length() > 1.95 and water.sample.get_length() < 2.04, "the imported splash retains its natural tail and quiet -18 dBFS peak instead of being normalized back up")
 	check(has_audio(water_capture), "a real water collision produces non-silent splash audio")
 	AudioServer.remove_bus_effect(water_bus, 1)
 	await RenderingServer.frame_post_draw
@@ -685,6 +688,40 @@ func test_physical_receivers(scene: Node) -> void:
 	check(instrument.set_enabled(true).is_empty(), "restore the mallet receiver after the physical experiments")
 	instrument.global_transform = original
 	check(score.set_target("xylophone").is_empty() and score.place_above_target().is_empty() and score.set_playback_options(false, false, 0, 0).is_empty(), "restore the mallet reference and ordinary timing after physical receiver tests")
+
+
+func test_water_mix(scene: Node) -> void:
+	var hail = scene.get_node("Hail")
+	var water = scene.get_node("WaterReceiver")
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var pose := camera.global_transform
+	hail.clear()
+	camera.global_position = Vector3(70, water.global_position.y + 8, 40)
+	camera.look_at(Vector3(70, water.global_position.y, 30))
+	var bus := AudioServer.get_bus_index(water.audio_bus)
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 6.0
+	AudioServer.add_bus_effect(bus, capture)
+	var contacts: Array = []
+	var on_contact := func(_stone, receiver, _note):
+		if receiver == water:
+			contacts.append(receiver)
+	hail.collided.connect(on_contact)
+	var locations: Array[Vector3] = []
+	for index in 32:
+		locations.append(Vector3(70 + (index % 8 - 3.5) * 0.8, water.global_position.y + 4, 30 + (index / 8 - 1.5) * 0.8))
+	check(hail.drop(locations).is_empty(), "drop a full splash-voice bank onto real water")
+	await ticks(210)
+	var peak := 0.0
+	for frame in capture.get_buffer(capture.get_frames_available()):
+		peak = maxf(peak, maxf(absf(frame.x), absf(frame.y)))
+	check(contacts.size() == 32, "all overlapping stones produce actual water contacts")
+	check(peak > 0.0001 and peak < 0.95 and capture.get_discarded_frames() == 0, "32 overlapping sampled splashes remain audible without clipping the water bus")
+	print("32-splash post-limiter peak: %.2f dBFS" % linear_to_db(peak))
+	hail.collided.disconnect(on_contact)
+	AudioServer.remove_bus_effect(bus, 1)
+	hail.clear()
+	camera.global_transform = pose
 
 
 func test_concurrent_clouds(scene: Node) -> void:
@@ -954,6 +991,7 @@ func _run() -> void:
 	check(score.path.is_empty() and controls.midi_play.disabled and scene.status.text.contains("not found"), "invalid selection clears the old score and displays an actionable error")
 	await test_cloud_translation(scene)
 	await test_physical_receivers(scene)
+	await test_water_mix(scene)
 	await test_concurrent_clouds(scene)
 	AudioServer.remove_bus_effect(bus, 1)
 	scene.queue_free()

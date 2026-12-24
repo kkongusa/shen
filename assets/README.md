@@ -92,3 +92,11 @@ recorded dynamics and pitch-mapped stereo samples. The pack documentation covers
 the research/selection tradeoff, actual recorded ranges, pitch extensions,
 provenance, license and reproducible download. The build verifies and stages
 only this mallet subset; it does not download the full VCSL library.
+
+## Nox_Sound water impacts
+
+[`nox-sound/stone-water/`](./nox-sound/stone-water/) contains two CC0 recordings
+of stones hitting water and a quieter, -18 dBFS peak-normalized derivative of
+take 02 used by Shen's water impacts. The source WAVs are decoded from public
+high-quality MP3 previews, not the original lossless downloads. Source previews,
+license, checksums, processing instructions and research notes are included.

@@ -79,6 +79,8 @@ func flight(scene: Node, action: String) -> float:
 	check(receiver.set_enabled(true).is_empty(), "enable the physical timing receiver")
 	receiver.move_receiver(Vector3(60, 8, 0))
 	motion.surface_y = 14.0 if action == "rise" else 8.0
+	var playing_offset: float = receiver.launch_points()[60].y - receiver.global_position.y
+	motion.clearance = motion.surface_y + playing_offset
 	motion.state = "stopped" if action == "rise" else "surface"
 	receiver.refresh_hail_collisions()
 	var contacts: Array[float] = []

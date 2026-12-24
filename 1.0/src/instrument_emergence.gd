@@ -5,7 +5,7 @@ signal finished(action: String, completed: bool, message: String)
 
 const STATES := ["unmanaged", "submerged", "rising", "lowering", "surface", "stopped"]
 const RANGES := {
-	"duration": [0.2, 60.0], "clearance": [0.5, 30.0], "submerged_margin": [0.5, 10.0],
+	"duration": [0.2, 60.0], "motion_duration": [0.2, 60.0], "clearance": [0.5, 30.0], "submerged_margin": [0.5, 10.0],
 	"droplet_amount": [0.0, 200.0],
 	"surface_y": [-1000000.0, 1000000.0], "from_y": [-1000000.0, 1000000.0],
 	"to_y": [-1000000.0, 1000000.0], "elapsed": [0.0, 60.0],
@@ -18,6 +18,7 @@ const DROPLETS := 96
 
 var state := "unmanaged"
 var duration := 4.0
+var motion_duration := 4.0
 var clearance := 4.0
 var submerged_margin := 1.0
 var droplet_amount := 100.0
@@ -52,6 +53,14 @@ func is_playable() -> bool:
 
 func accepts_hail() -> bool:
 	return state != "submerged"
+
+
+func is_at_surface_target() -> bool:
+	return state == "surface" and is_equal_approx(receiver.global_position.y, _surface_height())
+
+
+func is_at_submerged_target() -> bool:
+	return state == "submerged" and is_equal_approx(receiver.global_position.y, _submerged_height())
 
 
 func _guard() -> String:
@@ -174,7 +183,7 @@ func _surface_height() -> float:
 	var lowest := INF
 	for point in receiver.launch_points().values():
 		lowest = minf(lowest, point.y - receiver.global_position.y)
-	return maxf(surface_y, app.get_node("Ocean/Water").global_position.y + clearance - lowest)
+	return app.get_node("Ocean/Water").global_position.y + clearance - lowest
 
 
 func _submerged_height() -> float:
@@ -186,8 +195,6 @@ func prepare_submerged() -> String:
 	if not error.is_empty():
 		return error
 	_measure()
-	if state == "unmanaged" or state == "surface":
-		surface_y = receiver.global_position.y
 	surface_y = _surface_height()
 	receiver.global_position.y = _submerged_height()
 	state = "submerged"
@@ -215,18 +222,16 @@ func _start(action: String, seconds: float) -> String:
 	if not (is_finite(chosen) and chosen >= 0.2 and chosen <= 60.0):
 		return "Emergence duration must be between 0.2 and 60 seconds."
 	_measure()
-	if state == "unmanaged":
-		surface_y = receiver.global_position.y
-		if action == "rising":
-			error = prepare_submerged()
-			if not error.is_empty():
-				return error
-	elif state == "surface" and action == "rising":
-		return "The instrument has already emerged."
-	elif state == "submerged" and action == "lowering":
-		return "The instrument is already submerged."
+	if action == "rising" and is_at_surface_target():
+		return "The instrument is already at its configured surface clearance."
+	if action == "lowering" and is_at_submerged_target():
+		return "The instrument is already at its configured submerged depth."
+	if state == "unmanaged" and action == "rising":
+		error = prepare_submerged()
+		if not error.is_empty():
+			return error
 	surface_y = _surface_height()
-	duration = chosen
+	motion_duration = chosen
 	from_y = receiver.global_position.y
 	to_y = surface_y if action == "rising" else _submerged_height()
 	elapsed = 0.0
@@ -270,8 +275,8 @@ func _physics_process(delta: float) -> void:
 		return
 	effects_time = fmod(effects_time + delta, 86400.0)
 	if is_active():
-		elapsed = minf(elapsed + delta, duration)
-		var weight := elapsed / duration
+		elapsed = minf(elapsed + delta, motion_duration)
+		var weight := elapsed / motion_duration
 		receiver.global_position.y = lerpf(from_y, to_y, weight * weight * (3.0 - 2.0 * weight))
 		_update_waterline()
 		var crossing := not waterline_lengths.is_empty()
@@ -286,7 +291,7 @@ func _physics_process(delta: float) -> void:
 				cancel("Emergence water effects failed: " + error)
 				app.status.text = "Emergence water effects failed: " + error
 				return
-		if elapsed >= duration:
+		if elapsed >= motion_duration:
 			var action := state
 			operation_active = false
 			state = "surface" if action == "rising" else "submerged"
@@ -367,7 +372,7 @@ func _update_effects() -> void:
 
 
 func settings_snapshot() -> Dictionary:
-	return {"state": state, "duration": duration, "clearance": clearance,
+	return {"state": state, "duration": duration, "motion_duration": motion_duration, "clearance": clearance,
 		"submerged_margin": submerged_margin, "droplet_amount": droplet_amount, "surface_y": surface_y,
 		"from_y": from_y, "to_y": to_y, "elapsed": elapsed,
 		"effects_time": effects_time, "activity": activity}
@@ -376,18 +381,19 @@ func settings_snapshot() -> Dictionary:
 static func validate_settings(data: Variant) -> String:
 	if not data is Dictionary or data.get("state") not in STATES:
 		return "Invalid ocean emergence state."
+	var defaults := {"droplet_amount": 100.0, "motion_duration": data.get("duration")}
 	for key in RANGES:
-		var value: Variant = data.get(key, 100.0 if key == "droplet_amount" else null)
+		var value: Variant = data.get(key, defaults.get(key))
 		if not (value is float or value is int) or not is_finite(float(value)) or value < RANGES[key][0] or value > RANGES[key][1]:
 			return "Invalid ocean emergence " + key
-	if data.state in ["rising", "lowering"] and data.elapsed > data.duration:
+	if data.state in ["rising", "lowering"] and data.elapsed > data.get("motion_duration", data.duration):
 		return "Invalid ocean emergence progress."
 	return ""
 
 
 func restore_settings(data: Dictionary, replay: bool) -> void:
 	cancel("Ocean emergence replaced by saved settings.")
-	var defaults := {"state": "unmanaged", "duration": 4.0, "clearance": 4.0,
+	var defaults := {"state": "unmanaged", "duration": 4.0, "motion_duration": data.get("duration", 4.0), "clearance": 4.0,
 		"submerged_margin": 1.0, "droplet_amount": 100.0, "surface_y": 0.0, "from_y": 0.0, "to_y": 0.0,
 		"elapsed": 0.0, "effects_time": 0.0, "activity": 0.0}
 	for key in defaults:

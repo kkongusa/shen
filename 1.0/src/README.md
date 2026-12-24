@@ -476,18 +476,23 @@ actual live mix; export does not rerun collisions or synthesize notes again.
 Select an enabled mallet or drum in **Instruments...** and use its **Ocean
 emergence** controls:
 
-- **Prepare submerged:** retain the configured surface pose and move the entire
-  model below mean sea level. This is setup, not an animated lowering.
-- **Rise:** smoothly raise it to its surface pose. On a previously unmanaged
-  instrument, this first prepares it below water automatically.
-- **Lower:** smoothly return beneath the water, including during MIDI loops.
+- **Prepare submerged:** move the entire model below mean sea level. This is
+  setup, not an animated lowering; the next Rise uses the configured clearance.
+- **Rise / apply clearance:** smoothly move to the configured surface clearance.
+  On a previously unmanaged instrument, this first prepares it below water.
+  It also adjusts an already surfaced instrument, upward or downward.
+- **Lower / apply depth:** smoothly move beneath the water, including during MIDI
+  loops. It also reapplies a changed margin to an already submerged instrument.
 - **Cancel motion:** stop at the current pose and report cancellation. A
   partially emerged instrument can still receive physical hail at its held pose.
-- **Rise / lower duration:** 0.2-60 seconds, default 4.
-- **Surface clearance:** minimum playing-point height above **mean** water,
-  0.5-30 m, default 4. Existing higher surface poses are retained.
+- **Rise / lower duration:** 0.2-60 seconds, default 4. A script's one-off
+  duration override does not change this saved default.
+- **Surface clearance:** exact lowest playing-point height above **mean** water,
+  0.5-30 m, default 4. Increasing and decreasing it both take effect on the next
+  Rise. This replaces the earlier minimum-height behavior that retained a higher
+  previous pose.
 - **Submerged margin:** 0.5-10 m, default 1, measured from the highest part of
-  the model, not its origin.
+  conservative model bounds (including 0.3 m safety padding), not its origin.
 - **Water droplets (%, 0 = off):** per-instance spray density, adjustable during
   motion. 0% disables droplets, 100% retains the original capacity (up to 96 droplets),
   and 200% doubles it. This does not change ocean ripples, animation timing or
@@ -504,6 +509,14 @@ Effects enable ripples when needed, without
 clearing existing waves. This is a controlled vertical platform animation,
 not buoyancy, fluid displacement or GPU-wave collision. Increase clearance
 for rougher wave presets; individual wave crests are not tracked or bounded.
+
+Editing a setting alone does not move an instrument. Press **Rise / apply
+clearance**, **Lower / apply depth** or **Prepare submerged** to apply the
+corresponding target. Typed numeric edits are committed before these actions
+and on focus loss; another instrument's completion will not erase an edit
+in progress. Targets and timing are fixed for an accepted command, while water
+droplet amount remains adjustable during motion. Reapplying an unchanged target
+reports that the instrument is already there.
 
 The UI and future animation scripting use the same per-instance controller,
 [instrument_emergence.gd](instrument_emergence.gd), reached by persistent ID:
@@ -526,6 +539,8 @@ Public commands are `prepare_submerged() -> String`, `rise(seconds = -1) ->
 String`, `lower(seconds = -1) -> String`, and `cancel(reason = "...") -> void`.
 Omitting the duration uses the instance setting. Empty command results mean
 accepted; errors are explicit and produce no completion event.
+`duration` is the saved default; `motion_duration` records the accepted command's
+timing. Older scenes/takes without `motion_duration` use their original duration.
 Each accepted rise/lower emits `started(action)` and exactly one
 `finished(action, completed, message)`, including cancellation. Actions are
 `"rising"` / `"lowering"`. `is_active()`, `is_playable()`, `accepts_hail()` and `state` permit
@@ -804,9 +819,15 @@ instrument ocean emergence. Melting remains future work.
 #### Water and physical performance limits
 
 Water is a real hail collider at the ocean's **flat mean sea level**, not the
-GPU-displaced animated wave surface. A first water contact plays an original,
-locally synthesized splash and injects a ripple at that physical location.
-The drum sound is also synthesized locally; neither requires downloaded samples.
+GPU-displaced animated wave surface. A first water contact plays a sampled
+stone-in-water splash and injects a ripple at that physical location.
+The CC0 Nox_Sound take 02 recording is peak-normalized to **-18 dBFS**,
+approximately **16 dB quieter** than the audition copy, with 20 ms of near-silent
+lead-in removed. Its natural tail, velocity scaling, spatial attenuation and
+water-bus limiter remain intact. The build stages the prepared sample and
+license from the shared [water-impact pack](../../assets/nox-sound/stone-water/README.md);
+no audio tools or downloads are needed at build or playback time.
+The drum sound is still synthesized locally.
 Water hits automatically enable connected ripple tiles at their actual impact
 positions. Distant simultaneous splashes coexist without recentering or clearing
 older waves, subject to the active-tile GPU budget described above. This is not wave-following

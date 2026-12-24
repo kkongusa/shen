@@ -8,6 +8,7 @@ const MenuWindow = preload("res://menu_window.gd")
 @onready var instruments = app.get_node("Instruments")
 
 var selected_id := "xylophone"
+var displayed_id := ""
 var instrument: Node3D:
 	get:
 		return instruments.get_instrument(selected_id)
@@ -131,6 +132,10 @@ func _ready() -> void:
 		input.step = 1.0 if key == "droplet_amount" else 0.1
 		if key == "droplet_amount":
 			input.tooltip_text = "0%: off; 100%: original amount; 200%: twice as many. Does not change water ripples."
+		elif key == "clearance":
+			input.tooltip_text = "Exact lowest playing-point height above mean water. Press Rise to apply, even when already surfaced."
+		elif key == "submerged_margin":
+			input.tooltip_text = "Depth below mean water using conservative model bounds. Press Lower or Prepare submerged to apply."
 		input.custom_minimum_size.x = 130
 		row.add_child(input)
 		emergence_inputs[key] = input
@@ -138,7 +143,7 @@ func _ready() -> void:
 	var emergence_actions := HBoxContainer.new()
 	layout.add_child(emergence_actions)
 	for action in ["prepare_submerged", "rise", "lower", "cancel"]:
-		var title: String = {"prepare_submerged": "Prepare submerged", "rise": "Rise", "lower": "Lower", "cancel": "Cancel motion"}[action]
+		var title: String = {"prepare_submerged": "Prepare submerged", "rise": "Rise / apply clearance", "lower": "Lower / apply depth", "cancel": "Cancel motion"}[action]
 		emergence_buttons[action] = _button(emergence_actions, title, func(): _emergence(action))
 	emergence_status = Label.new()
 	emergence_status.text = "Controlled vertical motion, not buoyancy. Increase clearance for rough seas."
@@ -219,6 +224,8 @@ func _ready() -> void:
 	play_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	play_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	play_hint.text = "Left-click any instrument to drop hail. Ctrl+U restores/hides controls."
+	for input in [height, quiet_threshold, quiet_hold] + position_inputs + emergence_inputs.values():
+		input.get_line_edit().focus_exited.connect(input.apply)
 	call_deferred("_attach_play_hint")
 	pressed.connect(func(): update_controls(); MenuWindow.open(dialog, Vector2i(700, 740)))
 	instruments.changed.connect(update_controls)
@@ -237,6 +244,9 @@ func _attach_play_hint() -> void:
 
 
 func select_instance(id: String) -> void:
+	var focused := dialog.gui_get_focus_owner()
+	if focused != null:
+		focused.release_focus()
 	selected_id = id
 	last_hit.text = "No impacts yet."
 	update_controls()
@@ -329,6 +339,9 @@ func _drop(indices: Array[int]) -> void:
 
 
 func _emergence(action: String) -> void:
+	for input in emergence_inputs.values():
+		if input.get_line_edit().has_focus():
+			input.apply()
 	if action == "cancel":
 		instrument.emergence.cancel()
 		app.status.text = "Ocean emergence cancelled."
@@ -344,6 +357,14 @@ func _process(_delta: float) -> void:
 		if instrument.emergence.is_active():
 			for axis in 3:
 				position_inputs[axis].set_value_no_signal(instrument.global_position[axis])
+
+
+func _set_number(input: SpinBox, value: float) -> void:
+	if displayed_id != selected_id or not input.get_line_edit().has_focus():
+		input.set_value_no_signal(value)
+		if displayed_id != selected_id:
+			# Godot's deferred focus-exit parser must not reapply the previous instance's text.
+			input.get_line_edit().text = str(input.value)
 
 
 func update_controls() -> void:
@@ -364,7 +385,8 @@ func update_controls() -> void:
 	create_button.disabled = instruments.objects.size() >= instruments.MAX_INSTRUMENTS
 	delete_button.disabled = not exists
 	label_input.editable = exists
-	label_input.text = instrument.instrument_label if exists else ""
+	if displayed_id != selected_id or not label_input.has_focus():
+		label_input.text = instrument.instrument_label if exists else ""
 	enabled.disabled = not exists
 	enabled.set_pressed_no_signal(exists and instrument.enabled)
 	tail_override.disabled = not exists
@@ -372,8 +394,8 @@ func update_controls() -> void:
 	quiet_threshold.editable = exists and instrument.quiet_tail_override
 	quiet_hold.editable = quiet_threshold.editable
 	if exists:
-		quiet_threshold.set_value_no_signal(instrument.quiet_threshold_db)
-		quiet_hold.set_value_no_signal(instrument.quiet_hold_seconds)
+		_set_number(quiet_threshold, instrument.quiet_threshold_db)
+		_set_number(quiet_hold, instrument.quiet_hold_seconds)
 	show_labels.disabled = not mallet
 	sound.disabled = not mallet
 	if mallet:
@@ -395,21 +417,19 @@ func update_controls() -> void:
 	for key in emergence_inputs:
 		emergence_inputs[key].editable = exists and (not moving or key == "droplet_amount") and not app.get_node("OfflineExport").active
 		if exists:
-			emergence_inputs[key].set_value_no_signal(instrument.emergence.get(key))
+			_set_number(emergence_inputs[key], instrument.emergence.get(key))
 	for action in emergence_buttons:
 		emergence_buttons[action].disabled = not available or app.preview_paused or (not moving if action == "cancel" else moving) or app.get_node("OfflineExport").active
-	if exists:
-		emergence_buttons.rise.disabled = emergence_buttons.rise.disabled or instrument.emergence.state == "surface"
-		emergence_buttons.lower.disabled = emergence_buttons.lower.disabled or instrument.emergence.state == "submerged"
 	for axis in 3:
 		position_inputs[axis].editable = exists and not moving
-		position_inputs[axis].set_value_no_signal(instrument.global_position[axis] if exists else 0.0)
+		_set_number(position_inputs[axis], instrument.global_position[axis] if exists else 0.0)
 	height.editable = exists
 	volume.editable = exists
 	if exists:
-		height.set_value_no_signal(instrument.drop_height)
+		_set_number(height, instrument.drop_height)
 		volume.set_value_no_signal(instrument.volume)
 	play_hint.visible = instruments.any_enabled()
+	displayed_id = selected_id
 
 
 func _unhandled_input(event: InputEvent) -> void:

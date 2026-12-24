@@ -26,6 +26,130 @@ func screenshot(name: String) -> void:
 		check(root.get_texture().get_image().save_png(args[0].path_join(name + ".png")) == OK, "capture emergence visual evidence")
 
 
+func finish_motion(motion: Node) -> void:
+	for index in 180:
+		if not motion.is_active():
+			return
+		await ticks(1)
+	check(false, "parameter test motion finishes within its deadline")
+
+
+func playing_height(receiver: Node3D) -> float:
+	var lowest := INF
+	for point in receiver.launch_points().values():
+		lowest = minf(lowest, point.y)
+	return lowest
+
+
+func click_emergence(button: Button) -> void:
+	var window := button.get_window()
+	window.grab_focus()
+	window.find_children("*", "ScrollContainer", true, false)[0].ensure_control_visible(button)
+	await ticks(2)
+	var position := button.get_global_rect().get_center() + Vector2(window.position)
+	var move := InputEventMouseMotion.new()
+	move.position = position
+	move.global_position = position
+	root.push_input(move, true)
+	for pressed in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = pressed
+		event.position = position
+		event.global_position = position
+		root.push_input(event, true)
+	await ticks(1)
+
+
+func parameter_controls(scene: Node) -> void:
+	var manager = scene.get_node("Instruments")
+	var editor = scene.xylophone_controls
+	var receivers: Array = [manager.get_instrument("xylophone"), manager.get_instrument("drum")]
+	for receiver in receivers:
+		check(receiver.set_enabled(true).is_empty(), "enable parameter-test receiver")
+		receiver.emergence.droplet_amount = 0
+		receiver.emergence.duration = 0.2
+	for index in receivers.size():
+		var receiver = receivers[index]
+		var other = receivers[1 - index]
+		var motion = receiver.emergence
+		receiver.move_receiver(Vector3(index * 60, 6, 0))
+		motion.clearance = 4
+		check(motion.rise(0.2).is_empty(), "apply exact clearance from a higher initial pose")
+		await finish_motion(motion)
+		check(absf(playing_height(receiver) - 4.0) < 0.001, "clearance is an exact playing-point target, not a remembered minimum")
+		for clearance in [10.0, 2.0]:
+			check(motion.lower(0.2).is_empty(), "lower before changing clearance")
+			await finish_motion(motion)
+			motion.clearance = clearance
+			check(motion.rise(0.2).is_empty(), "rise to a changed clearance")
+			await finish_motion(motion)
+			check(absf(playing_height(receiver) - clearance) < 0.001, "clearance increases and decreases without ratcheting")
+		editor.select_instance(receiver.instrument_id)
+		editor.pressed.emit()
+		await ticks(2)
+		var field: SpinBox = editor.emergence_inputs.clearance
+		var line := field.get_line_edit()
+		editor.dialog.grab_focus()
+		line.grab_focus()
+		await ticks(1)
+		line.text = "7.5"
+		await click_emergence(editor.emergence_buttons.rise)
+		check(motion.is_active() and motion.clearance == 7.5, "a real click commits typed clearance before adjusting an already surfaced instrument")
+		await finish_motion(motion)
+		check(absf(playing_height(receiver) - 7.5) < 0.001, "surface reapplication reaches the typed target")
+		other.move_receiver(Vector3((1 - index) * 60, 6, 0))
+		other.emergence.droplet_amount = 0
+		check(other.emergence.rise(0.2).is_empty(), "start an independent instrument while editing")
+		line.grab_focus()
+		await ticks(1)
+		line.text = "5.5"
+		await finish_motion(other.emergence)
+		check(line.text == "5.5" and line.has_focus() and motion.clearance == 7.5, "another instance's completion preserves pending typed input without prematurely applying it")
+		await click_emergence(editor.emergence_buttons.rise)
+		await finish_motion(motion)
+		check(absf(playing_height(receiver) - 5.5) < 0.001, "preserved typed input applies on the next explicit action")
+		check(motion.lower(0.2).is_empty(), "submerge before editing its depth")
+		await finish_motion(motion)
+		editor.emergence_inputs.submerged_margin.value = 3.0
+		motion.duration = 0.2
+		editor.update_controls()
+		await click_emergence(editor.emergence_buttons.lower)
+		check(motion.is_active(), "Lower reapplies a changed margin while already submerged")
+		await finish_motion(motion)
+		check(absf(receiver.global_position.y + motion._offset_bounds().end.y + 3.0) < 0.001, "the submerged margin changes the conservative model depth")
+		motion.duration = 7
+		check(motion.rise(0.2).is_empty(), "start a one-off fast rise")
+		check(motion.duration == 7 and motion.motion_duration == 0.2 and motion.settings_snapshot().duration == 7, "an operation duration override never overwrites the saved default")
+		await finish_motion(motion)
+		check(motion.lower().is_empty() and motion.motion_duration == 7, "the next command without an override uses the retained default")
+		motion.cancel()
+		var legacy: Dictionary = motion.settings_snapshot()
+		legacy.erase("motion_duration")
+		check(motion.validate_settings(legacy).is_empty(), "older saved emergence settings remain valid without a separate operation duration")
+		motion.restore_settings(legacy, false)
+		check(motion.motion_duration == 7, "older settings infer operation timing from their original duration")
+		motion.duration = 0.2
+		check(motion.rise(1.0).is_empty(), "start an override longer than the configured duration")
+		await ticks(20)
+		var progress: Dictionary = motion.settings_snapshot()
+		check(progress.elapsed > progress.duration and motion.validate_settings(progress).is_empty(), "saved progress validates against operation timing, not the shorter default")
+		motion.restore_settings(progress, true)
+		check(motion.motion_duration == 1.0 and motion.elapsed == progress.elapsed and motion.duration == 0.2, "replay restores both timing fields and in-progress position metadata")
+		motion.restore_settings({}, false)
+		editor.update_controls()
+		line.grab_focus()
+		await ticks(1)
+		line.text = "6.5"
+		var other_clearance: float = other.emergence.clearance
+		editor.select_instance(other.instrument_id)
+		await ticks(1)
+		check(motion.clearance == 6.5 and other.emergence.clearance == other_clearance, "switching instances commits pending input only to its original instrument")
+		motion.restore_settings({}, false)
+		editor.dialog.hide()
+	editor.select_instance(receivers[0].instrument_id)
+
+
 func _run() -> void:
 	var scene = load("res://waves1.tscn").instantiate()
 	scene.use_preferences = false
@@ -36,6 +160,7 @@ func _run() -> void:
 	scene.ocean.get_node("Water/WaterSprayEmitter").visible = false
 	scene.ambient_volume_slider.value = 0.0
 	await ticks(60)
+	await parameter_controls(scene)
 	var manager = scene.get_node("Instruments")
 	var mallet = manager.get_instrument("xylophone")
 	var drum = manager.get_instrument("drum")
@@ -96,7 +221,7 @@ func _run() -> void:
 	check(first_result[0] == "rising" and first_result[1] and pad_motion.is_active(), "a per-instance await completes without waiting for another instrument")
 	var second_result: Array = await pad_motion.finished
 	check(second_result[1] and terminal.size() == 1, "each accepted animation completes exactly once")
-	check(mallet.global_position.y == motion.to_y and drum.global_position.y == pad_motion.to_y and mallet.bars[0].collision_layer != 0 and drum.body.collision_layer != 0, "both instrument types retain collision surfaces after reaching the surface")
+	check(is_equal_approx(mallet.global_position.y, motion.to_y) and is_equal_approx(drum.global_position.y, pad_motion.to_y) and mallet.bars[0].collision_layer != 0 and drum.body.collision_layer != 0, "both instrument types retain collision surfaces after reaching the surface")
 	check(not pad_motion.droplets.visible and pad_motion.droplets.multimesh.visible_instance_count == 0, "zero droplet amount keeps spray hidden while motion and ripple effects still complete")
 	var lowest := INF
 	for point in mallet.launch_points().values():

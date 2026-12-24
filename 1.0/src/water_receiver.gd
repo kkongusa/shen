@@ -1,6 +1,6 @@
 extends "res://impact_receiver.gd"
 
-const ImpactSounds = preload("res://impact_sounds.gd")
+const SPLASH = preload("res://water_samples/stone-water-02-soft.wav")
 const FIRST_NOTE := 0
 const LAST_NOTE := 127
 
@@ -41,7 +41,7 @@ func hail_placement(clearance: float) -> Vector3:
 
 func receive_hail(_body: Node, stone: RigidBody3D, speed: float, velocity: int) -> int:
 	if sample == null:
-		sample = ImpactSounds.synthesize(true)
+		sample = SPLASH
 		build_audio("ShenSplash", 32)
 	play_impact({"stream": sample}, stone.global_position, stone, speed, velocity)
 	var position := Vector2(stone.global_position.x, stone.global_position.z)
