@@ -1,0 +1,230 @@
+extends Button
+
+const Swarm = preload("res://swarm.gd")
+const MenuWindow = preload("res://menu_window.gd")
+const LABELS := {
+	"count": "Members", "size": "Member scale", "brightness": "Glow brightness",
+	"width": "Maximum word width (m)", "height": "Maximum word height (m)",
+	"home_spread": "Home radius (m)", "speed": "Maximum travel speed (m/s)",
+	"launch": "Minimum launch time (s)", "formation": "Minimum formation/disperse (s)",
+	"hold": "Word hold time (s)", "wander": "Wandering interval (s)",
+	"return": "Minimum return time (s)", "loops": "Sequence repeats (0 = forever)", "seed": "Variation seed",
+}
+
+@onready var app = get_node("../../../../..")
+@onready var swarm = app.get_node("Swarm")
+var dialog: AcceptDialog
+var fields: Dictionary = {}
+var vectors: Dictionary = {}
+var colors: Array[ColorPickerButton] = []
+var actions: Dictionary = {}
+var profile: OptionButton
+var start_mode: OptionButton
+var words: TextEdit
+var progress: HSlider
+var message: Label
+var activity: Label
+var refreshing := false
+var dragging := false
+
+
+func _ready() -> void:
+	dialog = AcceptDialog.new()
+	dialog.title = "Swarm show"
+	dialog.ok_button_text = "Close"
+	add_child(dialog)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(620, 560)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dialog.add_child(scroll)
+	var layout := VBoxContainer.new()
+	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(layout)
+	var note := Label.new()
+	note.text = "Edit below, then Apply configuration. Start runs the show.\nOne phrase per line: A-Z, 0-9, spaces and - . ! ? : '\nTiming grows when necessary to respect maximum travel speed."
+	layout.add_child(note)
+	var row := HFlowContainer.new()
+	layout.add_child(row)
+	for pair in [
+		["apply", "Apply configuration"], ["start", "Start / restart"], ["resume", "Resume"],
+		["pause", "Hold"], ["disperse", "Disperse"], ["return", "Return home"], ["hide", "Hide"],
+	]:
+		var button := Button.new()
+		button.text = pair[1]
+		row.add_child(button)
+		actions[pair[0]] = button
+		button.pressed.connect(func(): _action(pair[0]))
+	activity = Label.new()
+	layout.add_child(activity)
+	progress = HSlider.new()
+	progress.max_value = 100.0
+	progress.step = 0.1
+	_row(layout, "Show preview (%)").add_child(progress)
+	progress.custom_minimum_size.x = 280
+	progress.value_changed.connect(func(value):
+		if not refreshing:
+			_report(swarm.preview(swarm.preview_span() * value / 100.0))
+	)
+	progress.drag_started.connect(func(): dragging = true)
+	progress.drag_ended.connect(func(_changed): dragging = false)
+	profile = OptionButton.new()
+	for item in Swarm.Profiles.PROFILES.values():
+		profile.add_item(item.name)
+	_row(layout, "Member profile").add_child(profile)
+	start_mode = OptionButton.new()
+	start_mode.add_item("Leave home")
+	start_mode.add_item("Already airborne")
+	_row(layout, "Starting arrangement").add_child(start_mode)
+	words = TextEdit.new()
+	words.custom_minimum_size = Vector2(550, 95)
+	layout.add_child(words)
+	row = HFlowContainer.new()
+	layout.add_child(row)
+	for pair in [["ahead", "Put show ahead"], ["face", "Face camera now"], ["home", "Home at camera"]]:
+		var button := Button.new()
+		button.text = pair[1]
+		row.add_child(button)
+		actions[pair[0]] = button
+		button.pressed.connect(func(): _place(pair[0]))
+	for key in ["center", "home", "bounds", "rotation"]:
+		var line := _row(layout, {"center": "Word center X/Y/Z (m)", "home": "Home X/Y/Z (m)", "bounds": "Wander width/height/depth (m)", "rotation": "Word pitch/yaw/roll (deg)"}[key])
+		var numbers: Array[SpinBox] = []
+		for axis in 3:
+			var number := SpinBox.new()
+			number.min_value = 1.0 if key == "bounds" else (-180.0 if key == "rotation" else -100000.0)
+			number.max_value = 500.0 if key == "bounds" else (180.0 if key == "rotation" else 100000.0)
+			number.step = 0.1
+			number.custom_minimum_size.x = 95
+			line.add_child(number)
+			numbers.append(number)
+		vectors[key] = numbers
+	for key in LABELS:
+		var number := SpinBox.new()
+		number.min_value = Swarm.RANGES[key][0]
+		number.max_value = Swarm.RANGES[key][1]
+		number.step = 1.0 if key in ["count", "loops", "seed"] else 0.05
+		number.custom_minimum_size.x = 150
+		_row(layout, LABELS[key]).add_child(number)
+		fields[key] = number
+	for title in ["Primary glow color", "Secondary glow color"]:
+		var picker := ColorPickerButton.new()
+		picker.edit_alpha = false
+		picker.custom_minimum_size = Vector2(150, 28)
+		_row(layout, title).add_child(picker)
+		colors.append(picker)
+	message = Label.new()
+	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	message.custom_minimum_size.x = 580
+	layout.add_child(message)
+	pressed.connect(func(): _load(); MenuWindow.open(dialog))
+
+
+func _row(parent: Node, title: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var label := Label.new()
+	label.text = title
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	return row
+
+
+func _locked() -> bool:
+	return app.preview_paused or app.offline_export.active or swarm.replaying
+
+
+func _load() -> void:
+	for key in fields:
+		fields[key].value = swarm.state[key]
+	for key in vectors:
+		for axis in 3:
+			vectors[key][axis].value = swarm.state[key][axis]
+	profile.select(Swarm.Profiles.PROFILES.keys().find(swarm.state.profile))
+	start_mode.select(0 if swarm.state.start == "home" else 1)
+	words.text = "\n".join(swarm.state.words)
+	for index in 2:
+		var values: Array = swarm.state["color" if index == 0 else "color2"]
+		colors[index].color = Color(values[0], values[1], values[2])
+	_refresh()
+
+
+func _process(_delta: float) -> void:
+	if dialog.visible:
+		_refresh()
+
+
+func _refresh() -> void:
+	refreshing = true
+	var locked := _locked()
+	for field in fields.values():
+		field.editable = not locked
+	for group in vectors.values():
+		for number in group:
+			number.editable = not locked
+	for button in actions.values():
+		button.disabled = locked
+	for picker in colors:
+		picker.disabled = locked
+	profile.disabled = locked
+	start_mode.disabled = locked
+	words.editable = not locked
+	progress.editable = not locked
+	var phase: Dictionary = swarm.phase_at(swarm.state.elapsed)
+	activity.text = "%s %s | %.1f s | %s" % [phase.kind.capitalize(), phase.word, swarm.state.elapsed, "Running" if swarm.state.running else "Held"]
+	if not dragging and swarm.state.mode == "show":
+		progress.set_value_no_signal(100.0 * float(swarm.state.elapsed) / swarm.preview_span())
+	refreshing = false
+
+
+func _report(error: String) -> void:
+	message.text = error
+	if not error.is_empty():
+		app.status.text = "Swarm: " + error
+	_refresh()
+
+
+func _action(action: String) -> void:
+	if action == "apply":
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus is LineEdit and focus.get_parent() is SpinBox:
+			focus.get_parent().apply()
+		var data := {}
+		for key in fields:
+			data[key] = fields[key].value
+		for key in vectors:
+			data[key] = [vectors[key][0].value, vectors[key][1].value, vectors[key][2].value]
+		var phrases := []
+		for phrase in words.text.split("\n"):
+			if not phrase.strip_edges().is_empty():
+				phrases.append(phrase.strip_edges().to_upper())
+		data.words = phrases
+		data.profile = Swarm.Profiles.PROFILES.keys()[profile.selected]
+		data.start = "home" if start_mode.selected == 0 else "airborne"
+		for index in 2:
+			var tint := colors[index].color
+			data["color" if index == 0 else "color2"] = [tint.r, tint.g, tint.b]
+		_report(swarm.configure(data))
+	elif action == "hide":
+		_report(swarm.set_parameter("enabled", false))
+	else:
+		_report(swarm.command(action))
+
+
+func _place(action: String) -> void:
+	var camera: Camera3D = app.ocean.get_node("Camera")
+	if action in ["ahead", "home"]:
+		var point := camera.global_position if action == "home" else camera.global_position - camera.global_basis.z * 140.0
+		if action == "ahead":
+			point.y = maxf(point.y, app.ocean.get_node("Water").global_position.y + 25.0)
+		var key := "home" if action == "home" else "center"
+		for axis in 3:
+			vectors[key][axis].value = point[axis]
+	if action in ["face", "ahead"]:
+		var center := Vector3(vectors.center[0].value, vectors.center[1].value, vectors.center[2].value)
+		var direction := center - camera.global_position
+		if direction.length_squared() < 0.000001 or direction.normalized().cross(Vector3.UP).length_squared() < 0.000001:
+			_report("Choose a show center away from the camera and its vertical axis.")
+			return
+		var angles := Basis.looking_at(direction, Vector3.UP).get_euler() * 180.0 / PI
+		for axis in 3:
+			vectors.rotation[axis].value = angles[axis]

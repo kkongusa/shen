@@ -4,6 +4,7 @@ const Instruments = preload("res://instruments.gd")
 const Hail = preload("res://hail_system.gd")
 const Settings = preload("res://settings_file.gd")
 const Bonfire = preload("res://bonfire.gd")
+const Swarm = preload("res://swarm.gd")
 
 var frames: Array = []
 var last_instruments: Array = []
@@ -19,6 +20,9 @@ var last_time := -1.0
 var last_bonfire: Dictionary = {}
 var bonfire_anchor: Dictionary = {}
 var bonfire_time := 0.0
+var last_swarm: Dictionary = {}
+var swarm_anchor: Dictionary = {}
+var swarm_time := 0.0
 
 
 func capture(time: float, scene: Node) -> void:
@@ -31,6 +35,12 @@ func capture(time: float, scene: Node) -> void:
 	if frames.is_empty() or configuration != last_bonfire:
 		frame.bonfire = fire
 		last_bonfire = configuration
+	var swarm: Dictionary = scene.swarm.settings_snapshot()
+	var swarm_configuration := swarm.duplicate(true)
+	swarm_configuration.erase("elapsed")
+	if frames.is_empty() or swarm_configuration != last_swarm:
+		frame.swarm = swarm
+		last_swarm = swarm_configuration
 	var instruments: Array = scene.get_node("Instruments").settings_snapshot()
 	var clouds: Array = scene.get_node("Clouds").configurations.duplicate(true)
 	for cloud in clouds:
@@ -72,6 +82,12 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 			if not data[0].has("bonfire"):
 				return "Missing initial bonfire performance state."
 			var error := Bonfire.validate(frame.bonfire)
+			if not error.is_empty():
+				return error
+		if frame.has("swarm"):
+			if not data[0].has("swarm"):
+				return "Missing initial swarm performance state."
+			var error := Swarm.validate(frame.swarm)
 			if not error.is_empty():
 				return error
 		if frame.has("instruments"):
@@ -175,6 +191,12 @@ func apply_at(time: float, scene: Node) -> String:
 				return error
 			bonfire_anchor = frame.bonfire
 			bonfire_time = frame.time
+		if frame.has("swarm"):
+			var error: String = scene.swarm.apply_settings(frame.swarm, true)
+			if not error.is_empty():
+				return error
+			swarm_anchor = frame.swarm
+			swarm_time = frame.time
 		if frame.has("instruments"):
 			var error: String = scene.get_node("Instruments").apply_settings(frame.instruments)
 			if not error.is_empty():
@@ -186,6 +208,8 @@ func apply_at(time: float, scene: Node) -> String:
 	cursor = target
 	if not bonfire_anchor.is_empty():
 		scene.bonfire.state.clock = minf(1000000000.0, float(bonfire_anchor.clock) + maxf(0.0, time - bonfire_time))
+	if not swarm_anchor.is_empty():
+		scene.swarm.state.elapsed = minf(1000000000.0, float(swarm_anchor.elapsed) + (maxf(0.0, time - swarm_time) if swarm_anchor.running else 0.0))
 	var a: Dictionary = frames[target]
 	var b: Dictionary = frames[mini(target + 1, frames.size() - 1)]
 	var weight := 0.0 if a == b else clampf((time - float(a.time)) / (float(b.time) - float(a.time)), 0.0, 1.0)

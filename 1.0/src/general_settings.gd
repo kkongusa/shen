@@ -291,6 +291,7 @@ func install_default_buttons() -> void:
 		"recording": app.offline_options,
 		"island_assets": app.island_controls.asset_gallery,
 		"bonfire": app.bonfire_controls.dialog,
+		"swarm": app.swarm_controls.dialog,
 	}
 	for scope in windows:
 		var window: AcceptDialog = windows[scope]

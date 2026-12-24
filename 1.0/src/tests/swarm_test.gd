@@ -1,0 +1,250 @@
+extends SceneTree
+
+var failures := 0
+var evidence := ""
+
+
+func check(condition: bool, message: String) -> void:
+	if not condition:
+		failures += 1
+		printerr("FAIL: " + message)
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func image(title: String) -> Image:
+	for index in 5:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var frame := root.get_texture().get_image()
+	if not evidence.is_empty():
+		check(frame.save_png(evidence.path_join("swarm-" + title + ".png")) == OK, "save swarm evidence")
+	return frame
+
+
+func red_pixels(frame: Image, region := Rect2i()) -> int:
+	if not region.has_area():
+		region = Rect2i(Vector2i.ZERO, frame.get_size())
+	var count := 0
+	for y in range(region.position.y, region.end.y):
+		for x in range(region.position.x, region.end.x):
+			var color := frame.get_pixel(x, y)
+			if color.r > 0.15 and color.r > color.g * 1.5 and color.r > color.b * 1.5:
+				count += 1
+	return count
+
+
+func gpu_ms() -> float:
+	var total := 0.0
+	for index in 16:
+		await process_frame
+		await RenderingServer.frame_post_draw
+		if index >= 8:
+			total += RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid())
+	return total / 8.0
+
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	evidence = args[0] if not args.is_empty() else ""
+	var prefix := ProjectSettings.globalize_path("user://swarm-test-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
+	scene.preferences_path = prefix + ".cfg"
+	root.add_child(scene)
+	await process_frame
+	var swarm = scene.swarm
+	var panel = scene.swarm_controls
+	scene.island_controls.enabled.button_pressed = false
+	scene.ambient_volume_slider.value = 0.0
+	scene.ocean.get_node("Water").map_size = 128
+	scene.ocean.get_node("Water/WaterSprayEmitter").hide()
+	check(not swarm.visible and swarm.body == null, "disabled swarm allocates no rendering resources")
+	for change in [{"count": 1001}, {"count": 42.5}, {"words": [""]}, {"words": ["lowercase"]}, {"words": ["\u2603"]}, {"profile": "missing"}, {"speed": NAN}, {"bounds": [2, -1, 2]}, {"mode": "return"}]:
+		var invalid: Dictionary = swarm.DEFAULTS.duplicate(true)
+		invalid.merge(change, true)
+		check(not swarm.validate(invalid).is_empty(), "invalid configuration fails explicitly: " + str(change))
+	check(swarm.configure({
+		"words": ["HI", "JOY"], "count": 500, "profile": "drone",
+		"center": [0.0, 55.0, 0.0], "home": [0.0, 4.0, 0.0],
+		"bounds": [80.0, 20.0, 25.0], "width": 65.0, "height": 18.0,
+		"speed": 100.0, "launch": 0.25, "formation": 0.25, "hold": 4.0,
+		"wander": 0.5, "return": 0.25, "color": [1.0, 0.02, 0.01], "color2": [1.0, 0.02, 0.01],
+	}).is_empty(), "configure a real two-word show")
+	panel.pressed.emit()
+	panel.words.text = "hi\nJOY"
+	panel.actions.apply.pressed.emit()
+	check(swarm.state.words == ["HI", "JOY"], "native Apply normalizes typed words and applies the show")
+	panel.actions.start.pressed.emit()
+	check(swarm.state.running and swarm.state.elapsed == 0.0, "native Start runs the configured show")
+	panel.actions.pause.pressed.emit()
+	check(not swarm.state.running, "native Hold stops the show clock")
+	panel.actions.hide.pressed.emit()
+	panel.actions.pause.pressed.emit()
+	check(not swarm.visible and not swarm.state.enabled, "Hold never unhides a hidden swarm")
+	panel.actions.start.pressed.emit()
+	panel.actions.pause.pressed.emit()
+	panel.dialog.hide()
+	var span: float = swarm.preview_span()
+	var hold_time: float = swarm.launch_stage.duration + swarm.state.wander + swarm.cycle[1].duration + 1.0
+	check(swarm.positions_at(0.0) == swarm.homes, "home start places every member at its own launch slot")
+	check(swarm.preview(hold_time).is_empty() and swarm.phase_at(hold_time).word == "HI", "preview actual word formation")
+	var formed: PackedVector3Array = swarm.positions_at(hold_time)
+	for point in formed:
+		check(absf(point.z) < 0.0001 and absf(point.y - 55.0) <= 9.0, "word targets lie in the configured world-space text plane")
+	var boundary: float = swarm.launch_stage.duration
+	for stage in swarm.cycle:
+		var before: PackedVector3Array = swarm.positions_at(boundary - 0.00001)
+		var after: PackedVector3Array = swarm.positions_at(boundary + 0.00001)
+		for index in 500:
+			check(before[index].distance_to(after[index]) < 0.005, "stage transitions never teleport members")
+		if stage.kind in ["form", "disperse"]:
+			var middle: float = boundary + float(stage.duration) * 0.5
+			before = swarm.positions_at(middle)
+			after = swarm.positions_at(middle + 0.001)
+			for index in 500:
+				check(before[index].distance_to(after[index]) / 0.001 <= 101.0, "formation trajectories obey the configured speed limit")
+		boundary += float(stage.duration)
+	check(swarm.phase_at(span).kind == "complete" and swarm.positions_at(span) == swarm.homes, "finite sequence eventually returns everyone home")
+	var saved: Dictionary = swarm.settings_snapshot()
+	saved.loops = 0
+	check(swarm.apply_settings(saved).is_empty() and swarm.phase_at(span * 20.0).kind != "complete", "zero repeats loops until Return home")
+	saved.loops = 1
+	saved.start = "airborne"
+	check(swarm.apply_settings(saved).is_empty() and swarm.positions_at(0.0) == swarm.wander_start, "airborne start skips launch without stacking members")
+	saved.start = "home"
+	check(swarm.apply_settings(saved).is_empty() and swarm.preview(hold_time).is_empty(), "restore held show")
+	var at_return: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
+	check(swarm.command("return").is_empty(), "interrupt formation with Return home")
+	check(swarm.positions_at(0.0) == at_return, "return starts at actual current positions")
+	check(swarm.command("pause").is_empty(), "hold an interrupted return")
+	at_return = swarm.positions_at(swarm.state.elapsed)
+	check(swarm.command("disperse").is_empty(), "interrupt return with Disperse")
+	check(swarm.positions_at(0.0) == at_return, "repeated interruption also preserves positions")
+	check(swarm.phase_at(10000.0).kind == "free", "dispersed members keep wandering rather than restarting lettering")
+	check(swarm.command("pause").is_empty(), "hold an interrupted dispersal")
+	var anchored: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
+	scene.general_settings.default_buttons.swarm.pressed.emit()
+	var anchored_defaults: Dictionary = scene.general_settings.preferences.load_preferences(scene.preferences_path)
+	var anchor_error: String = swarm.apply_settings(anchored_defaults.menus.swarm)
+	var restored_anchors: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
+	var anchor_drift := 0.0
+	for index in anchored.size():
+		anchor_drift = maxf(anchor_drift, anchored[index].distance_to(restored_anchors[index]))
+	check(anchor_error.is_empty() and anchor_drift < 0.000001, "independent defaults restore interrupted-flight anchors within one micrometer (maximum drift: %.12f m; %s)" % [anchor_drift, anchor_error])
+	check(swarm.preview(hold_time).is_empty(), "scrub back into the show")
+	scene._toggle_preview_pause()
+	var held: float = swarm.state.elapsed
+	await create_timer(0.08).timeout
+	check(swarm.state.elapsed == held and not swarm.command("start").is_empty(), "preview pause freezes the swarm and guards transport")
+	scene._toggle_preview_pause()
+	check(scene.weather.set_preset("moonlit_night", 0.0).is_empty() and scene.weather.moon.set_enabled(false).is_empty(), "isolate nighttime swarm")
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	camera.global_position = Vector3(0, 55, 140)
+	camera.look_at(Vector3(0, 55, 0), Vector3.UP)
+	camera.fov = 50.0
+	scene.get_node("Controls").hide()
+	var drone := await image("drones-HI")
+	check(red_pixels(drone) > 200, "actual instanced drone lights render visibly")
+	var center := Vector2i(root.size / 2)
+	check(red_pixels(drone, Rect2i(center + Vector2i(-3, -45), Vector2i(6, 90))) < 5, "rendered lettering retains the dark space between H and I")
+	check(swarm.set_parameter("profile", "firefly").is_empty(), "replace drones with fireflies without replacing choreography")
+	var fireflies := await image("fireflies-HI")
+	check(red_pixels(fireflies) > 100 and swarm.body.multimesh.mesh is SphereMesh, "firefly profile changes actual geometry and emissive rendering")
+	var original_state: Dictionary = swarm.settings_snapshot()
+	var original_custom: Color = swarm.lights.multimesh.get_instance_custom_data(0)
+	check(swarm.configure({"seed": 9753}).is_empty() and swarm.lights.multimesh.get_instance_custom_data(0) != original_custom, "changing the seed refreshes per-member GPU blink phases")
+	check(swarm.apply_settings(original_state).is_empty() and swarm.lights.multimesh.get_instance_custom_data(0) == original_custom, "restoring a seed restores GPU variation as well as positions")
+	panel.pressed.emit()
+	await image("controls")
+	check(panel.dialog.visible and scene.general_settings.default_buttons.has("swarm"), "native Swarm panel and independent save action are wired")
+	panel.dialog.hide()
+	scene.general_settings.default_buttons.swarm.pressed.emit()
+	var preferences: Dictionary = scene.general_settings.preferences.load_preferences(scene.preferences_path)
+	check(preferences.menus.has("swarm") and preferences.menus.swarm.words == ["HI", "JOY"], "independent menu saves applied show configuration")
+	check(swarm.command("resume").is_empty(), "save an actively running show as the startup composition")
+	scene.general_settings.default_buttons.main.pressed.emit()
+	preferences = scene.general_settings.preferences.load_preferences(scene.preferences_path)
+	var restore_positions: PackedVector3Array = swarm.positions_at(preferences.menus.scene.swarm.elapsed)
+	scene.queue_free()
+	await process_frame
+	scene = load("res://waves1.tscn").instantiate()
+	scene.preferences_path = prefix + ".cfg"
+	root.add_child(scene)
+	await process_frame
+	swarm = scene.swarm
+	panel = scene.swarm_controls
+	check(swarm.state.enabled and not swarm.state.running and swarm.state.profile == "firefly" and swarm.state.words == ["HI", "JOY"], "main defaults restore the held composition without restarting the show")
+	check(swarm.positions_at(swarm.state.elapsed) == restore_positions, "restart exactly restores every deterministic member position")
+	var settings = scene.SettingsFile.new()
+	var legacy: Dictionary = settings._snapshot(scene)
+	legacy.erase("swarm")
+	var current: Dictionary = swarm.settings_snapshot()
+	check(settings._apply(scene, legacy, {}, {}).is_empty() and not swarm.state.enabled, "older compatible scenes without swarm data switch it off")
+	check(swarm.apply_settings(current).is_empty(), "restore current composition")
+	scene.get_node("Controls").hide()
+	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
+	var swarm_ms := await gpu_ms()
+	swarm.set_parameter("enabled", false)
+	var base_ms := await gpu_ms()
+	print("500-member swarm GPU ms at ", root.size, ": baseline ", base_ms, ", with fireflies ", swarm_ms)
+	check(swarm.set_parameter("enabled", true).is_empty() and swarm.command("resume").is_empty(), "resume held formation for actual take capture")
+	var take_path := prefix + ".json"
+	check(scene.take_capture.start(take_path, scene).is_empty(), "start actual swarm take")
+	await create_timer(0.2).timeout
+	check(swarm.set_parameter("profile", "drone").is_empty(), "record a member-profile change without restarting choreography")
+	await create_timer(0.2).timeout
+	check(swarm.set_parameter("enabled", false).is_empty(), "record hiding the swarm")
+	await create_timer(0.35).timeout
+	scene.take_capture.stop()
+	var take = preload("res://take_file.gd").new()
+	var error: String = take.load_take(take_path, scene)
+	check(error.is_empty(), "load swarm take: " + error)
+	var outputs: Array[String] = []
+	if error.is_empty():
+		check(take.apply_at(0.15, scene).is_empty() and swarm.state.enabled, "seek to visible swarm")
+		var first: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
+		check(take.apply_at(0.3, scene).is_empty() and swarm.state.profile == "drone" and swarm.body.multimesh.mesh is ArrayMesh, "recorded profile changes reconstruct actual drone geometry")
+		check(take.apply_at(0.6, scene).is_empty() and not swarm.state.enabled, "seek to hidden swarm")
+		check(take.apply_at(0.15, scene).is_empty() and swarm.positions_at(swarm.state.elapsed) == first, "backward seeking reproduces exact member positions")
+		var output := prefix + ".mp4"
+		outputs.append(output)
+		var status := [""]
+		scene.offline_export.status_changed.connect(func(text): status[0] = text)
+		error = scene.offline_export.start(take_path, output, 640, 360, 30, scene)
+		check(error.is_empty(), "start actual swarm MP4: " + error)
+		if error.is_empty():
+			root.disable_3d = true
+			var deadline := Time.get_ticks_msec() + 150000
+			while scene.offline_export.active and Time.get_ticks_msec() < deadline:
+				await process_frame
+			root.disable_3d = false
+			check(not scene.offline_export.active and status[0].begins_with("Saved "), "swarm export completes: " + status[0])
+			var decoded: Array[Image] = []
+			for time in [0.15, 0.6]:
+				var path := prefix + "-%s.png" % time
+				outputs.append(path)
+				var ignored := []
+				var arguments := PackedStringArray(["-v", "error", "-n", "-ss", str(time), "-i", output, "-frames:v", "1", path])
+				var executable := "ffmpeg"
+				if OS.has_environment("FLATPAK_ID"):
+					executable = "/usr/bin/flatpak-spawn"
+					arguments = PackedStringArray(["--host", "ffmpeg"]) + arguments
+				check(OS.execute(executable, arguments, ignored, true) == 0, "decode actual swarm MP4")
+				if FileAccess.file_exists(path):
+					decoded.append(Image.load_from_file(path))
+			if decoded.size() == 2:
+				print("Exported swarm red pixels: visible ", red_pixels(decoded[0]), ", hidden ", red_pixels(decoded[1]))
+				check(red_pixels(decoded[0]) > red_pixels(decoded[1]) + 50, "actual MP4 reproduces visible then hidden swarm")
+	scene.queue_free()
+	await process_frame
+	if failures == 0:
+		for path in [prefix + ".cfg", take_path, take.audio_path] + outputs:
+			if FileAccess.file_exists(path):
+				check(DirAccess.remove_absolute(path) == OK, "clean swarm fixture")
+	else:
+		print("TEST OUTPUT ", prefix)
+	print("Swarm choreography, profiles, native controls, defaults and reproducible export: ", "PASS" if failures == 0 else "FAIL")
+	quit(0 if failures == 0 else 1)

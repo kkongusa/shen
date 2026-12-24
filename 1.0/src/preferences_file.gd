@@ -7,7 +7,7 @@ const DEFAULTS := {
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
 	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
 }
-const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "flight", "ripples", "instruments", "clouds", "bonfire"]
+const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "flight", "ripples", "instruments", "clouds", "bonfire", "swarm"]
 const RANGES := {
 	"ui_scale": [0.6, 1.4, 0.1], "ambient_volume": [0.0, 1.0, 0.01],
 	"music_volume": [0.0, 1.0, 0.01],
@@ -82,11 +82,12 @@ func load_preferences(path: String) -> Dictionary:
 	var menus: Variant = config.get_value("general", "menus", {})
 	if not menus is Dictionary:
 		return {"error": "Invalid saved menu defaults."}
-	if menus.get("scene") is String:
-		var parser := JSON.new()
-		if parser.parse(menus.scene) != OK:
-			return {"error": "Invalid saved scene JSON: " + parser.get_error_message()}
-		menus.scene = parser.data
+	for scope in ["scene", "swarm"]:
+		if menus.get(scope) is String:
+			var parser := JSON.new()
+			if parser.parse(menus[scope]) != OK:
+				return {"error": "Invalid saved %s JSON: " % scope + parser.get_error_message()}
+			menus[scope] = parser.data
 	message = validate_menus(menus)
 	return {"values": values, "menus": menus} if message.is_empty() else {"error": message}
 
@@ -100,9 +101,10 @@ func save_preferences(path: String, values: Dictionary, menus: Dictionary = {}) 
 	var config := ConfigFile.new()
 	config.set_value("general", "version", 2)
 	var stored_menus := menus.duplicate()
-	if stored_menus.has("scene"):
-		# ConfigFile's native numeric formatting rounds scene transforms and parameters.
-		stored_menus.scene = JSON.stringify(stored_menus.scene, "", true, true)
+	# Native ConfigFile formatting rounds transforms and interrupted-flight anchors.
+	for scope in ["scene", "swarm"]:
+		if stored_menus.has(scope):
+			stored_menus[scope] = JSON.stringify(stored_menus[scope], "", true, true)
 	config.set_value("general", "menus", stored_menus)
 	for key in DEFAULTS:
 		config.set_value("defaults", key, values[key])

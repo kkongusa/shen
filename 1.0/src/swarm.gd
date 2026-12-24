@@ -1,0 +1,428 @@
+extends Node3D
+
+signal changed
+
+const Lettering = preload("res://swarm_font.gd")
+const Profiles = preload("res://swarm_profiles.gd")
+const DEFAULTS := {
+	"enabled": false, "profile": "firefly", "count": 500, "words": ["PEACE", "JOY"],
+	"home": [0.0, 4.0, 30.0], "center": [0.0, 55.0, -70.0],
+	"bounds": [100.0, 35.0, 45.0], "rotation": [0.0, 0.0, 0.0],
+	"width": 80.0, "height": 22.0, "home_spread": 3.0,
+	"size": 0.4, "brightness": 3.0, "color": [1.0, 0.65, 0.12], "color2": [0.25, 1.0, 0.55],
+	"seed": 7341, "speed": 15.0, "launch": 4.0, "formation": 5.0,
+	"hold": 5.0, "wander": 5.0, "return": 5.0, "loops": 1, "start": "home",
+	"mode": "show", "elapsed": 0.0, "running": false, "anchor": [],
+}
+const RANGES := {
+	"count": [32.0, 1000.0], "width": [2.0, 500.0], "height": [2.0, 200.0],
+	"home_spread": [0.1, 50.0], "size": [0.05, 3.0], "brightness": [0.0, 12.0],
+	"seed": [0.0, 999999.0], "speed": [1.0, 100.0], "launch": [0.25, 120.0],
+	"formation": [0.25, 120.0], "hold": [0.25, 120.0], "wander": [0.25, 120.0],
+	"return": [0.25, 120.0], "loops": [0.0, 100.0], "elapsed": [0.0, 1000000000.0],
+}
+const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor"]
+const APPEARANCE := ["profile", "color", "color2", "brightness", "size"]
+
+var state: Dictionary = DEFAULTS.duplicate(true)
+var compiled: Dictionary = {}
+var phases := PackedVector3Array()
+var homes := PackedVector3Array()
+var wander_start := PackedVector3Array()
+var wander_end := PackedVector3Array()
+var cycle: Array[Dictionary] = []
+var launch_stage: Dictionary
+var return_stage: Dictionary
+var cycle_duration := 0.0
+var body: MultiMeshInstance3D
+var lights: MultiMeshInstance3D
+var material: ShaderMaterial
+var rendered_profile := ""
+var rendered_count := 0
+var rendered_seed := -1
+var paused := false
+var replaying := false
+var last_usec := 0
+
+
+func _ready() -> void:
+	last_usec = Time.get_ticks_usec()
+	hide()
+
+
+static func _number(value: Variant, low: float, high: float) -> bool:
+	return (value is float or value is int) and is_finite(float(value)) and value >= low and value <= high
+
+
+static func validate(data: Variant) -> String:
+	if not data is Dictionary or not data.get("enabled") is bool or not data.get("running") is bool:
+		return "Invalid swarm enabled/running state."
+	if data.get("profile") not in Profiles.PROFILES or data.get("start") not in ["home", "airborne"] or data.get("mode") not in ["show", "disperse", "return"]:
+		return "Invalid swarm profile, start or transport mode."
+	for key in RANGES:
+		if not _number(data.get(key), RANGES[key][0], RANGES[key][1]):
+			return "Invalid swarm " + key
+	for key in ["count", "seed", "loops"]:
+		if float(data[key]) != floorf(float(data[key])):
+			return "Swarm %s must be an integer." % key
+	for key in ["home", "center", "bounds", "rotation", "color", "color2"]:
+		var limits: Array = [0.0, 1.0] if key in ["color", "color2"] else ([1.0, 500.0] if key == "bounds" else ([-180.0, 180.0] if key == "rotation" else [-100000.0, 100000.0]))
+		if not data.get(key) is Array or data[key].size() != 3:
+			return "Invalid swarm " + key
+		for component in data[key]:
+			if not _number(component, limits[0], limits[1]):
+				return "Invalid swarm " + key
+	if not data.get("words") is Array or data.words.is_empty() or data.words.size() > 8:
+		return "Choose between 1 and 8 swarm phrases."
+	for word in data.words:
+		if not word is String or word.is_empty() or word.length() > 32:
+			return "Each swarm phrase must have 1-32 characters."
+		for character in word:
+			if character not in Lettering.GLYPHS:
+				return "Swarm lettering supports uppercase A-Z, 0-9, spaces and - . ! ? : '"
+		var cells := Lettering.cells(word)
+		if cells.is_empty() or cells.size() > int(data.count):
+			return "Phrase '%s' needs at least %d members (and must contain visible lettering)." % [word, cells.size()]
+	if not data.get("anchor") is Array or (data.mode == "show" and not data.anchor.is_empty()) or (data.mode != "show" and data.anchor.size() != int(data.count)):
+		return "Invalid swarm transport anchor."
+	for point in data.anchor:
+		if not point is Array or point.size() != 3:
+			return "Invalid swarm anchor point."
+		for component in point:
+			if not _number(component, -200000.0, 200000.0):
+				return "Invalid swarm anchor coordinate."
+	return ""
+
+
+func _guard() -> String:
+	if replaying or get_parent().get_node("OfflineExport").active:
+		return "Swarm editing is unavailable during offline replay or rendering."
+	if get_parent().preview_paused:
+		return "Resume the preview before editing the swarm."
+	return ""
+
+
+func configure(values: Dictionary) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	for key in values:
+		if key not in DEFAULTS or key in TRANSPORT:
+			return "Unknown or transport-only swarm setting: " + key
+	var candidate := state.duplicate(true)
+	candidate.merge(values, true)
+	candidate.merge({"enabled": true, "mode": "show", "elapsed": 0.0, "running": false, "anchor": []}, true)
+	return apply_settings(candidate)
+
+
+func set_parameter(key: String, value: Variant) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if key not in APPEARANCE and key != "enabled":
+		return "Apply the show configuration to change swarm " + key
+	_advance()
+	var candidate := state.duplicate(true)
+	candidate[key] = value
+	error = validate(candidate)
+	if not error.is_empty():
+		return error
+	state = candidate
+	if not state.enabled:
+		state.running = false
+	render_frame()
+	changed.emit()
+	return ""
+
+
+func apply_settings(data: Dictionary, replay: bool = false) -> String:
+	var error := validate(data)
+	if not error.is_empty():
+		return error
+	state = data.duplicate(true)
+	replaying = replay
+	if not replay:
+		state.running = false
+	last_usec = Time.get_ticks_usec()
+	render_frame()
+	changed.emit()
+	return ""
+
+
+func _configuration() -> Dictionary:
+	var result := {}
+	for key in DEFAULTS:
+		if key not in TRANSPORT and key not in APPEARANCE:
+			result[key] = state[key]
+	return result
+
+
+func _vector(key: String) -> Vector3:
+	return Vector3(state[key][0], state[key][1], state[key][2])
+
+
+func _stage(kind: String, start: PackedVector3Array, end: PackedVector3Array, seconds: float, word: String = "") -> Dictionary:
+	var distance := 0.0
+	for index in start.size():
+		distance = maxf(distance, start[index].distance_to(end[index]))
+	# Quintic smoothstep's peak derivative is 1.875.
+	return {"kind": kind, "from": start, "to": end, "duration": maxf(seconds, distance * 1.875 / float(state.speed)), "word": word}
+
+
+func _prepare() -> void:
+	var configuration := _configuration()
+	if configuration == compiled:
+		return
+	compiled = configuration.duplicate(true)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(state.seed)
+	phases.clear()
+	homes.clear()
+	for index in int(state.count):
+		phases.append(Vector3(rng.randf(), rng.randf(), rng.randf()) * TAU)
+		var angle := index * 2.39996323
+		var radius := sqrt((float(index) + 0.5) / float(state.count)) * float(state.home_spread)
+		homes.append(_vector("home") + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius))
+	wander_start = _wander_positions(0.0)
+	wander_end = _wander_positions(state.wander)
+	launch_stage = _stage("launch", homes, wander_start, state.launch)
+	return_stage = _stage("return", wander_start, homes, state["return"])
+	cycle.clear()
+	cycle_duration = 0.0
+	var orientation := Basis.from_euler(_vector("rotation") * PI / 180.0)
+	for word in state.words:
+		var cells := Lettering.cells(word)
+		var targets := PackedVector3Array()
+		var cell_size := minf(float(state.width) / (word.length() * 6 - 1), float(state.height) / 7.0)
+		for index in int(state.count):
+			var cell := index % cells.size()
+			var repeat := index / cells.size()
+			var repeats := 1 + (int(state.count) - 1 - cell) / cells.size()
+			var radius := sqrt((float(repeat) + 0.5) / float(repeats)) * 0.33
+			var offset := Vector2(cos(repeat * 2.39996323), sin(repeat * 2.39996323)) * radius
+			var pixel := cells[cell] + offset + Vector2(0.5, 0.5)
+			var local := Vector3(pixel.x - (word.length() * 6 - 1) * 0.5, 3.5 - pixel.y, 0.0) * cell_size
+			targets.append(_vector("center") + orientation * local)
+		var assigned := PackedVector3Array()
+		var used := PackedByteArray()
+		used.resize(targets.size())
+		for index in int(state.count):
+			var nearest := -1
+			var distance := INF
+			for target in targets.size():
+				if used[target] == 0:
+					var candidate := wander_end[index].distance_squared_to(targets[target])
+					if candidate < distance:
+						nearest = target
+						distance = candidate
+			used[nearest] = 1
+			assigned.append(targets[nearest])
+		cycle.append({"kind": "wander", "from": wander_start, "to": wander_end, "duration": state.wander, "word": ""})
+		cycle.append(_stage("form", wander_end, assigned, state.formation, word))
+		cycle.append({"kind": "hold", "from": assigned, "to": assigned, "duration": state.hold, "word": word})
+		cycle.append(_stage("disperse", assigned, wander_start, state.formation))
+	for stage in cycle:
+		cycle_duration += float(stage.duration)
+
+
+func _wander_positions(time: float) -> PackedVector3Array:
+	var result := PackedVector3Array()
+	var extent := _vector("bounds") * 0.5
+	var rate := float(state.speed) * 0.2 / extent.length()
+	for phase in phases:
+		result.append(_vector("center") + Vector3(
+			sin(phase.x + time * rate * 0.7) * extent.x,
+			sin(phase.y + time * rate * 0.87) * extent.y,
+			sin(phase.z + time * rate * 0.61) * extent.z))
+	return result
+
+
+func preview_span() -> float:
+	_prepare()
+	return (float(launch_stage.duration) if state.start == "home" else 0.0) + cycle_duration * maxi(1, int(state.loops)) + (float(return_stage.duration) if int(state.loops) > 0 else 0.0)
+
+
+func phase_at(time: float) -> Dictionary:
+	_prepare()
+	var stage: Dictionary
+	var remaining := maxf(0.0, time)
+	if state.mode != "show":
+		var anchor := PackedVector3Array()
+		for point in state.anchor:
+			anchor.append(Vector3(point[0], point[1], point[2]))
+		stage = _stage(state.mode, anchor, homes if state.mode == "return" else wander_start, state["return"] if state.mode == "return" else state.formation)
+		if remaining < float(stage.duration):
+			return _progress(stage, remaining)
+		return {"kind": "complete", "word": "", "progress": 1.0} if state.mode == "return" else {"kind": "free", "word": "", "time": remaining - float(stage.duration), "progress": 0.0}
+	if state.start == "home":
+		if remaining < float(launch_stage.duration):
+			return _progress(launch_stage, remaining)
+		remaining -= float(launch_stage.duration)
+	if int(state.loops) == 0 or remaining < cycle_duration * int(state.loops):
+		remaining = fmod(remaining, cycle_duration)
+		for item in cycle:
+			if remaining < float(item.duration):
+				return _progress(item, remaining)
+			remaining -= float(item.duration)
+	else:
+		remaining -= cycle_duration * int(state.loops)
+	if remaining < float(return_stage.duration):
+		return _progress(return_stage, remaining)
+	return {"kind": "complete", "word": "", "progress": 1.0}
+
+
+func _progress(stage: Dictionary, time: float) -> Dictionary:
+	var result := stage.duplicate()
+	result.progress = clampf(time / float(stage.duration), 0.0, 1.0)
+	return result
+
+
+func _ease(value: float) -> float:
+	return value * value * value * (value * (value * 6.0 - 15.0) + 10.0)
+
+
+func positions_at(time: float) -> PackedVector3Array:
+	var stage := phase_at(time)
+	if stage.kind == "complete":
+		return homes.duplicate()
+	if stage.kind == "free":
+		return _wander_positions(float(state.wander) * _ease(pingpong(float(stage.time) / float(state.wander), 1.0)))
+	if stage.kind == "wander":
+		return _wander_positions(float(state.wander) * _ease(stage.progress))
+	var result := PackedVector3Array()
+	var weight := _ease(stage.progress)
+	var drift: float = Profiles.PROFILES[state.profile].drift if stage.kind == "hold" else 0.0
+	drift = minf(drift, float(state.speed) / (sqrt(2.0) * (0.9 + PI / float(stage.duration))))
+	for index in int(state.count):
+		var point: Vector3 = stage.from[index].lerp(stage.to[index], weight)
+		point += Vector3(sin(time * 0.7 + phases[index].x), sin(time * 0.9 + phases[index].y), 0.0) * drift * pow(sin(float(stage.progress) * PI), 2.0)
+		result.append(point)
+	return result
+
+
+func command(action: String) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if action not in ["start", "resume", "pause", "disperse", "return"]:
+		return "Unknown swarm action: " + action
+	_advance()
+	_prepare()
+	if action == "start":
+		state.merge({"mode": "show", "elapsed": 0.0, "anchor": [], "enabled": true, "running": true}, true)
+	elif action in ["resume", "pause"]:
+		state.running = action == "resume"
+		if action == "resume":
+			state.enabled = true
+	else:
+		var points := positions_at(state.elapsed)
+		state.anchor = []
+		for point in points:
+			state.anchor.append([point.x, point.y, point.z])
+		state.mode = action
+		state.elapsed = 0.0
+		state.running = true
+		state.enabled = true
+	last_usec = Time.get_ticks_usec()
+	render_frame()
+	changed.emit()
+	return ""
+
+
+func preview(time: float) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not _number(time, 0.0, preview_span()):
+		return "Choose a swarm preview time within the show."
+	state.merge({"enabled": true, "mode": "show", "elapsed": time, "running": false, "anchor": []}, true)
+	last_usec = Time.get_ticks_usec()
+	render_frame()
+	changed.emit()
+	return ""
+
+
+func _advance() -> void:
+	var now := Time.get_ticks_usec()
+	if state.enabled and state.running and not paused and not replaying:
+		state.elapsed = minf(1000000000.0, float(state.elapsed) + float(now - last_usec) / 1000000.0)
+		if phase_at(state.elapsed).kind == "complete":
+			state.running = false
+	last_usec = now
+
+
+func _process(_delta: float) -> void:
+	if paused or replaying:
+		return
+	_advance()
+	if state.enabled:
+		render_frame()
+
+
+func set_paused(value: bool) -> void:
+	_advance()
+	paused = value
+
+
+func settings_snapshot() -> Dictionary:
+	_advance()
+	return state.duplicate(true)
+
+
+func _build() -> void:
+	body = MultiMeshInstance3D.new()
+	lights = MultiMeshInstance3D.new()
+	for object in [body, lights]:
+		object.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		object.multimesh = MultiMesh.new()
+		object.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		object.multimesh.use_custom_data = true
+		add_child(object)
+	var body_material := StandardMaterial3D.new()
+	body_material.albedo_color = Color(0.12, 0.16, 0.2)
+	body_material.metallic = 0.3
+	body_material.roughness = 0.6
+	body.material_override = body_material
+	var quad := QuadMesh.new()
+	quad.size = Vector2(3.0, 3.0)
+	lights.multimesh.mesh = quad
+	material = ShaderMaterial.new()
+	material.shader = load("res://swarm_glow.gdshader")
+	material.render_priority = 1
+	lights.material_override = material
+
+
+func render_frame() -> void:
+	visible = state.enabled
+	if not state.enabled:
+		return
+	_prepare()
+	if body == null:
+		_build()
+	if rendered_profile != state.profile:
+		body.multimesh.mesh = Profiles.mesh_for(state.profile)
+		rendered_profile = state.profile
+	if rendered_count != int(state.count) or rendered_seed != int(state.seed):
+		for object in [body, lights]:
+			object.multimesh.instance_count = int(state.count)
+			for index in int(state.count):
+				object.multimesh.set_instance_custom_data(index, Color(phases[index].x / TAU, float(index) / float(state.count), 0.0, 1.0))
+		rendered_count = int(state.count)
+		rendered_seed = int(state.seed)
+	visible = phase_at(state.elapsed).kind != "complete"
+	var positions := positions_at(state.elapsed)
+	var next := positions_at(float(state.elapsed) + 0.04) if state.profile == "drone" else positions
+	var box := AABB(positions[0], Vector3.ZERO)
+	for index in positions.size():
+		var velocity := next[index] - positions[index]
+		var angle := atan2(-velocity.x, -velocity.z) if Vector2(velocity.x, velocity.z).length_squared() > 0.000001 else 0.0
+		body.multimesh.set_instance_transform(index, Transform3D(Basis(Vector3.UP, angle).scaled(Vector3.ONE * float(state.size)), positions[index]))
+		lights.multimesh.set_instance_transform(index, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * float(state.size)), positions[index] + Vector3.UP * float(state.size) * 0.2))
+		box = box.expand(positions[index])
+	body.custom_aabb = box.grow(float(state.size) * 4.0)
+	lights.custom_aabb = body.custom_aabb
+	material.set_shader_parameter("color", Color(state.color[0], state.color[1], state.color[2]))
+	material.set_shader_parameter("color2", Color(state.color2[0], state.color2[1], state.color2[2]))
+	material.set_shader_parameter("brightness", state.brightness)
+	material.set_shader_parameter("clock", state.elapsed)
+	material.set_shader_parameter("blink", Profiles.PROFILES[state.profile].blink)

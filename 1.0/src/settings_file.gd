@@ -9,6 +9,7 @@ const Clouds = preload("res://clouds.gd")
 const Instruments = preload("res://instruments.gd")
 const Weather = preload("res://weather.gd")
 const Bonfire = preload("res://bonfire.gd")
+const Swarm = preload("res://swarm.gd")
 const MAX_FILE_SIZE := 1024 * 1024
 const OCEAN_RESOLUTIONS := [128, 256, 512, 1024]
 const OCEAN_OPTICS_DEFAULTS := {"underwater_visibility": true, "water_clarity": 12.0, "refraction_strength": 8.0}
@@ -83,6 +84,7 @@ func _snapshot(app: Node) -> Dictionary:
 		"mood": app.weather.base_mood.duplicate(true) if app.weather.enabled else app.mood.settings_snapshot(),
 		"weather": app.weather.settings_snapshot(),
 		"bonfire": app.bonfire.settings_snapshot(),
+		"swarm": app.swarm.settings_snapshot(),
 		"island": app.island_controls.settings_snapshot(),
 		"flight": app.flight_controls.settings_snapshot(),
 		"ripples": app.ripple_controls.settings_snapshot(),
@@ -139,6 +141,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 		var bonfire_error := Bonfire.validate(data.bonfire)
 		if not bonfire_error.is_empty():
 			return bonfire_error
+	if data.has("swarm"):
+		var swarm_error := Swarm.validate(data.swarm)
+		if not swarm_error.is_empty():
+			return swarm_error
 	if not error.is_empty():
 		return "Playback " + error
 	if float(playback.mode) not in [0.0, 1.0]:
@@ -457,5 +463,8 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	var bonfire_error: String = app.bonfire.apply_settings(data.get("bonfire", Bonfire.DEFAULTS))
 	if not bonfire_error.is_empty():
 		return bonfire_error
+	var swarm_error: String = app.swarm.apply_settings(data.get("swarm", Swarm.DEFAULTS))
+	if not swarm_error.is_empty():
+		return swarm_error
 	var cloud_errors: String = app.get_node("Clouds").take_restore_errors()
 	return "Scene restored, but some cloud MIDI files could not load:\n" + cloud_errors if not cloud_errors.is_empty() else ""

@@ -170,7 +170,8 @@ Use **Save as default** in these locations:
   camera position, viewing direction, FOV and movement speed; applied island
   terrain, population and materials; weather preset and transition progress;
   sun heading, elevation, size and glow; Moon position, phase, motion progress
-  and appearance; bonfire placement, appearance, lighting and audio; ocean,
+  and appearance; bonfire placement, appearance, lighting and audio; swarm
+  choreography, profile and playhead; ocean,
   mood, instruments, clouds, ripples, music selection,
   wave response, audio volumes, flight settings and recording configuration.
   Move to your preferred view, apply your scene changes, then click this button.
@@ -194,6 +195,8 @@ Use **Save as default** in these locations:
   MIDI and spatial launch maps belong to clouds, independently of receivers.
 - **Offline recording options:** recording mode, resolution and frame rate.
 - **Bonfire:** the single fire's placement, appearance, lighting and audio.
+- **Swarm:** the applied show configuration and playhead. Transport restarts
+  held; use Resume or Start explicitly.
 
 Other menus change only their area's saved defaults; saving one after the main
 snapshot overrides just that area on the next launch. No save button imports a
@@ -1170,6 +1173,79 @@ with staggered natural/accidental rows, a uniform horizontal shift is **not**
 a general semitone transposition control. Reliable uniform physical transposition
 would require an evenly spaced chromatic receiver. Keep the cloud aligned with
 the calibrated, stationary instrument to preserve the original song's notes and timing.
+
+### Swarm sky show
+
+Open **Swarm...**. Choose **Drones** or **Fireflies**, enter one phrase per line,
+then click **Put show ahead** and **Apply configuration**. **Start / restart**
+runs the applied show:
+
+**Launch from home -> wander -> form phrase -> hold -> disperse -> next phrase
+-> return home.**
+
+Alternatively choose **Already airborne** to start dispersed. **Sequence repeats**
+sets the number of complete phrase cycles; 0 repeats indefinitely until you
+choose **Return home**. Completed returns hide the members at their home slots.
+Home is a position and radius, not an automatically generated hut, hive or cave.
+
+Controls:
+
+- **Word center**, maximum width/height and pitch/yaw/roll place real 3D lettering.
+  Its aspect ratio is preserved inside the selected maximum dimensions.
+  **Face camera now** sets the staged orientation once; the words do not follow
+  later camera movement. Viewed side-on, they naturally become less readable.
+- **Home X/Y/Z**, home radius and wander width/height/depth determine the flight
+  region. **Home at camera** copies the current camera location into the form.
+  Place the region and routes clear of terrain, water and buildings.
+- Launch, formation/disperse and return times are **minimums**. They grow as
+  necessary to respect maximum travel speed using smooth quintic trajectories.
+  Hold and wandering intervals are configurable separately.
+- **Hold / Resume** stop/continue the show clock. **Show preview (%)** scrubs a
+  held composition; an indefinitely repeating show's slider covers its first
+  cycle. **Disperse** interrupts from current positions and keeps wandering.
+  **Return home** can interrupt that wandering or any current formation.
+  **Hide** stops and hides the show. Start restarts the entire sequence.
+- Member count (32-1000), scale, two glow colors, brightness and variation seed
+  control appearance. Drones use procedural quadcopter geometry and steady
+  lights; fireflies use small bodies, blinking soft sprites and subtle held-word
+  drift. Both reuse the same choreography.
+
+The original built-in **5x7 dot lettering** supports uppercase A-Z, digits,
+spaces and `- . ! ? : '`. Typed lowercase is converted to uppercase. There can
+be 1-8 phrases, each up to 32 characters. Unsupported characters, blank phrases,
+or too few members to cover a phrase's lit cells report an error and preserve
+the applied show. Additional members subdivide the lettering cells rather than
+all occupying the same point. More members and smaller glow sprites help when
+you want to distinguish individual flyers instead of clusters of light.
+
+Configuration edits are staged: **Apply configuration** validates and replaces
+the show, resets its playhead and holds it. Transport and the preview slider
+operate on the **applied** show. Apply before saving defaults. Main
+**Save as default** includes the swarm in the complete scene; the panel's save
+button saves only its applied show. Scene imports and startup defaults restore
+the exact seeded composition and playhead but leave transport held, even if it
+was running when saved. Earlier compatible scenes without swarm data load with
+it off. Main preview pause freezes it and disables edits.
+
+Takes capture configuration, transport changes and interrupted-flight anchors.
+Positions, profile variation and blinking derive from the saved seed and
+playhead, so backward seeking and offline MP4 rendering do not depend on frame
+rate or a physics simulation. There is no swarm audio in this version.
+
+Rendering uses two GPU-instanced batches (bodies and emissive sprites), with no
+per-member physics bodies, shadows or lights. Glowing flyers do **not** illuminate
+the ocean or scenery. Begin with 500 members and profile your scene; model detail,
+transparent overdraw and CPU trajectory/target assignment affect performance.
+This is decorative choreography, not collision-free flight planning, obstacle
+avoidance or a biological flock simulation.
+
+Visual behavior is separated into [swarm_profiles.gd](swarm_profiles.gd), while
+[swarm.gd](swarm.gd) owns placement, lettering and transport. To add a future
+profile, supply its mesh factory, name, blink and held-drift settings in the
+profile module; choreography does not need replacing. Animated birds/bats and
+arbitrary imported skeletal models need an additional animation adapter and are
+not included yet. All current geometry, lettering and glow effects are generated
+in source; there are no new downloaded assets or asset-license dependencies.
 
 ### Beach bonfire
 
