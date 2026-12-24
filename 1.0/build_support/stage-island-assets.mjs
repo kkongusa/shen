@@ -1,6 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { enableTextureMipmaps } from './texture-import.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repository = resolve(root, '..');
@@ -18,18 +19,7 @@ function copy(source, destination, relative, mipmaps = false) {
     }
     mkdirSync(dirname(to), { recursive: true });
     copyFileSync(from, to);
-    if (mipmaps) {
-        // Script-bound textures aren't automatically detected as 3D by the editor.
-        const importPath = to + '.import';
-        const previous = existsSync(importPath)
-            ? readFileSync(importPath, 'utf8')
-            : '[remap]\nimporter="texture"\ntype="CompressedTexture2D"\n\n[params]\n';
-        if (!previous.includes('[params]')) throw new Error(`Invalid texture import config: ${importPath}`);
-        const configured = /^mipmaps\/generate=/m.test(previous)
-            ? previous.replace(/^mipmaps\/generate=.*$/m, 'mipmaps/generate=true')
-            : previous.replace('[params]', '[params]\nmipmaps/generate=true');
-        if (configured !== previous) writeFileSync(importPath, configured);
-    }
+    if (mipmaps) enableTextureMipmaps(to);
 }
 
 for (const asset of catalog.assets) {

@@ -308,19 +308,22 @@ func install_default_buttons() -> void:
 func _inline_button(parent: Node, scope: String) -> void:
 	var button := Button.new()
 	button.text = "Save as default"
-	button.tooltip_text = "Save music selection, audio volumes and wave response. Ocean and other menus are saved separately." if scope == "main" else "Save sky, mood, colors and sun brightness for the next launch."
+	button.tooltip_text = "Save the current scene and camera view for the next launch, replacing older menu defaults. Playback and recording do not resume." if scope == "main" else "Save sky, mood, colors and sun brightness for the next launch."
 	parent.add_child(button)
 	default_buttons[scope] = button
 	button.pressed.connect(func(): save_menu(scope, button))
 
 
 func _sync_main_volumes(menus: Dictionary, data: Dictionary) -> void:
-	if menus.has("main"):
-		for key in ["ambient_volume", "music_volume"]:
-			menus.main.playback[key] = data[key]
+	for scope in ["scene", "main"]:
+		if menus.has(scope):
+			for key in ["ambient_volume", "music_volume"]:
+				menus[scope].playback[key] = data[key]
 
 
 func _overlay(snapshot: Dictionary, scope: String, data: Variant) -> Dictionary:
+	if scope == "scene":
+		return data.duplicate(true)
 	var result := snapshot.duplicate(true)
 	if scope == "main":
 		result.playback = data.get("playback", {})
@@ -345,6 +348,8 @@ func save_menu(scope: String, button: Button) -> void:
 		data.resolution = app.resolution_choice.selected
 		data.frame_rate = app.fps_choice.selected
 	else:
+		if scope == "main":
+			scope = "scene"
 		if scope == "instrument":
 			scope = "instruments"
 		if scope == "island_assets":
@@ -352,10 +357,8 @@ func save_menu(scope: String, button: Button) -> void:
 		var settings := SettingsFile.new()
 		var snapshot: Dictionary = settings._snapshot(app)
 		var selection: Variant
-		if scope == "main":
-			selection = {"playback": snapshot.playback}
-			if not menus.has("ocean") and menus.get("main", {}).has("ocean"):
-				menus.ocean = menus.main.ocean.duplicate(true)
+		if scope == "scene":
+			selection = snapshot
 		elif scope == "ocean":
 			selection = app.ocean_controls.defaults_snapshot()
 		elif scope == "island":
@@ -364,10 +367,15 @@ func save_menu(scope: String, button: Button) -> void:
 			selection = snapshot[scope]
 		error = settings._validate(_overlay(snapshot, scope, selection), app)
 		if error.is_empty():
+			if scope == "scene":
+				menus.clear()
 			menus[scope] = selection
-			if scope == "main":
+			if scope == "scene":
 				data.ambient_volume = app.ambient_volume_slider.value
 				data.music_volume = app.music_volume_slider.value
+				data.record_mode = app.record_mode.selected
+				data.resolution = app.resolution_choice.selected
+				data.frame_rate = app.fps_choice.selected
 	if error.is_empty():
 		error = preferences.save_preferences(app.preferences_path, data, menus)
 	if error.is_empty():
@@ -400,10 +408,18 @@ func _restore_menus() -> String:
 		var error: String = settings._validate(candidate, app)
 		var next_midi := midi
 		var next_audio := audio
-		if error.is_empty() and scope == "main":
+		if error.is_empty() and scope in ["scene", "main"]:
 			next_midi = app.MidiFile.new().load_file(candidate.playback.midi_path) if not candidate.playback.midi_path.is_empty() else {}
 			next_audio = app.WavFile.new().load_file(candidate.playback.audio_path) if not candidate.playback.audio_path.is_empty() else {}
-			error = str(next_midi.get("error", next_audio.get("error", "")))
+			if scope == "scene":
+				if next_midi.has("error"):
+					warnings.append("Cannot load saved scene MIDI: " + str(next_midi.error))
+					next_midi = {}
+				if next_audio.has("error"):
+					warnings.append("Cannot load saved scene WAV: " + str(next_audio.error))
+					next_audio = {}
+			else:
+				error = str(next_midi.get("error", next_audio.get("error", "")))
 		if not error.is_empty():
 			warnings.append("Cannot restore %s defaults: %s" % [scope, error])
 			continue

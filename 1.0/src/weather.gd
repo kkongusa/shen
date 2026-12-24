@@ -5,7 +5,8 @@ signal started(preset: String)
 signal finished(preset: String, completed: bool, message: String)
 
 const FLAKES := 6144
-const PRESETS := ["clear_day", "winter_snow", "sunrise"]
+const Moon = preload("res://moon.gd")
+const PRESETS := ["clear_day", "winter_snow", "sunrise", "moonlit_night"]
 const COLORS := ["sky_top", "sky_horizon", "cloud_color", "sun_color", "fog_color", "water_color", "foam_color"]
 const RANGES := {
 	"elevation": [-15.0, 85.0], "azimuth": [-360.0, 360.0], "sun_energy": [0.0, 3.0],
@@ -53,9 +54,13 @@ var weather_environment: Environment
 var sky_material: ShaderMaterial
 var snow_material: ShaderMaterial
 var snow: MultiMeshInstance3D
+var moon: Moon
 
 
 func _ready() -> void:
+	moon = Moon.new()
+	moon.name = "Moon"
+	add_child(moon)
 	from = _look("clear_day")
 	target = from.duplicate(true)
 	last_usec = Time.get_ticks_usec()
@@ -78,6 +83,15 @@ static func _look(name: String) -> Dictionary:
 			"elevation": 24.0, "sun_energy": 0.45, "ambient_energy": 0.75,
 			"fog_density": 0.005, "coverage": 0.87, "snow": 1.0,
 			"wave_scale": 0.7, "wind": [1.1, 0.35],
+		}, true)
+	elif name == "moonlit_night":
+		result.merge({
+			"sky_top": [0.008, 0.015, 0.04], "sky_horizon": [0.055, 0.075, 0.13],
+			"cloud_color": [0.08, 0.1, 0.16], "sun_color": [0.7, 0.8, 1.0],
+			"fog_color": [0.035, 0.05, 0.09], "water_color": [0.02, 0.065, 0.11],
+			"foam_color": [0.22, 0.32, 0.43], "elevation": -12.0, "sun_energy": 0.0,
+			"ambient_energy": 0.15, "fog_density": 0.0008, "coverage": 0.12,
+			"wave_scale": 0.55,
 		}, true)
 	elif name == "sunrise" or name == "dawn":
 		result.merge({
@@ -119,6 +133,9 @@ func set_preset(name: String, seconds: float = 10.0) -> String:
 		from.elevation = sun_position.sunrise_start
 		target.elevation = sun_position.sunrise_end
 		sun_position.fixed_elevation = false
+	elif name == "moonlit_night":
+		sun_position.fixed_elevation = false
+		moon.state.enabled = true
 	preset = name
 	enabled = true
 	elapsed = 0.0
@@ -167,6 +184,7 @@ func reset() -> void:
 		_restore_base()
 	sun_position = SUN_DEFAULTS.duplicate()
 	sun_appearance = SUN_APPEARANCE_DEFAULTS.duplicate()
+	moon.state = Moon.DEFAULTS.duplicate(true)
 	transition_held = false
 	changed.emit()
 
@@ -394,6 +412,7 @@ func _ensure_resources() -> void:
 		sky.process_mode = Sky.PROCESS_MODE_REALTIME
 		sky_material = ShaderMaterial.new()
 		sky_material.shader = preload("res://weather_sky.gdshader")
+		sky_material.set_shader_parameter("moon_texture", preload("res://moon/lroc_color_2k.jpg"))
 		sky.sky_material = sky_material
 		weather_environment.sky = sky
 		weather_environment.volumetric_fog_enabled = false
@@ -470,6 +489,7 @@ func _apply() -> void:
 	sky_material.set_shader_parameter("wind_offset", wind_offset)
 	sky_material.set_shader_parameter("sun_angular_diameter", sun_appearance.diameter)
 	sky_material.set_shader_parameter("sun_glow", sun_appearance.glow)
+	moon.apply_to_sky(sky_material)
 	if sun_position.direction_enabled:
 		sun.global_rotation_degrees = Vector3(-look.elevation, look.azimuth, 0.0)
 	else:
@@ -503,6 +523,7 @@ func _apply() -> void:
 
 
 func _restore_base() -> void:
+	moon.light.hide()
 	if snow != null:
 		snow.hide()
 	wave_scale = 1.0
@@ -522,6 +543,7 @@ func _advance(now: int) -> void:
 	if not enabled or paused or replaying:
 		return
 	clock = fmod(clock + delta, 86400.0)
+	moon.advance(delta)
 	if transition_held:
 		var wind: Array = current_look().wind
 		wind_offset += Vector2(wind[0], wind[1]) * delta
@@ -555,6 +577,7 @@ func settings_snapshot() -> Dictionary:
 		"base_sun_rotation": [base_rotation.x, base_rotation.y, base_rotation.z],
 		"sun_position": sun_position.duplicate(), "transition_held": transition_held,
 		"sun_appearance": sun_appearance.duplicate(),
+		"moon": moon.snapshot(),
 	}
 
 
@@ -587,6 +610,10 @@ static func validate_settings(data: Variant) -> String:
 		var limits: Array = SUN_DIAMETER_RANGES[appearance.mode]
 		if not _number(appearance.get("diameter"), limits[0], limits[1]) or not _number(appearance.get("glow"), 0.0, 3.0):
 			return "Invalid sun angular diameter or glow."
+	if data.has("moon"):
+		var error := Moon.validate(data.moon)
+		if not error.is_empty():
+			return error
 	for name in ["from", "target"]:
 		var look: Variant = data.get(name)
 		if not look is Dictionary:
@@ -631,6 +658,7 @@ func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.
 	transition_held = data.get("transition_held", false)
 	sun_position = data.get("sun_position", SUN_DEFAULTS).duplicate()
 	sun_appearance = data.get("sun_appearance", SUN_APPEARANCE_DEFAULTS).duplicate()
+	moon.restore(data.get("moon", Moon.DEFAULTS), offset if enabled else 0.0)
 	elapsed = minf(duration, float(data.elapsed) + (offset if enabled and not transition_held else 0.0))
 	snow_strength = data.snow_strength
 	from = data.from.duplicate(true)

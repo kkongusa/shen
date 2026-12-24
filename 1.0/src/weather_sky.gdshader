@@ -8,6 +8,20 @@ uniform float coverage = 0.2;
 uniform vec2 wind_offset;
 uniform float sun_angular_diameter = 0.53;
 uniform float sun_glow = 1.0;
+uniform sampler2D moon_texture : source_color, filter_linear_mipmap, repeat_enable;
+uniform bool moon_enabled = false;
+uniform vec3 moon_direction = vec3(0.0, 0.3, -0.95);
+uniform float moon_diameter = 0.518;
+uniform float moon_phase = 0.5;
+uniform float moon_roll = 0.0;
+uniform float moon_brightness = 1.0;
+uniform float moon_glow = 0.15;
+uniform float moon_earthshine = 0.02;
+uniform float moon_detail = 0.6;
+uniform float moon_softness = 1.0;
+uniform float moon_transmission = 1.0;
+uniform vec4 moon_color : source_color = vec4(1.0);
+uniform vec4 moon_glow_color : source_color = vec4(1.0);
 
 float noise(vec2 p) {
 	vec2 cell = floor(p);
@@ -35,6 +49,34 @@ void sky() {
 			float edge = max(fwidth(distance_to_sun), 0.000001);
 			float disk = 1.0 - smoothstep(radius - edge * 0.5, radius + edge * 0.5, distance_to_sun);
 			color += LIGHT0_COLOR * LIGHT0_ENERGY * daylight * disk * 3.0;
+		}
+	}
+	if (moon_enabled) {
+		float alignment = dot(EYEDIR, moon_direction);
+		float fraction = 0.5 - 0.5 * cos(TAU * moon_phase);
+		color += moon_glow_color.rgb * pow(max(alignment, 0.0), 256.0) *
+			moon_glow * fraction * smoothstep(0.0, 0.01, moon_direction.y) * moon_transmission * 0.1;
+		if (!AT_CUBEMAP_PASS && alignment > 0.0) {
+			vec3 east = normalize(cross(moon_direction, vec3(0.0, 1.0, 0.0)));
+			vec3 north = cross(east, moon_direction);
+			float roll = radians(moon_roll);
+			vec3 right = east * cos(roll) + north * sin(roll);
+			vec3 up = north * cos(roll) - east * sin(roll);
+			vec2 p = vec2(dot(EYEDIR, right), dot(EYEDIR, up)) /
+				(alignment * tan(radians(moon_diameter) * 0.5));
+			float radius = length(p);
+			float edge = max(fwidth(radius), 0.00001) * (1.0 + moon_softness * 0.25);
+			float disk = 1.0 - smoothstep(1.0 - edge * 0.5, 1.0 + edge * 0.5, radius);
+			if (disk > 0.0) {
+				vec3 normal = normalize(vec3(p, sqrt(max(0.0, 1.0 - dot(p, p)))));
+				vec2 lunar_uv = vec2(atan(normal.x, normal.z) / TAU + 0.5, acos(clamp(normal.y, -1.0, 1.0)) / PI);
+				vec3 albedo = texture(moon_texture, lunar_uv, moon_softness).rgb;
+				vec3 average_albedo = textureLod(moon_texture, vec2(0.5), 11.0).rgb;
+				albedo = mix(average_albedo, albedo, moon_detail * moon_transmission);
+				vec3 sunlight = vec3(sin(TAU * moon_phase), 0.0, -cos(TAU * moon_phase));
+				float illumination = max(dot(normal, sunlight), 0.0);
+				color += albedo * moon_color.rgb * moon_brightness * (illumination + moon_earthshine) * disk * moon_transmission;
+			}
 		}
 	}
 	vec2 uv = EYEDIR.xz / (max(height, 0.0) + 0.22) * 2.8 + wind_offset * 0.007;

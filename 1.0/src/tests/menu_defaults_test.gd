@@ -14,9 +14,116 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 
+func _test_scene_defaults(folder: String) -> void:
+	var path := folder.path_join("scene-preferences.cfg")
+	var scene_path := folder.path_join("scene-baseline.json")
+	var model := PreferencesFile.new()
+	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
+	scene.preferences_path = path
+	root.add_child(scene)
+	await process_frame
+	var settings = scene.general_settings
+	check(scene.SettingsFile.new().export_settings(scene, scene_path).is_empty(), "prepare a different optional startup scene")
+	settings.values.scene_file = scene_path
+	settings.values.load_scene_on_start = true
+	scene.flight_controls.duration.value = 91
+	settings.default_buttons.flight.pressed.emit()
+	settings.default_buttons.mood.pressed.emit()
+
+	var camera = scene.ocean.get_node("Camera")
+	var position := Vector3(23.512345, 12.001234, -31.123456)
+	var rotation := Vector3(-0.2, 1.1, 0.0)
+	camera.position = position
+	camera.rotation = rotation
+	camera.fov = 67.0
+	camera._velocity = 8.0
+	scene.island_controls.enabled.button_pressed = true
+	scene.island_controls.radius_input.value = 73
+	scene.island_controls.populate_input.button_pressed = false
+	scene.island_controls.resolution_input.select(0)
+	scene.island_controls._generate()
+	scene.island_controls.radius_input.value = 90
+	scene.flight_controls.duration.value = 45
+	scene.record_mode.select(1)
+	scene.resolution_choice.select(0)
+	scene.fps_choice.select(1)
+	scene.ambient_volume_slider.value = 0.17
+	check(scene.weather.set_preset("winter_snow", 0.0).is_empty(), "select the saved weather")
+	check(scene.weather.set_sun_direction(137.0).is_empty() and scene.weather.set_sun_elevation(8.0).is_empty(), "compose the saved sun")
+	var moon = scene.weather.moon
+	check(moon.set_enabled(true).is_empty() and moon.set_parameter("phase", 0.25).is_empty() and moon.set_parameter("direction", 77.0).is_empty(), "compose the saved Moon")
+	check(moon.set_palette("Blood red").is_empty() and moon.set_parameter("softness", 2.0).is_empty(), "configure the saved lunar appearance")
+	check(moon.start_motion("rise", 90.0, 0.4, true).is_empty(), "hold the Moon at the saved rise progress")
+	var moon_elevation: float = moon.state.elevation
+	var camera_settings: Dictionary = scene.SettingsFile.new()._snapshot(scene).camera
+	settings.default_buttons.main.pressed.emit()
+	var saved: Dictionary = model.load_preferences(path)
+	check(saved.menus.keys() == ["scene"], "main Save as default replaces older menu overrides with a complete scene")
+	for field in ["position", "rotation"]:
+		for i in 3:
+			check(absf(float(saved.menus.scene.camera[field][i]) - float(camera_settings[field][i])) < 1e-10, "saved camera %s[%d] retains numeric precision" % [field, i])
+	check(camera.position.is_equal_approx(position) and scene.get_node("Island").radius == 73, "saving leaves the current view intact and does not apply staged island edits")
+	var original := FileAccess.get_file_as_bytes(path)
+	camera.position.x = NAN
+	settings.default_buttons.main.pressed.emit()
+	check(scene.status.text.contains("Cannot save") and FileAccess.get_file_as_bytes(path) == original, "invalid scene state cannot overwrite the saved startup scene")
+	camera.position = position
+	var cached: Dictionary = settings.menu_defaults.duplicate(true)
+	scene.preferences_path = folder.path_join("missing/scene-preferences.cfg")
+	settings.default_buttons.main.pressed.emit()
+	check(scene.status.text.contains("Cannot save") and FileAccess.get_file_as_bytes(path) == original and settings.menu_defaults == cached, "failed full-scene writes preserve both disk and cached defaults")
+	scene.queue_free()
+	await process_frame
+
+	var restarted = load("res://waves1.tscn").instantiate()
+	restarted.preferences_path = path
+	root.add_child(restarted)
+	await process_frame
+	var restored_camera = restarted.ocean.get_node("Camera")
+	check(restored_camera.position.is_equal_approx(position) and restored_camera.rotation.is_equal_approx(rotation) and is_equal_approx(restored_camera.fov, 67.0) and is_equal_approx(restored_camera._velocity, 8.0), "main defaults restore the manually composed camera position, orientation, FOV and speed on restart")
+	check(restarted.get_node("Island").visible and restarted.get_node("Island").radius == 73 and restarted.flight_controls.duration.value == 45, "main defaults restore the visible island and replace stale per-menu choices")
+	check(restarted.weather.enabled and restarted.weather.preset == "winter_snow" and is_equal_approx(restarted.weather.sun_heading(), 137.0) and is_equal_approx(restarted.weather.current_look().elevation, 8.0), "main defaults restore weather and sun composition over a different startup JSON")
+	var restored_moon = restarted.weather.moon
+	check(restored_moon.state.enabled and is_equal_approx(restored_moon.state.phase, 0.25) and is_equal_approx(restored_moon.state.direction, 77.0) and is_equal_approx(restored_moon.state.elevation, moon_elevation), "main defaults restore lunar phase and position")
+	check(restored_moon.state.held and is_equal_approx(restored_moon.state.elapsed, 36.0) and is_equal_approx(restored_moon.state.softness, 2.0) and restored_moon.color_for("color").is_equal_approx(restored_moon.PALETTES["Blood red"]), "main defaults restore Moon appearance and held motion progress")
+	check(restarted.record_mode.selected == 1 and restarted.resolution_choice.selected == 0 and restarted.fps_choice.selected == 1, "main defaults also retain recording configuration")
+	check(not restarted.music.playing and not restarted.get_node("Clouds").any_active() and not restarted.auto_flight.active and restarted.recorder.state == restarted.recorder.State.IDLE, "complete scene defaults never restart music, MIDI, camera flight or recording")
+	restarted.flight_controls.duration.value = 64
+	restarted.general_settings.default_buttons.flight.pressed.emit()
+	restarted.general_settings.pressed.emit()
+	restarted.general_settings.fields.ambient_volume.value = 0.21
+	restarted.general_settings.dialog.confirmed.emit()
+	saved = model.load_preferences(path)
+	restarted.queue_free()
+	await process_frame
+	var overridden = load("res://waves1.tscn").instantiate()
+	overridden.preferences_path = path
+	root.add_child(overridden)
+	await process_frame
+	check(overridden.flight_controls.duration.value == 64 and overridden.ocean.get_node("Camera").position.is_equal_approx(position) and overridden.weather.enabled and is_equal_approx(overridden.ambient_volume_slider.value, 0.21), "later menu and general-volume saves override only their portion of the startup scene")
+	overridden.queue_free()
+	await process_frame
+	saved.menus.scene.playback.midi_path = folder.path_join("unavailable.mid")
+	saved.menus.scene.playback.audio_path = folder.path_join("unavailable.wav")
+	check(model.save_preferences(path, saved.values, saved.menus).is_empty(), "prepare a startup scene whose selected media have moved")
+	var missing = load("res://waves1.tscn").instantiate()
+	missing.preferences_path = path
+	root.add_child(missing)
+	await process_frame
+	check(missing.status.text.contains("Cannot load saved scene MIDI") and missing.status.text.contains("Cannot load saved scene WAV") and missing.ocean.get_node("Camera").position.is_equal_approx(position) and missing.weather.enabled, "unavailable media warn explicitly without losing the saved view or weather")
+	missing.queue_free()
+	await process_frame
+	var broken := ConfigFile.new()
+	check(broken.load(path) == OK, "read the saved startup scene fixture")
+	broken.set_value("general", "menus", {"scene": "{broken"})
+	check(broken.save(path) == OK and model.load_preferences(path).get("error", "").contains("Invalid saved scene JSON"), "malformed startup scene JSON produces an explicit preferences error")
+
+
 func _run() -> void:
 	var folder := ProjectSettings.globalize_path("user://menu defaults %d" % Time.get_ticks_usec())
 	check(DirAccess.make_dir_recursive_absolute(folder) == OK, "create isolated menu fixtures")
+	await _test_scene_defaults(folder)
 	var path := folder.path_join("preferences.cfg")
 	var scene_path := folder.path_join("startup.json")
 	var model := PreferencesFile.new()
@@ -92,9 +199,13 @@ func _run() -> void:
 	scene.strength_slider.value = 1.4
 	scene.ambient_volume_slider.value = 0.17
 	scene.music_volume_slider.value = 0.65
-	settings.default_buttons.main.pressed.emit()
+	# Older Shen versions saved playback only from the main header.
+	settings.menu_defaults.main = {"playback": scene.SettingsFile.new()._snapshot(scene).playback}
+	settings.values.ambient_volume = scene.ambient_volume_slider.value
+	settings.values.music_volume = scene.music_volume_slider.value
+	check(model.save_preferences(path, settings.values, settings.menu_defaults).is_empty(), "prepare legacy playback-only main defaults")
 	saved = model.load_preferences(path)
-	check(saved.menus.size() == 7 and saved.menus.island.radius == 73 and saved.menus.clouds.size() == 1, "saving main defaults preserves all independent menu snapshots")
+	check(saved.menus.size() == 7 and saved.menus.island.radius == 73 and saved.menus.clouds.size() == 1, "legacy main defaults coexist with independent menu snapshots")
 	settings.pressed.emit()
 	settings.fields.midi_directory.text = folder
 	settings.fields.ambient_volume.value = 0.21

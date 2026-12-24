@@ -1,6 +1,7 @@
 extends Button
 
 const MenuWindow = preload("res://menu_window.gd")
+const Moon = preload("res://moon.gd")
 
 @onready var app = get_node("../../../../..")
 @onready var clouds = app.get_node("Clouds")
@@ -28,6 +29,10 @@ var weather_seconds: SpinBox
 var snow_amount: SpinBox
 var sun_sliders: Dictionary = {}
 var sun_size_mode: OptionButton
+var moon_phase_choice: OptionButton
+var moon_motion_choice: OptionButton
+var moon_seconds: SpinBox
+var moon_colors: Dictionary = {}
 
 
 func receiver() -> Node3D:
@@ -132,7 +137,7 @@ func _ready() -> void:
 	_toggle(layout, "ring_out", "Full sample ring-out (global)", func(value): hail.full_ring_out = value)
 	row = _row(layout, "Weather")
 	weather_choice = OptionButton.new()
-	for title in ["Clear Day", "Winter Snow", "Sunrise"]:
+	for title in ["Clear Day", "Winter Snow", "Sunrise", "Moonlit Night"]:
 		weather_choice.add_item(title)
 	weather_choice.tooltip_text = "Preset for the next Apply. Active weather is shown in the status below."
 	row.add_child(weather_choice)
@@ -206,6 +211,91 @@ func _ready() -> void:
 	sun_size_mode.tooltip_text = "Returning to Earth-realistic clamps the diameter to Earth's range. Disk size does not change direct light energy, water reflection width or shadows."
 	for key in ["sun_diameter", "sun_glow"]:
 		sun_sliders[key].tooltip_text = numbers[key].tooltip_text
+	row = _row(layout, "Moon (world-fixed)")
+	_toggle(row, "moon_enabled", "On", func(value): _report(app.weather.moon.set_enabled(value)))
+	_button(row, "moon_camera", "Use camera heading", func(): _commit_focus(); _report(app.weather.moon.use_camera_heading()))
+	_button(row, "moon_reset", "Reset Moon", func(): _commit_focus(); _report(app.weather.moon.reset_settings()))
+	for entry in [["direction", "Moon heading (deg)"], ["elevation", "Moon elevation (deg)"], ["diameter", "Moon diameter (deg)"], ["roll", "Moon tilt (deg)"]]:
+		row = _row(layout, entry[1])
+		var key: String = entry[0]
+		var limits: Array = Moon.RANGES[key]
+		_sun_number(row, "moon_" + key, limits[0], limits[1], 0.001 if key == "diameter" else 0.1, func(value): _report(app.weather.moon.set_parameter(key, value)), true)
+		if key == "diameter":
+			_button(row, "moon_earth_size", "Earth size", func(): _report(app.weather.moon.set_parameter("diameter", 0.518)))
+	row = _row(layout, "Moon phase")
+	moon_phase_choice = OptionButton.new()
+	for title in ["New", "Waxing crescent", "First quarter", "Waxing gibbous", "Full", "Waning gibbous", "Last quarter", "Waning crescent"]:
+		moon_phase_choice.add_item(title)
+	row.add_child(moon_phase_choice)
+	moon_phase_choice.item_selected.connect(func(index): _commit_focus(); _report(app.weather.moon.set_parameter("phase", index / 8.0)))
+	row = _row(layout, "Lunar cycle (%)")
+	_sun_number(row, "moon_phase", 0.0, 100.0, 0.1, func(value): _report(app.weather.moon.set_parameter("phase", value / 100.0)), true)
+	for entry in [["detail", "Surface detail"], ["softness", "Surface softness"], ["haze", "Atmospheric haze"]]:
+		var key: String = entry[0]
+		var limits: Array = Moon.RANGES[key]
+		row = _row(layout, entry[1])
+		_sun_number(row, "moon_" + key, limits[0], limits[1], 0.01, func(value): _report(app.weather.moon.set_parameter(key, value)), true)
+	var palette_row := HFlowContainer.new()
+	layout.add_child(palette_row)
+	for palette in Moon.PALETTES:
+		_button(palette_row, "moon_palette_" + palette, palette, func(): _commit_focus(); _report(app.weather.moon.set_palette(palette)))
+	_button(layout, "moon_appearance_reset", "Reset Moon appearance", func(): _commit_focus(); _report(app.weather.moon.reset_appearance()))
+	_toggle(layout, "moon_link_colors", "Link glow and scene lighting to Moon color", func(value): _report(app.weather.moon.set_link_colors(value)))
+	for entry in [["color", "Moon color"], ["glow_color", "Moon glow color"], ["light_color", "Moonlight color"]]:
+		var key: String = entry[0]
+		row = _row(layout, entry[1])
+		var picker := ColorPickerButton.new()
+		picker.edit_alpha = false
+		picker.custom_minimum_size = Vector2(110, 28)
+		picker.tooltip_text = "Choose any RGB/HSV/hex tint. Unlink colors to edit glow and scene moonlight independently."
+		row.add_child(picker)
+		picker.color_changed.connect(func(value): _report(app.weather.moon.set_color(key, value)))
+		moon_colors[key] = picker
+	var moon_grid := GridContainer.new()
+	moon_grid.columns = 2
+	layout.add_child(moon_grid)
+	for entry in [["brightness", "Moon brightness"], ["earthshine", "Earthshine"], ["glow", "Moon glow"], ["light_energy", "Moonlight energy"], ["lower", "Lower elevation"], ["upper", "Upper elevation"]]:
+		var key: String = entry[0]
+		var limits: Array = Moon.RANGES[key]
+		row = _row(moon_grid, entry[1])
+		var step := 0.1 if key in ["lower", "upper"] else (0.001 if key in ["earthshine", "light_energy"] else 0.01)
+		_sun_number(row, "moon_" + key, limits[0], limits[1], step, func(value): _report(app.weather.moon.set_parameter(key, value)))
+	row = _row(layout, "Moon motion")
+	moon_motion_choice = OptionButton.new()
+	moon_motion_choice.add_item("Moonrise")
+	moon_motion_choice.add_item("Moonset")
+	row.add_child(moon_motion_choice)
+	moon_seconds = SpinBox.new()
+	moon_seconds.min_value = 0
+	moon_seconds.max_value = 3600
+	moon_seconds.value = 30
+	moon_seconds.suffix = "s"
+	moon_seconds.tooltip_text = "Duration for the next Moon start/preview. Zero applies the endpoint instantly; preview requires a positive duration."
+	row.add_child(moon_seconds)
+	moon_seconds.get_line_edit().focus_exited.connect(moon_seconds.apply)
+	_button(row, "moon_start", "Start", func():
+		_commit_focus()
+		_report(app.weather.moon.start_motion("rise" if moon_motion_choice.selected == 0 else "set", moon_seconds.value))
+	)
+	row = _row(layout, "Moon preview (%)")
+	_sun_number(row, "moon_progress", 0.0, 100.0, 0.1, _preview_moon, true)
+	row = HBoxContainer.new()
+	layout.add_child(row)
+	_button(row, "moon_preview", "Preview Moon", func(): _commit_focus(); _preview_moon(numbers.moon_progress.value))
+	_button(row, "moon_hold", "Hold Moon", func(): _report(app.weather.moon.hold_motion()))
+	_button(row, "moon_resume", "Resume Moon", func(): _report(app.weather.moon.resume_motion()))
+	numbers.moon_direction.tooltip_text = "Same world heading convention as the Sun. Weather must be enabled; Moonlit Night provides a dark look."
+	numbers.moon_elevation.tooltip_text = "Manual elevation stops Moon motion. Rise/set use the lower/upper endpoints instead."
+	numbers.moon_diameter.tooltip_text = "Angular diameter: Earth average 0.518 deg (roughly 0.488-0.568 over its orbit); wider 0.05-10 range is artistic."
+	numbers.moon_phase.tooltip_text = "0/100 = New, 25 = First quarter, 50 = Full, 75 = Last quarter. Manual phase, not a calendar/astronomy prediction."
+	numbers.moon_roll.tooltip_text = "Rotates lunar north and the illuminated limb together. Zero: waxing is lit on the right, waning on the left."
+	numbers.moon_light_energy.tooltip_text = "Art-directed full-Moon direct illumination, scaled by phase and horizon visibility. No light below the horizon."
+	numbers.moon_earthshine.tooltip_text = "Faint illumination of the unlit lunar surface. Zero hides the dark side entirely."
+	numbers.moon_detail.tooltip_text = "Surface-marking contrast, 0 = smooth albedo, 1 = full texture detail. Does not remove the phase terminator."
+	numbers.moon_softness.tooltip_text = "Artistic texture mip blur (0-5) and a softer disk edge; not an arcsecond-calibrated seeing simulation."
+	numbers.moon_haze.tooltip_text = "Atmospheric optical depth (0 = clear). Air mass increases near the horizon, reducing disk contrast and dimming the disk, glow and direct moonlight."
+	for key in ["direction", "elevation", "diameter", "roll", "phase", "detail", "softness", "haze"]:
+		sun_sliders["moon_" + key].tooltip_text = numbers["moon_" + key].tooltip_text
 	row = HBoxContainer.new()
 	layout.add_child(row)
 	_button(row, "capture", "Capture take...", func(): app.take_save_dialog.popup_centered_ratio(0.8))
@@ -306,6 +396,11 @@ func _preview_sunrise(percent: float) -> void:
 	_commit_focus()
 	weather_choice.select(2)
 	_report(app.weather.preview_sunrise(percent / 100.0, weather_seconds.value))
+
+
+func _preview_moon(percent: float) -> void:
+	_commit_focus()
+	_report(app.weather.moon.start_motion("rise" if moon_motion_choice.selected == 0 else "set", moon_seconds.value, percent / 100.0, true))
 
 
 func _report(error: String) -> void:
@@ -466,6 +561,42 @@ func _refresh() -> void:
 	if app.weather.enabled and app.weather.preset == "sunrise":
 		sun_progress = app.weather.elapsed / app.weather.duration * 100.0 if app.weather.duration > 0.0 else 100.0
 	_sync_number("sun_progress", sun_progress)
+	var moon = app.weather.moon
+	toggles.moon_enabled.disabled = sun_locked
+	toggles.moon_enabled.set_pressed_no_signal(moon.state.enabled)
+	moon_phase_choice.disabled = sun_locked
+	moon_phase_choice.select(int(floor(float(moon.state.phase) * 8.0 + 0.5)) % 8)
+	moon_motion_choice.disabled = sun_locked
+	moon_seconds.editable = not sun_locked
+	toggles.moon_link_colors.disabled = sun_locked
+	toggles.moon_link_colors.set_pressed_no_signal(moon.state.link_colors)
+	for key in moon_colors:
+		var picker: ColorPickerButton = moon_colors[key]
+		picker.disabled = sun_locked or (moon.state.link_colors and key != "color")
+		if not picker.get_popup().visible:
+			picker.color = moon.color_for(key)
+	for palette in Moon.PALETTES:
+		actions["moon_palette_" + palette].disabled = sun_locked
+	actions.moon_appearance_reset.disabled = sun_locked
+	for key in moon.RANGES:
+		if key in ["elapsed", "duration"]:
+			continue
+		var value: float = moon.state[key]
+		if key == "phase":
+			value *= 100.0
+		elif key == "elevation":
+			value = moon.elevation()
+		numbers["moon_" + key].editable = not sun_locked
+		_sync_number("moon_" + key, value)
+	for key in ["moon_camera", "moon_reset", "moon_earth_size"]:
+		actions[key].disabled = sun_locked
+	for key in ["moon_start", "moon_preview", "moon_hold", "moon_resume"]:
+		actions[key].disabled = sun_locked or not app.weather.enabled
+	actions.moon_resume.disabled = actions.moon_resume.disabled or not moon.state.enabled or not moon.state.held or moon.state.motion == "idle" or moon.state.elapsed >= moon.state.duration
+	actions.moon_hold.disabled = actions.moon_hold.disabled or moon.state.held or moon.state.motion == "idle" or moon.state.elapsed >= moon.state.duration
+	numbers.moon_progress.editable = not sun_locked and app.weather.enabled
+	sun_sliders.moon_progress.editable = numbers.moon_progress.editable
+	_sync_number("moon_progress", (moon.state.elapsed / moon.state.duration * 100.0 if moon.state.duration > 0.0 else 100.0) if moon.state.motion != "idle" else 0.0)
 	displayed_instrument = instrument_id
 	displayed_cloud = cloud_id
 	_update_progress()
@@ -485,6 +616,11 @@ func _update_progress() -> void:
 		weather_status += " (transitioning)" if app.weather.operation_active else (" (held)" if app.weather.transition_held else "")
 		weather_status += ", sun %.1f deg / %.1f deg high" % [app.weather.sun_heading(), app.weather.current_look().elevation]
 		weather_status += ", disk %.3f deg" % app.weather.sun_appearance.diameter
+		if app.weather.moon.state.enabled:
+			weather_status += "\nMoon: %s, %.0f%% lit, %.1f deg high%s" % [
+				app.weather.moon.phase_name(), app.weather.moon.illuminated_fraction() * 100.0,
+				app.weather.moon.elevation(), " (held)" if app.weather.moon.state.held else "",
+			]
 	progress.text = "%s\n%s\n%s | Hail %d/%d active, %d allocated, %d ready\nWeather: %s\n%s" % [
 		"No MIDI selected" if score == null or score.selected_path.is_empty() else score.selected_path.get_file(),
 		"Create a cloud to play MIDI." if score == null else "Reference: %s. %s" % [reference, score.progress_text()],

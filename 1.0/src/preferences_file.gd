@@ -7,7 +7,7 @@ const DEFAULTS := {
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
 	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
 }
-const MENU_SCOPES := ["main", "ocean", "mood", "island", "flight", "ripples", "instruments", "clouds"]
+const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "flight", "ripples", "instruments", "clouds"]
 const RANGES := {
 	"ui_scale": [0.6, 1.4, 0.1], "ambient_volume": [0.0, 1.0, 0.01],
 	"music_volume": [0.0, 1.0, 0.01],
@@ -57,6 +57,8 @@ func validate_menus(menus: Dictionary) -> String:
 				return "Invalid saved %s defaults." % scope
 		elif not menus[scope] is Dictionary:
 			return "Invalid saved menu defaults: " + scope
+		elif scope == "scene" and not menus[scope].get("playback") is Dictionary:
+			return "Saved scene defaults require playback settings."
 		elif scope == "main" and (not menus[scope].get("playback") is Dictionary or (menus[scope].has("ocean") and not menus[scope].ocean is Dictionary)):
 			return "Saved main defaults require playback and valid optional ocean settings."
 	return ""
@@ -80,6 +82,11 @@ func load_preferences(path: String) -> Dictionary:
 	var menus: Variant = config.get_value("general", "menus", {})
 	if not menus is Dictionary:
 		return {"error": "Invalid saved menu defaults."}
+	if menus.get("scene") is String:
+		var parser := JSON.new()
+		if parser.parse(menus.scene) != OK:
+			return {"error": "Invalid saved scene JSON: " + parser.get_error_message()}
+		menus.scene = parser.data
 	message = validate_menus(menus)
 	return {"values": values, "menus": menus} if message.is_empty() else {"error": message}
 
@@ -92,7 +99,11 @@ func save_preferences(path: String, values: Dictionary, menus: Dictionary = {}) 
 		return message
 	var config := ConfigFile.new()
 	config.set_value("general", "version", 2)
-	config.set_value("general", "menus", menus)
+	var stored_menus := menus.duplicate()
+	if stored_menus.has("scene"):
+		# ConfigFile's native numeric formatting rounds scene transforms and parameters.
+		stored_menus.scene = JSON.stringify(stored_menus.scene, "", true, true)
+	config.set_value("general", "menus", stored_menus)
 	for key in DEFAULTS:
 		config.set_value("defaults", key, values[key])
 	var temporary := path + ".tmp-%d" % OS.get_process_id()

@@ -87,8 +87,10 @@ the mood **Save as default** button for colors and lighting.
 
 Ocean defaults override a startup scene's ocean settings. Old main-menu ocean
 snapshots remain a fallback, but explicit ocean defaults take precedence.
-New main-header saves contain playback settings only; resaving an old main
-snapshot preserves its ocean defaults in the separate scope. Scene JSON and offline
+New main-header saves capture the full applied scene, replacing older per-menu
+overrides. Save Ocean defaults afterward to override just its settings.
+Resaving an old main snapshot retains its currently applied ocean in the full
+scene. Scene JSON and offline
 takes continue to include the full applied ocean configuration, not pending
 edits; offline workers ignore personal defaults.
 
@@ -134,7 +136,8 @@ application restarts.
   This is **off by default**; choosing a file or saving preferences does not
   import it into the current session. Offline take JSON is not a scene JSON.
 - **Defaults:** UI scale and ocean/wind and WAV volume. Instrument instances
-  and their individual properties are saved from **Instruments...**.
+  and their individual properties are saved with the main scene snapshot or
+  independently from **Instruments...**.
 - **Recording:** real-time/offline mode and offline export resolution/frame
   rate. These do not change the live recorder's viewport-based capture quality.
 - **MIDI:** custom-boundary quiet-tail threshold (**-60 dBFS** by default,
@@ -159,11 +162,21 @@ area rather than preventing the rest of the application from starting.
 Offline render workers and automated tests ignore personal preferences so
 saved takes and test fixtures remain reproducible.
 
-#### Save defaults from individual menus
+#### Save the current scene or individual menus
 
 Use **Save as default** in these locations:
 
-- **Main header:** music selection, wave response and audio volumes.
+- **Main header:** save the current scene as the startup scene with one click:
+  camera position, viewing direction, FOV and movement speed; applied island
+  terrain, population and materials; weather preset and transition progress;
+  sun heading, elevation, size and glow; Moon position, phase, motion progress
+  and appearance; ocean, mood, instruments, clouds, ripples, music selection,
+  wave response, audio volumes, flight settings and recording configuration.
+  Move to your preferred view, apply your scene changes, then click this button.
+  It does not move the camera, regenerate terrain or interrupt the current scene.
+  It replaces older menu overrides so they cannot undo the saved composition.
+  It captures the **applied scene**, not unapplied Ocean/Island dialog edits.
+  No separate scene JSON or startup-import checkbox is needed.
 - **Ocean...:** ocean quality and all wave cascades, including staged edits not
   yet applied. These defaults are independent of playback and mood defaults.
 - **Beside Sun brightness:** sky, mood, colors and lighting.
@@ -180,18 +193,27 @@ Use **Save as default** in these locations:
   MIDI and spatial launch maps belong to clouds, independently of receivers.
 - **Offline recording options:** recording mode, resolution and frame rate.
 
-Each button changes only that area's saved defaults. It does not import a scene
-or interrupt current playback. Saving is blocked during recording, take capture
-or offline rendering. Failures are shown rather than replacing saved defaults.
+Other menus change only their area's saved defaults; saving one after the main
+snapshot overrides just that area on the next launch. No save button imports a
+scene or interrupts current playback. Saving is blocked during recording, take
+capture or offline rendering. Failures are shown rather than replacing saved defaults.
 Configuration returns on the next launch; playback, hail already in flight,
 automatic camera flight and recording do **not** resume.
+Weather and Moon transitions continue from their saved progress, with held
+previews remaining held. Saving is a configuration snapshot, not an offline
+performance take or a snapshot of individual waves, snowflakes or hail bodies.
 
 Startup order is: standard settings, general preferences, optional scene JSON,
-then saved per-menu overrides. Thus an explicitly saved menu wins over the
-startup JSON for that area; manual scene imports later in the session still
-apply normally. General volume preferences and saved main-menu volumes remain
-synchronized. Use **Settings > Restore standard defaults > Save as default**
-to clear all personal defaults.
+the saved main scene, then any later per-menu overrides. Thus the main scene
+restores your saved view even if a different startup JSON is configured.
+Manual scene imports later in the session still apply normally. Missing MIDI/WAV
+files in the main snapshot produce a warning without losing the saved view or
+weather; media paths remain references, not embedded copies. General volume
+preferences and saved main-scene volumes remain synchronized.
+Existing playback-only main defaults retain their original scope until you
+click the main button to save a complete scene.
+Use **Settings > Restore standard defaults > Save as default** to clear all
+personal defaults, including the saved startup scene.
 Use **Instruments > Save as default** to retain the desired startup collection,
 and **Clouds > Save as default** to retain cloud-to-instance references.
 Manually importing a scene later applies that scene's complete collection.
@@ -521,7 +543,7 @@ This is manual performance control, not the deferred high-level animation DSL.
 
 #### Weather presets and song cues
 
-The performance panel offers three art-directed looks, without a full
+The performance panel offers four art-directed looks, without a full
 meteorological simulation:
 
 - **Clear Day:** blue sky, sparse drifting clouds, high warm sunlight and gentler
@@ -533,6 +555,10 @@ meteorological simulation:
   the horizon, then raises it to eighteen degrees while warming the sky, water and lighting.
   Applying Sunrise deliberately restarts dawn rather than fading from noon;
   choose the duration to fit an introduction or musical crescendo.
+- **Moonlit Night:** a dark blue sky, sparse clouds, subdued ambient water
+  lighting and an enabled Moon. It moves the Sun below the horizon, sets its
+  energy to zero, and exits a fixed solar elevation override. Moon composition
+  and lunar phase are retained.
 
 Transitions use eased interpolation over **0-3600 seconds**; zero applies the
 final look immediately. The panel defaults to 30 seconds. Applying another
@@ -561,7 +587,8 @@ Flakes fade below mean sea level and at the volume edges. They do not accumulate
 on terrain, freeze the ocean, or collide with roofs/instruments. Exponential mist
 replaces volumetric fog while weather is active to keep GPU cost bounded.
 
-Weather is off at startup unless restored from imported scene settings.
+Weather is off at startup unless restored from imported scene settings or a
+main-header **Save as default** snapshot.
 **Export settings / Import settings** preserve the active look, transition,
 snow amount and seed; older settings without weather remain supported.
 Mood's **Save as default** saves the pre-weather mood, not the active weather cue.
@@ -656,6 +683,117 @@ overrides from the current scene; missing appearance defaults to Earth size.
 Choose cues explicitly for a song, or issue these commands from a script.
 There is no automatic Christmas/epic-song classifier, song-cue editor, storm
 simulation or animation DSL in this implementation.
+
+##### Textured Moon, phases and rise/set
+
+Restart Shen after building, then choose **Performance... > Weather > Moonlit
+Night > Apply** (use 0 seconds for an instant night look). The **Moon
+(world-fixed)** section controls a separate Moon; it can also appear in the
+other weather presets. Moon **On** alone does not enable weather. Like the
+Sun, composition can be prepared while weather is Off and is restored by
+settings imports and offline takes.
+
+- **Moon heading / Use camera heading:** the same 0-degree world -Z,
+  90-degree +X convention as the Sun. The position stays fixed in the world
+  when the camera moves. Camera alignment ignores pitch and rejects vertical aim.
+- **Moon elevation:** manual placement from -15 to 85 degrees. Editing stops
+  any running/held Moon motion.
+- **Moon diameter / Earth size:** perspective-correct angular diameter;
+  default 0.518 degrees, with an artistic range of 0.05-10 degrees. Earth's
+  approximate real orbital range is 0.488-0.568 degrees. Narrow the camera FOV
+  to obtain a telephoto view. Size does not change shadow softness or water
+  reflection width.
+- **Moon phase / Lunar cycle:** presets or a continuous cycle percentage:
+  0/100 = New, 25 = First quarter, 50 = Full, 75 = Last quarter. Waxing
+  illuminates the right side at zero tilt; waning illuminates the left.
+  A sphere-lit terminator produces crescents and gibbous phases, rather than
+  scaling or sliding an image.
+- **Moon tilt:** rotates the lunar pole, surface markings and illuminated limb
+  together, for either hemisphere's scene composition.
+- **Surface detail:** controls surface-marking contrast from 0 (smooth average
+  albedo) to 1 (full texture detail), independently of lunar phase. The new-scene
+  default is 0.6 so the Moon is less like a sharply printed map.
+- **Surface softness:** 0-5 levels of texture mip blur, plus a gently softened
+  disk edge. Default 1; increase for a less telescopic look. The build explicitly
+  generates the lunar texture mipmaps required by this control.
+- **Atmospheric haze:** optical depth from 0 (clear) to 1, default 0.03.
+  A Kasten-Young air-mass approximation makes attenuation stronger near the
+  horizon. Haze reduces surface contrast and dims the disk, glow and direct
+  moonlight together; it does not recolor the rest of the night sky.
+- **Moon color / Natural, Warm, Amber, Blood red:** quick color starting points,
+  or use the color picker for any RGB/HSV/hex tint. These presets change color
+  and enable linking, not phase, size, motion, brightness or detail.
+- **Link glow and scene lighting to Moon color:** enabled by default so tinting
+  the Moon also tints its atmospheric halo and directional moonlight, including
+  water highlights and lit scenery. Uncheck to customize **Moon glow color**
+  and **Moonlight color** independently. Unlinking copies the current Moon
+  tint to both controls so it does not jump to a different look.
+- **Reset Moon appearance:** restores gentler detail/softness/haze defaults and
+  natural linked colors without changing phase, position, motion or brightness.
+- **Moon brightness / Earthshine / Moon glow:** independent disk brightness,
+  faint dark-side illumination, and atmospheric halo. Set Earthshine to zero
+  for a fully dark New Moon. Glow scales with illuminated fraction.
+- **Moonlight energy:** art-directed direct lighting at Full Moon, reduced by
+  a Lambertian phase function and faded to zero at the horizon. The disk is
+  not baked into sky reflections as a duplicate light. Partial disk visibility
+  at the horizon does not cause underwater or below-horizon direct lighting.
+- **Lower / Upper elevation:** ascending endpoints for both trajectories.
+  **Moonrise** travels lower to upper; **Moonset** reverses them at the chosen
+  world heading. Use different headings for separately staged rise/set shots.
+- **Moon motion / Start:** choose rise/set and 0-3600 seconds. Zero jumps to
+  the endpoint. **Moon preview (%) / Preview Moon** scrubs and holds a pose,
+  using a positive duration; **Hold Moon / Resume Moon** operate independently
+  of **Hold weather** and solar transitions. Preview pause freezes both.
+- **Reset Moon:** restores all Moon defaults and switches the Moon off.
+  **Earth size** only resets angular diameter.
+
+The bundled 2K map comes from NASA's
+[CGI Moon Kit](https://science.nasa.gov/svs/cgi-moon-kit/), using LRO/LROC/LOLA
+data. The original, source acknowledgment, checksum and reuse terms are in
+[`../../assets/moon/`](../../assets/moon/README.md). NASA's media guidelines
+permit this simulation use with acknowledgment and no implied endorsement;
+the map is not represented as CC0. The build copies the map and its notice into
+the runtime, with no network download when running the application.
+
+This is a manually composed scene, not an ephemeris: phase, lunar tilt and
+solar/lunar directions are independent, with no date, observer latitude,
+astronomical orbit, libration, eclipse or atmospheric-refraction calculation.
+Surface shading uses a smooth sphere and Lambert illumination, not crater
+displacement, photometric opposition surge or fully physical lunar illuminance.
+No automatic lunar-month animation is applied.
+Clear terrestrial skies can still show substantial lunar detail, especially
+with a telephoto view. Atmospheric seeing softens fine structure, while haze
+reduces contrast and extinction changes apparent brightness/color. The softness
+control is an artistic filter, not an arcsecond-calibrated turbulent atmosphere
+or animated distortion. Haze is an achromatic approximation; choose a warm/red
+tint manually for horizon, dust, smoke or blood-Moon-style compositions. The
+Blood red preset is not a simulation of Earth's eclipse shadow. The existing
+weather ambient sky/water colors are not recolored by the Moon tint.
+
+For a softer look, start with detail 0.3-0.6, softness 1-2, and haze 0.03-0.1.
+Use **Blood red** with linked colors for a consistent disk, halo and moonlight;
+adjust existing brightness/glow/energy controls to taste.
+
+Scripts use `$Weather.moon.set_parameter("phase", 0.25)` (cycle fraction),
+`set_parameter("direction", 120.0)`, `set_parameter("diameter", 2.0)`,
+`set_enabled(true)`, `use_camera_heading()`,
+`start_motion("rise", 30.0)`, `start_motion("set", 30.0, 0.5, true)` (held
+preview), `hold_motion()`, `resume_motion()` and `reset_settings()`. Each returns
+`""` on success or an error to handle. Weather must be enabled to start/preview
+motion. Edits are allowed during take capture, but blocked during preview
+pause and offline replay. Legacy weather snapshots without Moon state default
+to Moon off; recordings preserve phases, motion direction, endpoints and exact
+held progress, including backward and repeated seeks.
+Appearance commands include `set_parameter("detail", 0.4)`,
+`set_parameter("softness", 2.0)`, `set_parameter("haze", 0.05)`,
+`set_palette("Blood red")`, `set_color("color", Color(1.0, 0.6, 0.3))`,
+`set_link_colors(false)`, `set_color("glow_color", Color(1.0, 0.3, 0.1))`,
+`set_color("light_color", Color(0.8, 0.2, 0.1))` and `reset_appearance()`.
+These return error strings too. Colors must be opaque RGB values in 0-1;
+unlink before editing auxiliary colors. Settings and takes preserve all
+appearance values. Original Moon snapshots without these optional fields keep
+their original full-detail, zero-softness/zero-haze style and independent
+lighting colors; **Reset Moon appearance** opts them into the gentler defaults.
 
 #### Ocean emergence and script-facing commands
 

@@ -183,9 +183,9 @@ func _run() -> void:
 	check(controls.draft.cascades[0].wind_speed == precise, "scene import refreshes the native fields")
 	scene.general_settings.default_buttons.main.pressed.emit()
 	saved = preferences.load_preferences(config_path)
-	check(not saved.menus.main.has("ocean") and equivalent(saved.menus.ocean, saved_ocean), "saving main playback defaults does not overwrite independent ocean defaults")
+	check(saved.menus.keys() == ["scene"] and equivalent(saved.menus.scene.ocean, settings.ocean_snapshot(scene)), "main scene defaults capture the applied ocean instead of stale independent ocean defaults")
 	# Older main-menu ocean snapshots remain a fallback, below explicit ocean defaults.
-	saved.menus.main.ocean = settings.ocean_snapshot(scene)
+	saved.menus = {"main": {"playback": saved.menus.scene.playback, "ocean": settings.ocean_snapshot(scene)}, "ocean": saved_ocean}
 	saved.menus.main.ocean.cascades[0].wind_speed = 33.0
 	saved.values.scene_file = scene_path
 	saved.values.load_scene_on_start = true
@@ -229,7 +229,7 @@ func _run() -> void:
 	check(equivalent(settings.ocean_snapshot(legacy), saved.menus.main.ocean), "older main-menu ocean defaults still restore as a fallback")
 	legacy.general_settings.default_buttons.main.pressed.emit()
 	var migrated: Dictionary = preferences.load_preferences(config_path)
-	check(not migrated.menus.main.has("ocean") and equivalent(migrated.menus.ocean, saved.menus.main.ocean), "resaving older main defaults preserves their ocean settings in the independent scope")
+	check(migrated.menus.keys() == ["scene"] and equivalent(migrated.menus.scene.ocean, saved.menus.main.ocean), "resaving older main defaults preserves their restored ocean in the complete scene")
 	legacy.queue_free()
 	await process_frame
 	for filename in DirAccess.get_files_at(folder):
