@@ -19,6 +19,18 @@ or download code. License and attribution files remain with each component.
   geometry, including before the first weather cue in offline exports.
   Spectrum shaders use `rgba32f` to match their allocated texture, and kernels
   without push constants no longer issue an invalid empty Vulkan push.
+  The 512m clipmaps retain their detailed inner waves but project their outer
+  rim to the perspective horizon. Waves/ripple displacement fade to mean sea
+  level before that rim; far-water shading and depth use ray/plane intersections
+  so distant land is not incorrectly submerged. Conservative CPU bounds retain
+  the shader-expanded surface at elevated viewpoints. This closes the former
+  sky band beyond the finite mesh without adding vertices or FFT cascades.
+  The bundled clipmap material enables `infinite_horizon`; custom plane meshes
+  must leave that mesh-specific option disabled.
+  Water specular lighting honors light color and energy and rejects back-facing
+  reflection lobes. Bounded Fresnel inputs prevent negative diffuse lighting.
+  Directional sunlight fades out at the world horizon, preventing underwater-sun
+  glitter and mirrored highlights; local lights remain independent.
 - `imgui-godot`: [pkdawson/imgui-godot](https://github.com/pkdawson/imgui-godot)
   v6.2.1, commit `5b5081bc660d0a04325573861bc4e4420a0c29ba`.
   The GDScript binding generator uses the invoking Python interpreter and

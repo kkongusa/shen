@@ -98,6 +98,7 @@ func _run() -> void:
 	RenderingServer.global_shader_parameter_set("normals", flat)
 	RenderingServer.global_shader_parameter_set("num_cascades", 1)
 	var material: ShaderMaterial = water.material_override
+	material.set_shader_parameter("infinite_horizon", false)
 	material.set_shader_parameter("map_scales", PackedVector4Array([Vector4(0.01, 0.01, 0, 0)]))
 	var camera: Camera3D = scene.ocean.get_node("Camera")
 	camera.fov = 60.0

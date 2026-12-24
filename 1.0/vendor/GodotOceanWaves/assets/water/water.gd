@@ -88,6 +88,9 @@ func _init() -> void:
 	rng.set_seed(1234) # This seed gives big waves!
 
 func _ready() -> void:
+	# The vertex shader projects the clipmap rim to infinity, beyond the mesh's CPU bounds.
+	custom_aabb = AABB(Vector3(-10000000, -10000000, -10000000), Vector3(20000000, 20000000, 20000000))
+	ignore_occlusion_culling = true
 	RenderingServer.global_shader_parameter_set(&'water_color', water_color.srgb_to_linear())
 	RenderingServer.global_shader_parameter_set(&'foam_color', foam_color.srgb_to_linear())
 	_update_optics_uniforms()

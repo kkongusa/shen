@@ -67,6 +67,316 @@ func gpu_time() -> float:
 	return total / 16.0
 
 
+func water_difference(first: Image, second: Image) -> Vector2:
+	var total := 0.0
+	var peak := 0.0
+	var count := 0
+	for y in range(first.get_height() / 2 + 20, first.get_height() - 20, 3):
+		for x in range(20, first.get_width() - 20, 3):
+			var a := first.get_pixel(x, y)
+			var b := second.get_pixel(x, y)
+			var difference := maxf(absf(a.r - b.r), maxf(absf(a.g - b.g), absf(a.b - b.b)))
+			total += difference
+			peak = maxf(peak, difference)
+			count += 1
+	return Vector2(total / count, peak)
+
+
+func direct_water_lighting(scene: Node) -> void:
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var sun: DirectionalLight3D = scene.weather.sun
+	var old_camera := camera.global_transform
+	var old_sun := sun.global_transform
+	var old_color := sun.light_color
+	var old_energy := sun.light_energy
+	var old_visible := sun.visible
+	var old_environment: Environment = scene.weather.world.environment
+	var old_mode := scene.process_mode
+	scene.process_mode = Node.PROCESS_MODE_DISABLED
+	scene.get_node("Controls").hide()
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0.06, 0.08, 0.12)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color.WHITE
+	environment.ambient_light_energy = 0.2
+	scene.weather.world.environment = environment
+	camera.global_position = Vector3(0, 10, 0)
+	camera.look_at(camera.global_position + Vector3.FORWARD, Vector3.UP)
+	scene.ocean._physics_process(0.0)
+	sun.hide()
+	await ticks(8)
+	await RenderingServer.frame_post_draw
+	var baseline := root.get_texture().get_image()
+	var images: Array[Image] = []
+	for sample in [[5.0, 1.0], [5.0, 0.001], [-1.0, 1.0], [-5.0, 1.0], [-7.0, 1.0]]:
+		sun.show()
+		sun.light_color = Color(1.0, 0.25, 0.05)
+		sun.light_energy = sample[1]
+		sun.global_rotation_degrees = Vector3(-sample[0], 180, 0)
+		await ticks(5)
+		await RenderingServer.frame_post_draw
+		images.append(root.get_texture().get_image())
+		await screenshot("weather-direct-sun-%s-%s" % [sample[0], sample[1]])
+	var above := water_difference(images[0], baseline)
+	var dimmed := water_difference(images[1], baseline)
+	print("Direct ocean lighting: daylight %s, dimmed %s" % [above, dimmed])
+	check(above.x > 0.005, "above-horizon sun still produces a visible glitter path")
+	check(dimmed.x < above.x * 0.05, "ocean specular respects directional light energy")
+	for index in range(2, images.size()):
+		var difference := water_difference(images[index], baseline)
+		print("Below-horizon ocean lighting %d: %s" % [index, difference])
+		check(difference.x < 0.001 and difference.y < 0.02, "no direct sun glitter or hourglass remains below the horizon")
+	sun.global_rotation_degrees = Vector3(-5, 180, 0)
+	sun.light_energy = 1.0
+	sun.light_color = Color.RED
+	await ticks(5)
+	await RenderingServer.frame_post_draw
+	var red_image := root.get_texture().get_image()
+	var red_change := Vector2.ZERO
+	var minimum_red := 0.0
+	var count := 0
+	for y in range(red_image.get_height() / 2 + 20, red_image.get_height() - 20, 6):
+		for x in range(20, red_image.get_width() - 20, 6):
+			var a := red_image.get_pixel(x, y)
+			var b := baseline.get_pixel(x, y)
+			red_change += Vector2(a.r - b.r, absf(a.b - b.b))
+			minimum_red = minf(minimum_red, a.r - b.r)
+			count += 1
+	red_change /= count
+	check(red_change.x > 0.005 and red_change.y < 0.001, "sun glitter takes the light color rather than remaining white")
+	check(minimum_red >= -0.005, "wave lighting stays nonnegative on back-facing normal-map slopes")
+	sun.global_rotation_degrees = Vector3(7, 180, 0)
+	var point := OmniLight3D.new()
+	point.omni_range = 60.0
+	point.light_energy = 5.0
+	point.light_color = Color(0.1, 0.5, 1.0)
+	scene.add_child(point)
+	point.global_position = Vector3(0, 8, -20)
+	await ticks(5)
+	await RenderingServer.frame_post_draw
+	check(water_difference(root.get_texture().get_image(), baseline).x > 0.005, "local lights can illuminate water while the sun is below the horizon")
+	point.queue_free()
+	sun.global_transform = old_sun
+	sun.light_color = old_color
+	sun.light_energy = old_energy
+	sun.visible = old_visible
+	camera.global_transform = old_camera
+	scene.weather.world.environment = old_environment
+	scene.get_node("Controls").show()
+	scene.process_mode = old_mode
+	scene.ocean._physics_process(0.0)
+	await ticks(2)
+
+
+func ocean_horizon(scene: Node) -> void:
+	var water = scene.ocean.get_node("Water")
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var old_camera := camera.global_transform
+	var old_far := camera.far
+	var old_fov := camera.fov
+	var old_mode := scene.process_mode
+	var old_environment: Environment = scene.weather.world.environment
+	var old_material: ShaderMaterial = water.material_override
+	var old_quality: int = water.mesh_quality
+	scene.process_mode = Node.PROCESS_MODE_DISABLED
+	scene.get_node("Controls").hide()
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0, 0, 1)
+	scene.weather.world.environment = environment
+	# Keep the real vertex/depth shader; flat colors isolate coverage from reflections and fog.
+	var shader := Shader.new()
+	shader.code = old_material.shader.code.replace("render_mode world_vertex_coords,", "render_mode unshaded, world_vertex_coords,").replace(
+		"}\n\nfloat smith_masking_shadowing", "\tALBEDO = vec3(0.0, 1.0, 0.0);\n\tEMISSION = vec3(0.0);\n}\n\nfloat smith_masking_shadowing")
+	var material: ShaderMaterial = old_material.duplicate()
+	material.shader = shader
+	var scales: PackedVector4Array = material.get_shader_parameter("map_scales")
+	for index in scales.size():
+		var scale := scales[index]
+		scale.z = 0.0
+		scale.w = 0.0
+		scales[index] = scale
+	material.set_shader_parameter("map_scales", scales)
+	water.material_override = material
+	camera.fov = 60.0
+	camera.far = 400.0
+	for quality in [water.MeshQuality.LOW, water.MeshQuality.HIGH]:
+		water.mesh_quality = quality
+		for height in [10.0, 80.0, 1000.0]:
+			for heading in [0.0, 37.0]:
+				camera.global_position = Vector3(1200, height, -800)
+				var angle := deg_to_rad(heading)
+				camera.look_at(camera.global_position + Vector3(sin(angle), 0.0, -cos(angle)), Vector3.UP)
+				scene.ocean._physics_process(0.0)
+				await ticks(3)
+				await RenderingServer.frame_post_draw
+				var image := root.get_texture().get_image()
+				var covered := 0
+				for x in [int(image.get_width() * 0.2), image.get_width() / 2, int(image.get_width() * 0.8)]:
+					for below in [2, 5, 12]:
+						var pixel := image.get_pixel(x, image.get_height() / 2 + below)
+						if pixel.g > pixel.b + 0.2:
+							covered += 1
+				check(covered == 9, "ocean reaches the true horizon: quality %d, height %.0f, heading %.0f (%d/9 pixels)" % [quality, height, heading, covered])
+				if quality == water.MeshQuality.HIGH and height == 80.0 and heading == 0.0:
+					await screenshot("weather-horizon-coverage")
+	camera.far = 4000.0
+	camera.fov = 30.0
+	camera.global_position = Vector3(1200, 40, -800)
+	camera.look_at(camera.global_position + Vector3.FORWARD, Vector3.UP)
+	scene.ocean._physics_process(0.0)
+	var marker := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(40, 20, 2)
+	marker.mesh = box
+	var red := StandardMaterial3D.new()
+	red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	red.albedo_color = Color.RED
+	marker.material_override = red
+	scene.add_child(marker)
+	marker.global_position = Vector3(1200, 0, -1600)
+	await ticks(4)
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	var above := camera.unproject_position(marker.global_position + Vector3(0, 2, 1))
+	var below := camera.unproject_position(marker.global_position + Vector3(0, -2, 1))
+	var land := image.get_pixelv(Vector2i(above))
+	var submerged := image.get_pixelv(Vector2i(below))
+	check(land.r > land.g + 0.2 and submerged.g > submerged.r + 0.2, "distant water preserves terrain above sea level and occludes terrain below it")
+	marker.queue_free()
+	water.material_override = old_material
+	water.mesh_quality = old_quality
+	camera.global_transform = old_camera
+	camera.far = old_far
+	camera.fov = old_fov
+	scene.weather.world.environment = old_environment
+	scene.get_node("Controls").show()
+	scene.process_mode = old_mode
+	scene.ocean._physics_process(0.0)
+	await ticks(2)
+
+
+func sun_composition(scene: Node, settings_file: RefCounted, settings_path: String) -> void:
+	var weather = scene.weather
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var original_camera := camera.global_transform
+	check(not weather.set_sun_direction(NAN).is_empty() and not weather.set_sun_direction(361.0).is_empty(), "invalid sun direction is rejected")
+	check(not weather.set_sun_elevation(-16.0).is_empty() and not weather.set_sunrise_range(20.0, 10.0).is_empty(), "invalid elevations and descending sunrise ranges are rejected")
+	check(weather.set_sun_direction(73.5).is_empty() and not weather.enabled, "sun direction can be composed before enabling weather")
+	check(weather.set_sun_elevation(12.0).is_empty(), "compose a fixed sun elevation")
+	for name in ["clear_day", "winter_snow"]:
+		check(weather.set_preset(name, 0.0).is_empty(), "apply " + name + " with composed sun")
+		check(is_equal_approx(weather.sun_heading(), 73.5) and is_equal_approx(weather.current_look().elevation, 12.0), "weather changes preserve composed direction and fixed elevation")
+	for heading in [0.0, 90.0, 180.0, 270.0, 360.0]:
+		check(weather.set_sun_direction(heading).is_empty(), "apply cardinal sun direction")
+		var angle := deg_to_rad(heading)
+		var elevation := deg_to_rad(12.0)
+		var expected := Vector3(sin(angle) * cos(elevation), sin(elevation), -cos(angle) * cos(elevation))
+		check(weather.sun.global_basis.z.is_equal_approx(expected), "sky light points toward the requested world heading, not its opposite")
+	camera.look_at(camera.global_position + Vector3(1, 0.4, -1), Vector3.UP)
+	check(weather.use_camera_heading().is_empty() and is_equal_approx(weather.sun_heading(), 45.0), "camera heading ignores pitch and uses world orientation")
+	var direction: Vector3 = weather.sun.global_basis.z
+	camera.rotate_y(0.7)
+	await ticks(2)
+	check(weather.sun.global_basis.z.is_equal_approx(direction), "moving the camera does not drag the composed sun")
+	camera.global_rotation = Vector3(PI / 2.0, 0, 0)
+	check(not weather.use_camera_heading().is_empty() and is_equal_approx(weather.sun_heading(), 45.0), "vertical camera aim fails without changing sun direction")
+	check(weather.set_preset("clear_day", 0.0).is_empty() and weather.set_sun_elevation(20.0).is_empty(), "prepare a visible sun alignment")
+	camera.look_at(camera.global_position + weather.sun.global_basis.z, Vector3.UP)
+	weather.set_paused(true)
+	await ticks(8)
+	await RenderingServer.frame_post_draw
+	var centered := root.get_texture().get_image()
+	await screenshot("weather-sun-position")
+	check(weather.set_sun_direction(105.0).is_empty(), "move sun away from the same camera view")
+	await ticks(8)
+	await RenderingServer.frame_post_draw
+	var away := root.get_texture().get_image()
+	var center := Vector2i(centered.get_width() / 2, centered.get_height() / 2)
+	var sun_difference := 0.0
+	for y in range(-3, 4):
+		for x in range(-3, 4):
+			sun_difference += centered.get_pixelv(center + Vector2i(x, y)).r - away.get_pixelv(center + Vector2i(x, y)).r
+	check(sun_difference / 49.0 > 0.15, "rendered sun disk is actually at the composed view direction: %.3f" % (sun_difference / 49.0))
+	check(weather.preview_sunrise(0.35, 30.0).is_empty(), "preview sunrise just above the actual horizon")
+	direction = weather.sun.global_basis.z
+	camera.look_at(camera.global_position + Vector3(direction.x, 0, direction.z), Vector3.UP)
+	await ticks(8)
+	await RenderingServer.frame_post_draw
+	var horizon := root.get_texture().get_image()
+	center = Vector2i(horizon.get_width() / 2, horizon.get_height() / 2)
+	var sun_edge := horizon.get_pixel(center.x, center.y - 2)
+	var nearby_sky := horizon.get_pixel(center.x + 80, center.y - 2)
+	check(sun_edge.r > nearby_sky.r + 0.12, "sunrise disk remains visible immediately above the waterline instead of disappearing into a gap")
+	await screenshot("weather-horizon-sunrise")
+	check(weather.preview_sunrise(0.1, 30.0).is_empty(), "preview actual twilight with the sun fully below the horizon")
+	var old_mode := scene.process_mode
+	scene.process_mode = Node.PROCESS_MODE_DISABLED
+	await ticks(8)
+	await RenderingServer.frame_post_draw
+	var twilight := root.get_texture().get_image()
+	await screenshot("weather-below-horizon-twilight")
+	weather.sun.hide()
+	await ticks(8)
+	await RenderingServer.frame_post_draw
+	var hidden := root.get_texture().get_image()
+	var night_difference := water_difference(twilight, hidden)
+	print("Actual twilight direct sun difference: ", night_difference)
+	check(night_difference.x < 0.001 and night_difference.y < 0.02, "actual twilight has no phantom glitter or sun-shaped water artifact")
+	var ambient_level := 0.0
+	var ambient_pixels := 0
+	for y in range(twilight.get_height() / 2 + 20, twilight.get_height() - 20, 8):
+		for x in range(twilight.get_width() / 2, twilight.get_width() - 20, 8):
+			ambient_level += twilight.get_pixel(x, y).get_luminance()
+			ambient_pixels += 1
+	ambient_level /= ambient_pixels
+	print("Twilight ambient water luminance: ", ambient_level)
+	check(ambient_level > 0.001, "removing phantom sun reflections retains ambient twilight visibility")
+	scene.process_mode = old_mode
+	weather.set_paused(false)
+	camera.global_transform = original_camera
+	check(weather.set_sunrise_range(-4.0, 28.0).is_empty(), "set custom sunrise endpoints")
+	check(weather.preview_sunrise(0.5, 8.0).is_empty(), "scrub and hold a custom sunrise")
+	check(not weather.sun_position.fixed_elevation and is_equal_approx(weather.current_look().elevation, 12.0), "preview uses custom eased endpoints and exits fixed-elevation mode")
+	var held: Dictionary = weather.current_look()
+	var phase: float = weather.clock
+	await ticks(4)
+	check(weather.current_look() == held and weather.clock > phase and weather.transition_held and not weather.operation_active, "scrubbing holds lighting while decorative weather continues")
+	check(not weather.preview_sunrise(0.5, 0.0).is_empty() and not weather.preview_sunrise(1.1).is_empty(), "invalid preview duration and progress fail explicitly")
+	check(settings_file.export_settings(scene, settings_path).is_empty(), "export composed and held sun settings")
+	check(weather.disable().is_empty() and settings_file.import_settings(scene, settings_path).is_empty(), "restore composed sun scene")
+	check(weather.transition_held and not weather.operation_active and is_equal_approx(weather.sun_heading(), 105.0) and weather.current_look() == held, "settings preserve direction, endpoints and exact held progress")
+	var anchor: Dictionary = weather.settings_snapshot()
+	weather.restore_settings(anchor, true, 1.0)
+	var first_wind: Vector2 = weather.wind_offset
+	weather.restore_settings(anchor, true, 2.0)
+	var wind: Array = held.wind
+	check(weather.current_look() == held and weather.wind_offset.is_equal_approx(first_wind + Vector2(wind[0], wind[1])), "held replay freezes sunrise but analytically advances wind")
+	check(not weather.set_sun_direction(0.0).is_empty() and not weather.preview_sunrise(0.2).is_empty(), "sun editing is blocked during replay")
+	weather.restore_settings(anchor)
+	check(weather.resume_sunrise().is_empty() and weather.operation_active, "resume from held progress")
+	check(weather.current_look() == held, "resuming does not jump the sun or lighting")
+	await ticks(3)
+	weather.cancel()
+	check(weather.current_look().elevation > 12.0 and weather.transition_held, "resumed sunrise continues toward its custom end and can be held again")
+	var invalid := anchor.duplicate(true)
+	invalid.sun_position.direction = INF
+	check(not weather.validate_settings(invalid).is_empty(), "non-finite serialized sun positioning is rejected")
+	invalid = anchor.duplicate(true)
+	invalid.transition_held = "yes"
+	check(not weather.validate_settings(invalid).is_empty(), "malformed serialized hold state is rejected")
+	var legacy := anchor.duplicate(true)
+	legacy.erase("sun_position")
+	legacy.erase("transition_held")
+	check(weather.validate_settings(legacy).is_empty(), "existing v4 weather snapshots remain readable")
+	weather.restore_settings(legacy)
+	check(not weather.transition_held and not weather.sun_position.direction_enabled, "legacy snapshots do not inherit later sun overrides")
+	check(weather.reset_sun_position().is_empty(), "restore preset sun positioning")
+	check(weather.sun_position == weather.SUN_DEFAULTS, "Reset restores direction, elevation mode and sunrise defaults")
+	weather.reset()
+
+
 func _run() -> void:
 	var scene = load("res://waves1.tscn").instantiate()
 	scene.use_preferences = false
@@ -81,6 +391,13 @@ func _run() -> void:
 	var hail = scene.get_node("Hail")
 	var clouds = scene.get_node("Clouds")
 	var settings_file = preload("res://settings_file.gd").new()
+	await ocean_horizon(scene)
+	await direct_water_lighting(scene)
+	if failures > 0:
+		scene.queue_free()
+		await process_frame
+		quit(1)
+		return
 	check(not weather.enabled and weather.snow == null, "legacy startup preserves the original scene without snow allocation")
 	scene.mood._set_blend(0.37)
 	var original_mood: Dictionary = scene.mood.settings_snapshot()
@@ -182,6 +499,7 @@ func _run() -> void:
 	check(weather.set_preset("clear_day", 2.0).is_empty(), "start a transition before scene restoration")
 	weather.reset()
 	check(not weather.enabled and finishes.size() == 3 and not finishes[2][1], "scene restoration cancels an outstanding scripted transition")
+	await sun_composition(scene, settings_file, settings_path)
 	var panel = scene.performance_controls
 	panel.pressed.emit()
 	await ticks(3)
@@ -192,8 +510,33 @@ func _run() -> void:
 	line.text = "7"
 	await click(panel.actions.weather_apply)
 	check(weather.enabled and weather.preset == "winter_snow" and weather.duration == 7.0, "native Apply commits pending typed duration and selected preset")
+	line = panel.numbers.sun_direction.get_line_edit()
+	line.grab_focus()
+	await ticks(1)
+	line.text = "73.5"
+	await click(panel.toggles.sun_fixed)
+	check(is_equal_approx(weather.sun_heading(), 73.5), "native sun controls commit typed heading when focus leaves")
+	panel.sun_sliders.sun_direction.value = 140.0
+	check(is_equal_approx(weather.sun_heading(), 140.0) and is_equal_approx(panel.numbers.sun_direction.value, 140.0), "direction slider and numeric input share the actual sun heading")
+	await click(panel.actions.sun_preview)
+	check(weather.preset == "sunrise" and weather.transition_held and weather.elapsed == 0.0, "native Preview can hold dawn at zero without first moving the slider")
+	panel.sun_sliders.sun_progress.value = 50.0
+	check(weather.preset == "sunrise" and weather.transition_held and is_equal_approx(weather.elapsed / weather.duration, 0.5), "preview slider holds the actual sunrise at the chosen progress")
+	panel._refresh()
+	check(is_equal_approx(panel.sun_sliders.sun_progress.value, 50.0), "refresh does not change held slider progress")
+	var scroll: ScrollContainer = panel.dialog.find_children("*", "ScrollContainer", true, false)[0]
+	scroll.ensure_control_visible(panel.numbers.sun_progress)
+	await ticks(2)
+	await screenshot("weather-sun-controls")
+	await click(panel.actions.sun_resume)
+	check(weather.operation_active and not weather.transition_held, "native Resume continues the scrubbed sunrise")
+	scene._toggle_preview_pause()
+	panel._refresh()
+	check(not panel.numbers.sun_direction.editable and not panel.sun_sliders.sun_progress.editable and panel.actions.sun_camera.disabled and not weather.set_sun_direction(0.0).is_empty(), "sun controls and script commands obey preview pause")
+	scene._toggle_preview_pause()
 	panel.dialog.hide()
 	check(weather.disable().is_empty(), "reset before recording")
+	check(weather.set_sun_direction(137.0).is_empty() and weather.set_sunrise_range(-5.0, 25.0).is_empty(), "prepare composed sun for recording")
 	var capture = scene.take_capture
 	var take_path := prefix + ".json"
 	check(capture.start(take_path, scene).is_empty(), "start weather-aware capture")
@@ -204,6 +547,12 @@ func _run() -> void:
 	await ticks(3)
 	check(weather.set_preset("sunrise", 1.0).is_empty(), "record sunrise cue")
 	await create_timer(1.2).timeout
+	check(weather.preview_sunrise(0.4, 2.0).is_empty(), "record held sunrise preview")
+	await create_timer(0.15).timeout
+	check(weather.set_sun_direction(235.0).is_empty(), "record live sun repositioning")
+	await create_timer(0.15).timeout
+	check(weather.resume_sunrise().is_empty(), "record resume from held progress")
+	await ticks(3)
 	check(weather.disable().is_empty(), "record Weather Off")
 	await ticks(3)
 	capture.stop()
@@ -216,11 +565,14 @@ func _run() -> void:
 		var track: Array = take.data.weather_track
 		var winter_index := -1
 		var sunrise_index := -1
+		var held_index := -1
 		for index in track.size():
 			if winter_index == -1 and track[index].state.enabled and track[index].state.preset == "winter_snow":
 				winter_index = index
-			if track[index].state.enabled and track[index].state.preset == "sunrise":
+			if sunrise_index == -1 and track[index].state.enabled and track[index].state.preset == "sunrise":
 				sunrise_index = index
+			if held_index == -1 and track[index].state.enabled and track[index].state.preset == "sunrise" and track[index].state.get("transition_held", false):
+				held_index = index
 		check(winter_index >= 0 and sunrise_index > winter_index, "weather cue ordering is retained")
 		var seek: float = track[winter_index].time + 0.01
 		check(take.apply_at(seek, scene).is_empty() and weather.enabled and weather.snow.visible, "seek to recorded snowfall")
@@ -229,7 +581,13 @@ func _run() -> void:
 		await ticks(4)
 		check(weather.clock == state[0] and water.parameters[0].displacement_scale == wave, "replay ignores wall-clock weather and does not rescale recorded wave samples")
 		check(take.apply_at(take.data.duration, scene).is_empty() and not weather.enabled, "recorded Off restores the base scene")
-		check(take.apply_at(track[sunrise_index].time + 0.25, scene).is_empty() and weather.current_look().elevation > -7.0 and weather.current_look().elevation < 18.0, "recorded sunrise reconstructs its transition at arbitrary export time")
+		check(take.apply_at(track[sunrise_index].time + 0.25, scene).is_empty() and weather.current_look().elevation > -5.0 and weather.current_look().elevation < 25.0 and is_equal_approx(weather.sun_heading(), 137.0), "recorded sunrise reconstructs composed direction and endpoints at arbitrary export time")
+		check(held_index > sunrise_index, "recorded timeline retains held sunrise composition")
+		if held_index >= 0:
+			check(take.apply_at(track[held_index].time + 0.02, scene).is_empty(), "seek into held sunrise")
+			var held_look: Dictionary = weather.current_look()
+			check(take.apply_at(track[held_index].time + 0.08, scene).is_empty() and weather.current_look() == held_look and weather.transition_held, "offline seeks keep scrubbed sunrise at its exact held pose")
+			check(take.apply_at(track[held_index + 1].time + 0.02, scene).is_empty() and is_equal_approx(weather.sun_heading(), 235.0), "offline timeline reproduces live sun repositioning")
 		check(take.apply_at(seek, scene).is_empty(), "backward seek to snow")
 		check(state == [weather.clock, weather.current_look(), weather.wind_offset, weather.snow_material.get_shader_parameter("camera_position")], "repeated and backward seeks reproduce clock, look, wind and snow camera")
 		var invalid: Dictionary = take.data.duplicate(true)

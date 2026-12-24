@@ -529,8 +529,8 @@ meteorological simulation:
 - **Winter Snow:** cool overcast lighting, mist, blue-gray water and wind-blown
   flakes. Snow is decorative: it does not strike instruments, consume the hail
   pool, trigger audio, or create water ripples. MIDI hail continues independently.
-- **Sunrise:** starts a new dawn cue with the sun seven degrees below the horizon,
-  then raises it to eighteen degrees while warming the sky, water and lighting.
+- **Sunrise:** by default starts a new dawn cue with the sun seven degrees below
+  the horizon, then raises it to eighteen degrees while warming the sky, water and lighting.
   Applying Sunrise deliberately restarts dawn rather than fading from noon;
   choose the duration to fit an introduction or musical crescendo.
 
@@ -546,6 +546,14 @@ not rebuild FFT wind spectra. Preview pause freezes the weather clock too.
 
 The first activation replaces the original panoramic sky with a procedural sky.
 Weather clouds are part of that sky, not extra MIDI-emitting cloud objects.
+The detailed ocean follows the camera, with its outermost mesh rim projected to
+the perspective horizon rather than ending at a visible 256m boundary. Distant
+water fades to a flat surface and retains correct terrain occlusion, so sunrise
+meets the waterline without a sky-colored gap. This does not require spherical
+geometry, more mesh vertices, or a larger FFT simulation.
+Direct sunlight on water and weather fog's sun scattering fade out at the world
+horizon, eliminating below-horizon glitter and mirrored reflection artifacts.
+Twilight sky and ambient lighting remain visible; local lights still work at night.
 Snow uses one bounded 6,144-instance mesh with seeded analytic trajectories in a
 camera-centered volume, depth testing and no shadows or per-flake physics.
 Its phase is anchored in world space so moving the camera does not drag the snow.
@@ -558,6 +566,49 @@ Weather is off at startup unless restored from imported scene settings.
 snow amount and seed; older settings without weather remain supported.
 Mood's **Save as default** saves the pre-weather mood, not the active weather cue.
 
+##### Composing the sun for a beach or hut view
+
+The **Sun positioning (world-fixed)** section in **Performance...** provides:
+
+- **Horizon direction (deg):** a slider and precise numeric input over 0-360
+  degrees. Zero points along world -Z; 90 points along +X. Editing overrides
+  preset direction, and subsequent weather changes retain the override.
+- **Use camera heading:** aim toward the desired horizon location and click.
+  Camera pitch is ignored; looking straight up/down reports an error instead of
+  choosing an arbitrary heading. The captured direction stays fixed in the world
+  when the camera moves. The visible sun, directional lighting, and water
+  highlights use the same light direction.
+- **Fixed elevation (deg):** edit to hold the sun at a chosen elevation from
+  -15 to 85 degrees. Editing enables **Override**; uncheck it to return to the
+  weather's elevation. This fixes the sun's height, not the rest of the lighting;
+  use **Hold weather** to freeze an unfinished lighting transition too.
+- **Sunrise start / end (deg):** customize the animated height range; the end
+  must be higher than the start. Edits update an active or held sunrise without
+  resetting its progress.
+- **Sunrise preview (%):** scrub the complete dawn-to-morning look and hold any
+  moment for framing. This enables Sunrise if weather was off and selects it
+  for the next Apply. **Preview sunrise** also applies the displayed progress,
+  including zero for a held dawn without first moving the slider.
+  Use a positive duration above; zero remains valid for
+  instantaneous **Apply**, but cannot be used for scrubbing.
+- **Resume sunrise:** continue an unfinished held sunrise without jumping,
+  using the duration from its last Apply/preview. **Apply** restarts at dawn
+  instead. Applying or scrubbing Sunrise turns off fixed elevation so the sun
+  can animate. If fixed elevation was enabled afterward, uncheck **Override**
+  before resuming.
+- **Reset sun positioning:** restore preset direction, automatic elevation,
+  and the default -7/18-degree sunrise range, without restarting the current
+  lighting transition or changing held progress.
+
+For a beach-and-hut composition, first find the desired viewpoint, aim briefly
+toward the intended sun location, click **Use camera heading**, and return to
+your framing. Scrub **Sunrise preview** to choose a moment, then hold it or resume
+for a timed shot. Settings export/import and offline takes preserve the
+direction, elevation mode, custom endpoints, and held progress. Direction and
+elevation overrides can also be prepared while weather is Off; they become
+visible when weather is enabled. Off still restores the original manual mood
+and sun orientation, retaining the composition for the next weather cue.
+
 Scripts can call `$Weather.set_preset("winter_snow", 8.0)`,
 `$Weather.set_preset("clear_day", 12.0)`,
 `$Weather.set_preset("sunrise", 45.0)`,
@@ -568,6 +619,17 @@ and `finished(preset, completed, message)` before issuing commands when observin
 completion, including instantaneous transitions. Replacing/holding an active
 transition reports cancellation. Weather remains editable during take capture,
 but not during paused preview or offline replay/rendering.
+
+Sun composition commands also return an error string (`""` on success):
+`set_sun_direction(200.0)`, `use_camera_heading()`,
+`set_sun_elevation(12.0)`, `set_fixed_elevation(false)`,
+`set_sunrise_range(-5.0, 25.0)`, `preview_sunrise(0.4, 30.0)`,
+`resume_sunrise()`, and `reset_sun_position()`, all on `$Weather`.
+Preview progress is a fraction from 0 to 1; duration is in seconds.
+Resuming emits `started` again and eventually `finished`; a held preview itself
+does not start a timed operation. Existing version-4 weather recordings without
+sun-positioning or hold fields remain readable without inheriting overrides from
+the current scene.
 
 Choose cues explicitly for a song, or issue these commands from a script.
 There is no automatic Christmas/epic-song classifier, song-cue editor, storm

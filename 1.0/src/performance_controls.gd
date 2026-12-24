@@ -26,6 +26,7 @@ var refresh_clock := 0.0
 var weather_choice: OptionButton
 var weather_seconds: SpinBox
 var snow_amount: SpinBox
+var sun_sliders: Dictionary = {}
 
 
 func receiver() -> Node3D:
@@ -157,6 +158,34 @@ func _ready() -> void:
 	snow_amount.get_line_edit().focus_exited.connect(snow_amount.apply)
 	snow_amount.value_changed.connect(func(value): _report(app.weather.set_snow_strength(value / 100.0)))
 	_button(row, "weather_cancel", "Hold weather", func(): app.weather.cancel(); _refresh())
+	var sun_heading := Label.new()
+	sun_heading.text = "Sun positioning (world-fixed)"
+	layout.add_child(sun_heading)
+	row = _row(layout, "Horizon direction (deg)")
+	_sun_number(row, "sun_direction", 0.0, 360.0, 0.1, func(value): _report(app.weather.set_sun_direction(value)), true)
+	row = HBoxContainer.new()
+	layout.add_child(row)
+	_button(row, "sun_camera", "Use camera heading", func(): _commit_focus(); _report(app.weather.use_camera_heading()))
+	_button(row, "sun_reset", "Reset sun positioning", func(): _commit_focus(); _report(app.weather.reset_sun_position()))
+	row = _row(layout, "Fixed elevation (deg)")
+	_toggle(row, "sun_fixed", "Override", func(value): _report(app.weather.set_fixed_elevation(value)))
+	_sun_number(row, "sun_elevation", -15.0, 85.0, 0.1, func(value): _report(app.weather.set_sun_elevation(value)))
+	row = _row(layout, "Sunrise start / end (deg)")
+	_sun_number(row, "sunrise_start", -15.0, 85.0, 0.1, func(value): _report(app.weather.set_sunrise_range(value, app.weather.sun_position.sunrise_end)))
+	_sun_number(row, "sunrise_end", -15.0, 85.0, 0.1, func(value): _report(app.weather.set_sunrise_range(app.weather.sun_position.sunrise_start, value)))
+	row = _row(layout, "Sunrise preview (%)")
+	_sun_number(row, "sun_progress", 0.0, 100.0, 0.1, _preview_sunrise, true)
+	row = HBoxContainer.new()
+	layout.add_child(row)
+	_button(row, "sun_preview", "Preview sunrise", func(): _commit_focus(); _preview_sunrise(numbers.sun_progress.value))
+	_button(row, "sun_resume", "Resume sunrise", func(): _commit_focus(); _report(app.weather.resume_sunrise()))
+	numbers.sun_direction.tooltip_text = "0 = world -Z; 90 = +X. Editing overrides preset direction until Reset. Weather must be enabled to see it."
+	numbers.sun_elevation.tooltip_text = "Editing enables a fixed sun elevation. Uncheck Override to restore the preset animation."
+	numbers.sunrise_start.tooltip_text = "Sunrise start elevation, -15 to 85 degrees. End must be higher than start."
+	numbers.sunrise_end.tooltip_text = "Sunrise end elevation, -15 to 85 degrees. End must be higher than start."
+	numbers.sun_progress.tooltip_text = "Scrub and hold a sunrise using the duration above (greater than zero). Apply restarts; Resume continues the held transition."
+	sun_sliders.sun_direction.tooltip_text = numbers.sun_direction.tooltip_text
+	sun_sliders.sun_progress.tooltip_text = numbers.sun_progress.tooltip_text
 	row = HBoxContainer.new()
 	layout.add_child(row)
 	_button(row, "capture", "Capture take...", func(): app.take_save_dialog.popup_centered_ratio(0.8))
@@ -218,7 +247,7 @@ func _toggle(parent: Node, key: String, title: String, action: Callable) -> void
 	toggles[key] = toggle
 
 
-func _number(parent: Node, key: String, minimum: float, maximum: float, step: float, action: Callable) -> void:
+func _number(parent: Node, key: String, minimum: float, maximum: float, step: float, action: Callable, notify_instruments: bool = true) -> void:
 	var input := SpinBox.new()
 	input.min_value = minimum
 	input.max_value = maximum
@@ -229,17 +258,34 @@ func _number(parent: Node, key: String, minimum: float, maximum: float, step: fl
 		action.call(value)
 		if key == "cloud_height":
 			clouds.playback_changed.emit()
-		elif key != "water_volume":
+		elif key != "water_volume" and notify_instruments:
 			instruments.changed.emit()
 	)
 	input.get_line_edit().focus_exited.connect(input.apply)
 	numbers[key] = input
 
 
+func _sun_number(parent: Node, key: String, minimum: float, maximum: float, step: float, action: Callable, slider: bool = false) -> void:
+	if slider:
+		var control := HSlider.new()
+		control.custom_minimum_size.x = 120
+		parent.add_child(control)
+		sun_sliders[key] = control
+	_number(parent, key, minimum, maximum, step, action, false)
+	if slider:
+		numbers[key].share(sun_sliders[key])
+
+
 func _commit_focus() -> void:
 	var focused := dialog.gui_get_focus_owner()
 	if focused != null:
 		focused.release_focus()
+
+
+func _preview_sunrise(percent: float) -> void:
+	_commit_focus()
+	weather_choice.select(2)
+	_report(app.weather.preview_sunrise(percent / 100.0, weather_seconds.value))
 
 
 func _report(error: String) -> void:
@@ -373,6 +419,24 @@ func _refresh() -> void:
 	snow_amount.editable = not replay and not app.preview_paused
 	if not snow_amount.get_line_edit().has_focus():
 		snow_amount.set_value_no_signal(app.weather.snow_strength * 100.0)
+	var sun_locked: bool = replay or app.preview_paused
+	for key in ["sun_camera", "sun_reset", "sun_preview", "sun_resume"]:
+		actions[key].disabled = sun_locked
+	actions.sun_resume.disabled = sun_locked or not app.weather.enabled or app.weather.preset != "sunrise" or not app.weather.transition_held or app.weather.elapsed >= app.weather.duration or app.weather.sun_position.fixed_elevation
+	toggles.sun_fixed.disabled = sun_locked
+	toggles.sun_fixed.set_pressed_no_signal(app.weather.sun_position.fixed_elevation)
+	for key in ["sun_direction", "sun_elevation", "sunrise_start", "sunrise_end", "sun_progress"]:
+		numbers[key].editable = not sun_locked
+	for slider in sun_sliders.values():
+		slider.editable = not sun_locked
+	_sync_number("sun_direction", app.weather.sun_heading())
+	_sync_number("sun_elevation", app.weather.sun_position.elevation)
+	_sync_number("sunrise_start", app.weather.sun_position.sunrise_start)
+	_sync_number("sunrise_end", app.weather.sun_position.sunrise_end)
+	var sun_progress: float = 0.0
+	if app.weather.enabled and app.weather.preset == "sunrise":
+		sun_progress = app.weather.elapsed / app.weather.duration * 100.0 if app.weather.duration > 0.0 else 100.0
+	_sync_number("sun_progress", sun_progress)
 	displayed_instrument = instrument_id
 	displayed_cloud = cloud_id
 	_update_progress()
@@ -386,12 +450,17 @@ func _update_progress() -> void:
 		reference = score.instrument.instrument_label if is_instance_valid(score.instrument) else "missing"
 		if score.target_id == "water":
 			reference = "Water"
+	var weather_status := "Off"
+	if app.weather.enabled:
+		weather_status = app.weather.preset.replace("_", " ")
+		weather_status += " (transitioning)" if app.weather.operation_active else (" (held)" if app.weather.transition_held else "")
+		weather_status += ", sun %.1f deg / %.1f deg high" % [app.weather.sun_heading(), app.weather.current_look().elevation]
 	progress.text = "%s\n%s\n%s | Hail %d/%d active, %d allocated, %d ready\nWeather: %s\n%s" % [
 		"No MIDI selected" if score == null or score.selected_path.is_empty() else score.selected_path.get_file(),
 		"Create a cloud to play MIDI." if score == null else "Reference: %s. %s" % [reference, score.progress_text()],
 		"No instrument" if selected == null else selected.instrument_label + ": " + selected.emergence.state,
 		hail.bodies.size(), hail.MAX_HAIL, hail.allocated, hail.available.size(),
-		app.weather.preset.replace("_", " ") + (" (transitioning)" if app.weather.operation_active else "") if app.weather.enabled else "Off",
+		weather_status,
 		app.record_status.text,
 	]
 

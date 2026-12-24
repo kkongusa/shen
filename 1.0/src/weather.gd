@@ -13,6 +13,12 @@ const RANGES := {
 	"coverage": [0.0, 1.0], "snow": [0.0, 1.0], "wave_scale": [0.1, 1.5],
 }
 const STATE_RANGES := {"seed": [0.0, 999999.0], "clock": [0.0, 86400.0], "duration": [0.0, 3600.0], "elapsed": [0.0, 3600.0], "snow_strength": [0.0, 1.0]}
+const SUN_DEFAULTS := {
+	"direction_enabled": false, "direction": 200.0,
+	"fixed_elevation": false, "elevation": 18.0,
+	"sunrise_start": -7.0, "sunrise_end": 18.0,
+}
+const SUN_RANGES := {"direction": [0.0, 360.0], "elevation": [-15.0, 85.0], "sunrise_start": [-15.0, 85.0], "sunrise_end": [-15.0, 85.0]}
 
 @onready var app = get_parent()
 @onready var world: WorldEnvironment = $"../Ocean/Environment"
@@ -33,6 +39,8 @@ var target: Dictionary = {}
 var replaying := false
 var paused := false
 var operation_active := false
+var transition_held := false
+var sun_position: Dictionary = SUN_DEFAULTS.duplicate()
 var last_usec := 0
 var base_environment: Environment
 var base_rotation := Vector3.ZERO
@@ -104,10 +112,15 @@ func set_preset(name: String, seconds: float = 10.0) -> String:
 	_capture_base()
 	from = _look("dawn") if name == "sunrise" else (current_look() if enabled else _look_from_scene())
 	target = _look(name)
+	if name == "sunrise":
+		from.elevation = sun_position.sunrise_start
+		target.elevation = sun_position.sunrise_end
+		sun_position.fixed_elevation = false
 	preset = name
 	enabled = true
 	elapsed = 0.0
 	duration = seconds
+	transition_held = false
 	operation_active = seconds > 0.0
 	_ensure_resources()
 	_apply()
@@ -124,10 +137,7 @@ func cancel(reason: String = "Weather transition cancelled.") -> void:
 	_advance(Time.get_ticks_usec())
 	if not operation_active:
 		return
-	from = current_look()
-	target = from.duplicate(true)
-	duration = 0.0
-	elapsed = 0.0
+	transition_held = true
 	operation_active = false
 	finished.emit(preset, false, reason)
 	changed.emit()
@@ -152,7 +162,133 @@ func reset() -> void:
 	if enabled:
 		enabled = false
 		_restore_base()
+	sun_position = SUN_DEFAULTS.duplicate()
+	transition_held = false
 	changed.emit()
+
+
+func set_sun_direction(degrees: float) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not _number(degrees, 0.0, 360.0):
+		return "Sun direction must be between 0 and 360 degrees."
+	_advance(Time.get_ticks_usec())
+	sun_position.direction = fposmod(degrees, 360.0)
+	sun_position.direction_enabled = true
+	_apply()
+	changed.emit()
+	return ""
+
+
+func use_camera_heading() -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	var camera: Camera3D = app.ocean.get_node("Camera")
+	var forward := -camera.global_basis.z
+	if Vector2(forward.x, forward.z).length_squared() < 0.000001:
+		return "Aim the camera toward the horizon, not straight up or down."
+	return set_sun_direction(fposmod(rad_to_deg(atan2(forward.x, -forward.z)), 360.0))
+
+
+func sun_heading() -> float:
+	return fposmod(180.0 - float(current_look().azimuth), 360.0) if enabled else float(sun_position.direction)
+
+
+func set_sun_elevation(degrees: float) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not _number(degrees, -15.0, 85.0):
+		return "Sun elevation must be between -15 and 85 degrees."
+	_advance(Time.get_ticks_usec())
+	sun_position.elevation = degrees
+	sun_position.fixed_elevation = true
+	_apply()
+	changed.emit()
+	return ""
+
+
+func set_fixed_elevation(value: bool) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	_advance(Time.get_ticks_usec())
+	sun_position.fixed_elevation = value
+	_apply()
+	changed.emit()
+	return ""
+
+
+func set_sunrise_range(first: float, last: float) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not _number(first, -15.0, 85.0) or not _number(last, -15.0, 85.0) or first >= last:
+		return "Sunrise start and end must be between -15 and 85 degrees, with end higher than start."
+	_advance(Time.get_ticks_usec())
+	sun_position.sunrise_start = first
+	sun_position.sunrise_end = last
+	if enabled and preset == "sunrise":
+		from.elevation = first
+		target.elevation = last
+	_apply()
+	changed.emit()
+	return ""
+
+
+func preview_sunrise(progress: float, seconds: float = 30.0) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not _number(progress, 0.0, 1.0) or not _number(seconds, 0.0, 3600.0) or seconds == 0.0:
+		return "Sunrise preview requires progress between 0 and 1 and a duration greater than 0, up to 3600 seconds."
+	_advance(Time.get_ticks_usec())
+	cancel("Weather replaced by a held sunrise preview.")
+	_capture_base()
+	from = _look("dawn")
+	target = _look("sunrise")
+	from.elevation = sun_position.sunrise_start
+	target.elevation = sun_position.sunrise_end
+	sun_position.fixed_elevation = false
+	preset = "sunrise"
+	enabled = true
+	duration = seconds
+	elapsed = seconds * progress
+	transition_held = true
+	operation_active = false
+	_apply()
+	changed.emit()
+	return ""
+
+
+func resume_sunrise() -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not enabled or preset != "sunrise" or not transition_held or elapsed >= duration or sun_position.fixed_elevation:
+		return "Preview or hold an unfinished sunrise with fixed elevation off before resuming it."
+	_advance(Time.get_ticks_usec())
+	transition_held = false
+	operation_active = true
+	started.emit(preset)
+	changed.emit()
+	return ""
+
+
+func reset_sun_position() -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	_advance(Time.get_ticks_usec())
+	sun_position = SUN_DEFAULTS.duplicate()
+	if enabled and preset == "sunrise":
+		from.elevation = sun_position.sunrise_start
+		target.elevation = sun_position.sunrise_end
+	_apply()
+	changed.emit()
+	return ""
 
 
 func set_snow_strength(value: float) -> String:
@@ -248,6 +384,10 @@ func current_look() -> Dictionary:
 			result[key] = values
 		else:
 			result[key] = lerpf(from[key], target[key], weight)
+	if sun_position.direction_enabled:
+		result.azimuth = 180.0 - float(sun_position.direction)
+	if sun_position.fixed_elevation:
+		result.elevation = sun_position.elevation
 	return result
 
 
@@ -271,7 +411,10 @@ func _apply() -> void:
 		sky_material.set_shader_parameter(key, _color(look[key]))
 	sky_material.set_shader_parameter("coverage", look.coverage)
 	sky_material.set_shader_parameter("wind_offset", wind_offset)
-	sun.rotation_degrees = Vector3(-look.elevation, look.azimuth, 0.0)
+	if sun_position.direction_enabled:
+		sun.global_rotation_degrees = Vector3(-look.elevation, look.azimuth, 0.0)
+	else:
+		sun.rotation_degrees = Vector3(-look.elevation, look.azimuth, 0.0)
 	sun.visible = true
 	sun.light_color = _color(look.sun_color)
 	sun.light_energy = look.sun_energy
@@ -279,6 +422,7 @@ func _apply() -> void:
 	weather_environment.ambient_light_energy = look.ambient_energy
 	weather_environment.fog_light_color = _color(look.fog_color)
 	weather_environment.fog_density = look.fog_density
+	weather_environment.fog_sun_scatter = base_environment.fog_sun_scatter * smoothstep(0.0, 0.01, sun.global_basis.z.normalized().y)
 	var water_color := _color(look.water_color)
 	var foam_color := _color(look.foam_color)
 	if water.water_color != water_color:
@@ -319,8 +463,12 @@ func _advance(now: int) -> void:
 	if not enabled or paused or replaying:
 		return
 	clock = fmod(clock + delta, 86400.0)
-	wind_offset += _wind_integral(elapsed + delta) - _wind_integral(elapsed)
-	elapsed = minf(duration, elapsed + delta)
+	if transition_held:
+		var wind: Array = current_look().wind
+		wind_offset += Vector2(wind[0], wind[1]) * delta
+	else:
+		wind_offset += _wind_integral(elapsed + delta) - _wind_integral(elapsed)
+		elapsed = minf(duration, elapsed + delta)
 	if operation_active and elapsed >= duration:
 		operation_active = false
 		finished.emit(preset, true, "")
@@ -346,6 +494,7 @@ func settings_snapshot() -> Dictionary:
 		"wind_offset": [wind_offset.x, wind_offset.y],
 		"snow_strength": snow_strength, "from": from.duplicate(true), "target": target.duplicate(true),
 		"base_sun_rotation": [base_rotation.x, base_rotation.y, base_rotation.z],
+		"sun_position": sun_position.duplicate(), "transition_held": transition_held,
 	}
 
 
@@ -360,6 +509,17 @@ static func validate_settings(data: Variant) -> String:
 		return "Invalid weather timing, seed or base sun."
 	if not _vector(data.get("wind_offset"), 2, -1000000000.0, 1000000000.0):
 		return "Invalid weather wind offset."
+	if data.has("transition_held") and not data.transition_held is bool:
+		return "Invalid weather hold state."
+	if data.has("sun_position"):
+		var position: Variant = data.sun_position
+		if not position is Dictionary or not position.get("direction_enabled") is bool or not position.get("fixed_elevation") is bool:
+			return "Invalid sun positioning mode."
+		for key in SUN_RANGES:
+			if not _number(position.get(key), SUN_RANGES[key][0], SUN_RANGES[key][1]):
+				return "Invalid sun positioning " + key
+		if position.sunrise_start >= position.sunrise_end:
+			return "Sunrise end must be higher than start."
 	for name in ["from", "target"]:
 		var look: Variant = data.get(name)
 		if not look is Dictionary:
@@ -401,16 +561,22 @@ func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.
 	seed_value = int(data.seed)
 	clock = fmod(float(data.clock) + (offset if enabled else 0.0), 86400.0)
 	duration = data.duration
-	elapsed = minf(duration, float(data.elapsed) + (offset if enabled else 0.0))
+	transition_held = data.get("transition_held", false)
+	sun_position = data.get("sun_position", SUN_DEFAULTS).duplicate()
+	elapsed = minf(duration, float(data.elapsed) + (offset if enabled and not transition_held else 0.0))
 	snow_strength = data.snow_strength
 	from = data.from.duplicate(true)
 	target = data.target.duplicate(true)
 	wind_offset = Vector2(data.wind_offset[0], data.wind_offset[1])
 	if enabled:
-		wind_offset += _wind_integral(float(data.elapsed) + offset) - _wind_integral(float(data.elapsed))
+		if transition_held:
+			var wind: Array = current_look().wind
+			wind_offset += Vector2(wind[0], wind[1]) * offset
+		else:
+			wind_offset += _wind_integral(float(data.elapsed) + offset) - _wind_integral(float(data.elapsed))
 	base_rotation = Vector3(data.base_sun_rotation[0], data.base_sun_rotation[1], data.base_sun_rotation[2])
 	last_usec = Time.get_ticks_usec()
-	operation_active = enabled and not replay and elapsed < duration
+	operation_active = enabled and not replay and not transition_held and elapsed < duration
 	if enabled:
 		_ensure_resources()
 		if reseed:
