@@ -70,12 +70,32 @@ var next_update_time := 0.0
 var displacement_maps := Texture2DArrayRD.new()
 var normal_maps := Texture2DArrayRD.new()
 
+@export_group('Underwater Visibility')
+@export var underwater_visibility := true :
+	set(value):
+		underwater_visibility = value
+		_update_optics_uniforms()
+@export_range(0.5, 100.0) var water_clarity := 12.0 :
+	set(value):
+		water_clarity = value
+		_update_optics_uniforms()
+@export_range(0.0, 24.0) var refraction_strength := 8.0 :
+	set(value):
+		refraction_strength = value
+		_update_optics_uniforms()
+
 func _init() -> void:
 	rng.set_seed(1234) # This seed gives big waves!
 
 func _ready() -> void:
 	RenderingServer.global_shader_parameter_set(&'water_color', water_color.srgb_to_linear())
 	RenderingServer.global_shader_parameter_set(&'foam_color', foam_color.srgb_to_linear())
+	_update_optics_uniforms()
+
+func _update_optics_uniforms() -> void:
+	WATER_MAT.set_shader_parameter(&'underwater_visibility', underwater_visibility)
+	WATER_MAT.set_shader_parameter(&'water_clarity', water_clarity)
+	WATER_MAT.set_shader_parameter(&'refraction_strength', refraction_strength)
 
 func _process(delta : float) -> void:
 	# Update waves once every 1.0/updates_per_second.

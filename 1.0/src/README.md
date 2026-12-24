@@ -52,6 +52,14 @@ controls with the same styling and **Save as default** behavior as other menus.
   baselines**, even while music is playing.
 - **Quality:** FFT/map resolution (128, 256, 512 or 1024), low/high mesh quality,
   wave updates per second (0 means uncapped), and sea spray.
+- **Water:** enable underwater visibility, adjust **Water clarity** (0.5–100 m,
+  default 12 m) and **Wave refraction** (0–24 pixels, default 8).
+  Shallow instruments remain visible; underwater distance progressively removes
+  red light and fades objects into the water color. Clarity is the light-path
+  distance retaining 10% green light, not a sharp vertical-depth cutoff.
+  Foam still obscures objects, and grazing angles reflect more of the surface.
+  Reduce **Foam amount** in the Waves tabs for a clearer view; zero refraction
+  disables distortion without hiding submerged instruments.
 - **Apply:** validate and apply only ocean settings. Changes do not stop MIDI
   clouds or music, move the camera, reset instruments or change lighting.
   Resolution changes rebuild GPU wave maps only on Apply, not while editing.
@@ -74,6 +82,20 @@ New main-header saves contain playback settings only; resaving an old main
 snapshot preserves its ocean defaults in the separate scope. Scene JSON and offline
 takes continue to include the full applied ocean configuration, not pending
 edits; offline workers ignore personal defaults.
+
+Underwater visibility uses depth-aware screen-space transmission: one opaque
+color-buffer copy and a few depth/color reads in the existing water pass, with
+no second camera, scene render, ray marching or caustics simulation. Refraction
+follows wave/ripple normals and rejects foreground, screen-edge and depth
+discontinuity samples to avoid leaking above-water objects into the surface.
+Opaque instruments and terrain are supported; transparent objects and geometry
+outside the camera view are not available in the screen buffer. This is an
+above-water viewing model, not underwater-camera fog or full physical refraction.
+Volumetric clouds are clipped at mean sea level so submerged cloud volumes do
+not paint over the surface after water switches to the transmitting render pass.
+These controls follow ocean Apply/Save as default behavior and are included in
+scene exports and offline takes. Older files without them use the new standard
+visibility settings; disable visibility to restore the opaque-water appearance.
 
 The original ImGui panel is developer-only in Shen. To opt in after building,
 run this from the repository root, then press Ctrl+H:

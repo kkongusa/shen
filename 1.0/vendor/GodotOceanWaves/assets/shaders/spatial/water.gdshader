@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode world_vertex_coords, shadows_disabled;
+render_mode world_vertex_coords, shadows_disabled, depth_draw_always;
 /**
  * Water lighting model roughly follows the 2019 GDC talk: "Wakes, Explosions and Lighting: Interactive Water Simulation in Atlas".
  * Source: https://gpuopen.com/gdc-presentations/2019/gdc-2019-agtd6-interactive-water-simulation-in-atlas.pdf
@@ -13,6 +13,11 @@ global uniform vec4 foam_color : source_color;
 
 uniform float roughness : hint_range(0.0, 1.0) = 0.4;
 uniform float normal_strength : hint_range(0.0, 1.0) = 1.0; // Global normal strength
+uniform bool underwater_visibility = true;
+uniform float water_clarity : hint_range(0.5, 100.0) = 12.0;
+uniform float refraction_strength : hint_range(0.0, 24.0) = 8.0;
+uniform sampler2D scene_color : hint_screen_texture, filter_linear, repeat_disable;
+uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
 uniform bool shore_enabled = false;
 uniform sampler2D shore_heightmap : filter_linear, repeat_disable;
 uniform vec2 shore_extent;
@@ -152,6 +157,11 @@ vec4 texture_bicubic(in sampler2DArray sampler, in vec3 uvw) {
 		mix(texture(sampler, vec3(h.yz, uvw.z)), texture(sampler, vec3(h.xz, uvw.z)), w.x), w.y); 
 }
 
+vec3 scene_position(vec2 uv, float depth, mat4 inverse_projection) {
+	vec4 position = inverse_projection * vec4(uv * 2.0 - 1.0, depth, 1.0);
+	return position.xyz / position.w;
+}
+
 void fragment() {
 	float map_size = float(textureSize(normals, 0).x);
 	float dist = length(VERTEX.xz);
@@ -190,6 +200,41 @@ void fragment() {
 
 	fresnel = mix(pow(1.0 - dot(VIEW, NORMAL), 5.0*exp(-2.69*roughness)) / (1.0 + 22.7*pow(roughness, 1.5)), 1.0, REFLECTANCE);
 	ROUGHNESS = (1.0 - fresnel) * foam_factor + 0.4; // Roughness is proportional to foam/fog amount and fresnel.
+
+	// Composite opaque scenery ourselves; ordinary alpha blending cannot model colored absorption.
+	ALPHA = 1.0;
+	if (underwater_visibility && CAMERA_POSITION_WORLD.y > shore_water_position.y) {
+		float depth = textureLod(scene_depth, SCREEN_UV, 0.0).r;
+		// Forward+ uses reversed Z: zero is sky, not a submerged object.
+		if (depth > 0.000001) {
+			vec3 behind = scene_position(SCREEN_UV, depth, INV_PROJECTION_MATRIX);
+			float path_length = length(behind - VERTEX);
+			if (behind.z < VERTEX.z && path_length < water_clarity * 5.0) {
+				vec2 sample_uv = SCREEN_UV;
+				if (refraction_strength > 0.0) {
+					vec3 flat_normal = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+					vec2 offset = (NORMAL.xy - flat_normal.xy) * refraction_strength / VIEWPORT_SIZE;
+					vec2 candidate_uv = SCREEN_UV + offset * smoothstep(0.0, 1.0, path_length);
+					if (all(greaterThan(candidate_uv, vec2(0.0))) && all(lessThan(candidate_uv, vec2(1.0)))) {
+						float candidate_depth = textureLod(scene_depth, candidate_uv, 0.0).r;
+						// Reject sky, foreground silhouettes and discontinuities instead of smearing them into the water.
+						if (candidate_depth > 0.000001) {
+							vec3 candidate = scene_position(candidate_uv, candidate_depth, INV_PROJECTION_MATRIX);
+							if (candidate.z < VERTEX.z && abs(candidate.z - behind.z) < max(0.5, path_length * 0.25)) {
+								sample_uv = candidate_uv;
+								path_length = length(candidate - VERTEX);
+							}
+						}
+					}
+				}
+				float reflectance = REFLECTANCE + (1.0 - REFLECTANCE) * pow(1.0 - clamp(dot(VIEW, NORMAL), 0.0, 1.0), 5.0);
+				vec3 transmission = exp(-vec3(2.3, 1.0, 0.65) * (2.302585 * path_length / water_clarity));
+				transmission *= (1.0 - reflectance) * (1.0 - foam_factor);
+				ALBEDO *= vec3(1.0) - transmission;
+				EMISSION = textureLod(scene_color, sample_uv, 0.0).rgb * transmission;
+			}
+		}
+	}
 }
 
 float smith_masking_shadowing(in float cos_theta, in float alpha) {

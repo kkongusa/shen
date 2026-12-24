@@ -78,6 +78,11 @@ func _run() -> void:
 	controls.cascade_fields[0].displacement_scale.value = 0.5
 	controls.cascade_fields[0].foam_amount.value = 2.25
 	controls.cascade_fields[1].wind_direction.value = -40.0
+	controls.underwater_visibility.button_pressed = false
+	check(not controls.water_clarity.editable and not controls.refraction_strength.editable, "opaque water disables unused optical controls")
+	controls.underwater_visibility.button_pressed = true
+	controls.water_clarity.value = 24.5
+	controls.refraction_strength.value = 5.5
 	var saved_ocean: Dictionary = controls.defaults_snapshot()
 	check(settings.ocean_snapshot(scene) == before.ocean and water.wave_generator == generator, "editing fields does not rebuild or change the running ocean")
 	scene.general_settings.default_buttons.ocean.pressed.emit()
@@ -104,6 +109,21 @@ func _run() -> void:
 	controls.draft.cascades[0].wind_speed = NAN
 	controls.dialog.custom_action.emit("apply")
 	check(controls.message.text.contains("invalid") and water.parameters[0].wind_speed == precise and water.wave_generator == generator, "invalid staged settings fail explicitly without partial application")
+	controls.refresh()
+
+	var applied_ocean: Dictionary = settings.ocean_snapshot(scene)
+	for change in [{"underwater_visibility": 1}, {"water_clarity": NAN}, {"water_clarity": 0.0}, {"refraction_strength": 25.0}]:
+		var invalid: Dictionary = applied_ocean.duplicate(true)
+		invalid.merge(change, true)
+		check(not settings.validate_ocean(invalid, scene).is_empty(), "invalid optical settings are rejected: " + str(change))
+	var legacy_ocean: Dictionary = applied_ocean.duplicate(true)
+	for field in SettingsFile.OCEAN_OPTICS_DEFAULTS:
+		legacy_ocean.erase(field)
+	check(settings.validate_ocean(legacy_ocean, scene).is_empty(), "older ocean scenes and takes without optical fields remain valid")
+	settings.apply_ocean(scene, legacy_ocean)
+	for field in SettingsFile.OCEAN_OPTICS_DEFAULTS:
+		check(water.get(field) == SettingsFile.OCEAN_OPTICS_DEFAULTS[field] and water.material_override.get_shader_parameter(field) == water.get(field), "older ocean settings restore standard optics in the shader: " + field)
+	settings.apply_ocean(scene, applied_ocean)
 	controls.refresh()
 
 	check(scene.xylophone.set_enabled(true).is_empty(), "enable a physical receiver")

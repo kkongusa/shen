@@ -12,6 +12,8 @@ uniform vec3 sun_direction = vec3(0.3, 0.8, 0.2);
 uniform vec3 sun_color : source_color = vec3(1.0);
 uniform float sun_energy = 1.0;
 uniform vec3 ambient_color : source_color = vec3(0.5, 0.6, 0.7);
+uniform bool ocean_enabled = false;
+uniform float ocean_level = 0.0;
 
 varying vec3 world_vertex;
 
@@ -69,6 +71,10 @@ void fragment() {
 	vec3 back = max(near_box, far_box);
 	float entry = max(max(front.x, front.y), max(front.z, 0.0));
 	float exit = min(min(back.x, back.y), back.z);
+	// Transmitting water is no longer in the opaque depth copy used below.
+	if (ocean_enabled && camera.y >= ocean_level && ray.y < -0.000001) {
+		exit = min(exit, (ocean_level - camera.y) / ray.y);
+	}
 	// Clip the integration at opaque terrain and buildings, including when inside the cloud.
 	float depth = textureLod(depth_texture, SCREEN_UV, 0.0).r;
 	if (depth > 0.000001) {

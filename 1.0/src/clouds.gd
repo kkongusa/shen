@@ -129,6 +129,9 @@ func update_cloud(index: int) -> void:
 func _update_lighting(material: ShaderMaterial) -> void:
 	var ocean: Node3D = get_parent().ocean
 	var sun: DirectionalLight3D = ocean.get_node("Sun")
+	var water: Node3D = ocean.get_node("Water")
+	material.set_shader_parameter("ocean_enabled", water.is_visible_in_tree())
+	material.set_shader_parameter("ocean_level", water.global_position.y)
 	material.set_shader_parameter("sun_direction", sun.global_basis.z.normalized())
 	material.set_shader_parameter("sun_color", sun.light_color)
 	material.set_shader_parameter("sun_energy", sun.light_energy if sun.visible else 0.0)

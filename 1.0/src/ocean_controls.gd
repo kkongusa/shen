@@ -27,6 +27,9 @@ var resolution: OptionButton
 var mesh_quality: OptionButton
 var updates: SpinBox
 var sea_spray: CheckBox
+var underwater_visibility: CheckBox
+var water_clarity: SpinBox
+var refraction_strength: SpinBox
 var apply_button: Button
 var reset_button: Button
 var message: Label
@@ -65,6 +68,22 @@ func _ready() -> void:
 			field.value_changed.connect(func(value): draft.cascades[index][key] = value)
 			fields[key] = field
 		cascade_fields.append(fields)
+	var visibility := _tab(tabs, "Water")
+	_note(visibility, "Shallow submerged instruments remain visible through the surface.\nDeeper objects lose contrast and red light; foam and grazing reflections obscure them.")
+	underwater_visibility = CheckBox.new()
+	underwater_visibility.text = "Show submerged objects through water"
+	visibility.add_child(underwater_visibility)
+	water_clarity = _number(visibility, "Water clarity (m)", 0.5, 100.0, 0.1, 0.5)
+	water_clarity.tooltip_text = "Underwater viewing distance with 10% green light remaining. Higher values make clearer water."
+	water_clarity.value_changed.connect(func(value): draft.water_clarity = value)
+	refraction_strength = _number(visibility, "Wave refraction (pixels)", 0.0, 24.0, 0.1, 1.0)
+	refraction_strength.tooltip_text = "Maximum scale of surface-normal distortion. Zero disables distortion, not underwater visibility."
+	refraction_strength.value_changed.connect(func(value): draft.refraction_strength = value)
+	underwater_visibility.toggled.connect(func(value):
+		draft.underwater_visibility = value
+		_update_visibility_fields()
+	)
+	_note(visibility, "Uses the existing opaque scene and depth buffers, not another scene render.\nIf foam conceals shallow objects, reduce Foam amount in the Waves tabs.\nThis models viewing from above, not a submerged-camera effect.")
 	var quality := _tab(tabs, "Quality")
 	_note(quality, "Resolution changes rebuild GPU wave maps only when you click Apply.\nHigher resolution and mesh quality increase GPU cost.")
 	resolution = _choice(quality, "Wave map / FFT resolution")
@@ -157,6 +176,8 @@ func _choice(parent: Node, title: String) -> OptionButton:
 
 func _fill(data: Dictionary) -> void:
 	draft = data.duplicate(true)
+	for field in SettingsFile.OCEAN_OPTICS_DEFAULTS:
+		draft[field] = data.get(field, SettingsFile.OCEAN_OPTICS_DEFAULTS[field])
 	for index in cascade_fields.size():
 		var fields: Dictionary = cascade_fields[index]
 		for axis in 2:
@@ -167,6 +188,15 @@ func _fill(data: Dictionary) -> void:
 	mesh_quality.select(int(data.mesh_quality))
 	updates.set_value_no_signal(data.updates_per_second)
 	sea_spray.set_pressed_no_signal(data.sea_spray)
+	underwater_visibility.set_pressed_no_signal(draft.underwater_visibility)
+	water_clarity.set_value_no_signal(draft.water_clarity)
+	refraction_strength.set_value_no_signal(draft.refraction_strength)
+	_update_visibility_fields()
+
+
+func _update_visibility_fields() -> void:
+	water_clarity.editable = underwater_visibility.button_pressed
+	refraction_strength.editable = underwater_visibility.button_pressed
 
 
 func defaults_snapshot() -> Dictionary:

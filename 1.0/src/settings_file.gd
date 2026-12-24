@@ -9,6 +9,8 @@ const Clouds = preload("res://clouds.gd")
 const Instruments = preload("res://instruments.gd")
 const MAX_FILE_SIZE := 1024 * 1024
 const OCEAN_RESOLUTIONS := [128, 256, 512, 1024]
+const OCEAN_OPTICS_DEFAULTS := {"underwater_visibility": true, "water_clarity": 12.0, "refraction_strength": 8.0}
+const OCEAN_OPTICS_RANGES := {"water_clarity": [0.5, 100.0], "refraction_strength": [0.0, 24.0]}
 const CASCADE_FIELDS := ["displacement_scale", "normal_scale", "wind_speed", "wind_direction", "fetch_length", "swell", "spread", "detail", "whitecap", "foam_amount"]
 const ISLAND_DETAIL_FIELDS := ["resolution", "width_scale", "length_scale", "coastline", "roughness", "fine_detail", "surface_detail", "sand_color", "grass_color", "rock_color"]
 const CASCADE_RANGES := {
@@ -103,11 +105,14 @@ func ocean_snapshot(app: Node) -> Dictionary:
 			values.displacement_scale = app.baselines[i].displacement
 			values.foam_amount = app.baselines[i].foam
 		cascades.append(values)
-	return {
+	var ocean := {
 		"map_size": water.map_size, "mesh_quality": water.mesh_quality,
 		"updates_per_second": water.updates_per_second,
 		"sea_spray": water.get_node("WaterSprayEmitter").visible, "cascades": cascades,
 	}
+	for field in OCEAN_OPTICS_DEFAULTS:
+		ocean[field] = water.get(field)
+	return ocean
 
 func _validate(data: Dictionary, app: Node) -> String:
 	if data.get("version") != 3:
@@ -318,6 +323,11 @@ func validate_ocean(data: Variant, app: Node) -> String:
 		return "Invalid ocean resolution or mesh quality."
 	if not ocean.has("sea_spray") or typeof(ocean.sea_spray) != TYPE_BOOL:
 		return "Missing or invalid ocean sea_spray."
+	if ocean.has("underwater_visibility") and not ocean.underwater_visibility is bool:
+		return "Invalid ocean underwater_visibility."
+	for field in OCEAN_OPTICS_RANGES:
+		if ocean.has(field) and not _number_between(ocean[field], OCEAN_OPTICS_RANGES[field][0], OCEAN_OPTICS_RANGES[field][1]):
+			return "Invalid ocean " + field + "."
 	if not ocean.has("cascades") or typeof(ocean.cascades) != TYPE_ARRAY or ocean.cascades.size() != app.ocean.get_node("Water").parameters.size():
 		return "The number of ocean cascades does not match this scene."
 	for i in ocean.cascades.size():
@@ -369,6 +379,8 @@ func apply_ocean(app: Node, ocean: Dictionary) -> void:
 	app.ocean._updates_per_second[0] = water.updates_per_second
 	water.get_node("WaterSprayEmitter").visible = ocean.sea_spray
 	app.ocean._is_sea_spray_visible[0] = ocean.sea_spray
+	for field in OCEAN_OPTICS_DEFAULTS:
+		water.set(field, ocean.get(field, OCEAN_OPTICS_DEFAULTS[field]))
 	app.baselines.clear()
 	for i in water.parameters.size():
 		var parameter = water.parameters[i]
