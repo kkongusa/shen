@@ -1211,6 +1211,13 @@ Controls:
   control appearance. Drones use procedural quadcopter geometry and steady
   lights; fireflies use small bodies, blinking soft sprites and subtle held-word
   drift. Both reuse the same choreography.
+- **Firefly flash rate (/s; 0 = steady)** controls blinking. The default **0.35**
+  gives roughly one flash every three seconds per firefly, with different
+  individual rates and irregular gaps, flash lengths and peak brightness.
+  Flashes rise quickly and fade softly; a faint residual glow keeps lettering
+  readable. Increase the rate for a busier sparkle, reduce it for quieter
+  blinking, or choose **0** for steady lights. Drones always stay steadily lit.
+  Like other panel edits, apply the configuration to use the new value.
 
 Launches and returns follow a shared curved, leader-style route. Members leave
 and arrive at slightly different times, gather into a loose traveling cluster,
@@ -1244,6 +1251,10 @@ rate or a physics simulation. There is no swarm audio in this version.
 Motion is versioned so older recorded takes retain their original choreography
 and timing. Ordinary older scene/default settings adopt the cloud motion when
 loaded; applying a configuration also upgrades an explicitly legacy show.
+Blinking likewise uses the saved seed and playhead rather than real-time random
+numbers. Old takes preserve their previous glow pulsing, while old scene/default
+settings adopt the new blinking. The flash rate is saved with scene/menu defaults
+and recorded parameter changes.
 
 Rendering uses two GPU-instanced batches (bodies and emissive sprites), with no
 per-member physics bodies, shadows or lights. Glowing flyers do **not** illuminate

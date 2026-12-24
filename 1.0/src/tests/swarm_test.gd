@@ -14,12 +14,12 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
-func image(title: String) -> Image:
+func image(title: String = "") -> Image:
 	for index in 5:
 		await process_frame
 	await RenderingServer.frame_post_draw
 	var frame := root.get_texture().get_image()
-	if not evidence.is_empty():
+	if not evidence.is_empty() and not title.is_empty():
 		check(frame.save_png(evidence.path_join("swarm-" + title + ".png")) == OK, "save swarm evidence")
 	return frame
 
@@ -57,6 +57,108 @@ func check_speed(swarm: Node, start: float, duration: float, title: String) -> v
 	check(peak <= float(swarm.state.speed) * 1.01 + 0.005, "%s respects the speed limit (peak %.3f m/s)" % [title, peak])
 
 
+func glow_grid(swarm: Node) -> PackedVector3Array:
+	var points := PackedVector3Array()
+	for index in int(swarm.state.count):
+		var point := Vector3((index % 25 - 12) * 2.0, 55.0 + (index / 25 - 9.5) * 2.0, 0.0)
+		points.append(point)
+		swarm.lights.multimesh.set_instance_transform(index, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.4), point))
+	swarm.lights.custom_aabb = AABB(Vector3(-30, 30, -2), Vector3(60, 50, 4))
+	swarm.body.hide()
+	return points
+
+
+func glow_samples(swarm: Node, camera: Camera3D, points: PackedVector3Array, time: float) -> PackedFloat32Array:
+	swarm.material.set_shader_parameter("clock", time)
+	var frame := await image()
+	var samples := PackedFloat32Array()
+	for point in points:
+		var pixel := Vector2i(camera.unproject_position(point))
+		var value := 0.0
+		for y in range(pixel.y - 1, pixel.y + 2):
+			for x in range(pixel.x - 1, pixel.x + 2):
+				value = maxf(value, frame.get_pixel(x, y).r)
+		samples.append(value)
+	return samples
+
+
+func sample_difference(first: PackedFloat32Array, second: PackedFloat32Array) -> float:
+	var difference := 0.0
+	for index in first.size():
+		difference = maxf(difference, absf(first[index] - second[index]))
+	return difference
+
+
+func check_blinking(swarm: Node, camera: Camera3D) -> void:
+	var saved: Dictionary = swarm.settings_snapshot()
+	var positions: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
+	swarm.set_process(false)
+	check(swarm.set_parameter("blink_rate", 0.35).is_empty() and swarm.positions_at(swarm.state.elapsed) == positions, "changing flash rate preserves the choreography and playhead")
+	var points := glow_grid(swarm)
+	var minima := PackedFloat32Array()
+	var maxima := PackedFloat32Array()
+	minima.resize(points.size())
+	minima.fill(1.0)
+	maxima.resize(points.size())
+	var fewest_bright := points.size()
+	var most_bright := 0
+	var flashes := 0
+	var previous := PackedByteArray()
+	previous.resize(points.size())
+	for step in 41:
+		var values := await glow_samples(swarm, camera, points, step * 0.15)
+		var bright := 0
+		for index in values.size():
+			minima[index] = minf(minima[index], values[index])
+			maxima[index] = maxf(maxima[index], values[index])
+			if values[index] > 0.75:
+				bright += 1
+				if previous[index] == 0:
+					flashes += 1
+				previous[index] = 1
+			else:
+				previous[index] = 0
+		fewest_bright = mini(fewest_bright, bright)
+		most_bright = maxi(most_bright, bright)
+	var flashing := 0
+	for index in points.size():
+		if maxima[index] - minima[index] > 0.25:
+			flashing += 1
+	print("Rendered firefly flashes over 6 seconds: ", flashing, "/", points.size(), " varied; simultaneous bright members ", fewest_bright, "-", most_bright)
+	check(flashing > points.size() * 0.6, "most actual fireflies visibly flash rather than remaining steadily lit")
+	check(fewest_bright > 0 and most_bright < points.size() * 0.4, "brief individual flashes stay asynchronous instead of blinking the entire swarm")
+	check(swarm.set_parameter("blink_rate", 0.7).is_empty(), "increase the flash rate without restarting")
+	points = glow_grid(swarm)
+	previous.fill(0)
+	var faster_flashes := 0
+	for step in 41:
+		var values := await glow_samples(swarm, camera, points, step * 0.15)
+		for index in values.size():
+			var bright := values[index] > 0.75
+			if bright and previous[index] == 0:
+				faster_flashes += 1
+			previous[index] = 1 if bright else 0
+	print("Rendered flashes at 0.35/s versus 0.7/s: ", flashes, " / ", faster_flashes)
+	check(faster_flashes > flashes * 1.4, "increasing the positive rate measurably produces more actual flashes")
+	var first := await glow_samples(swarm, camera, points, 0.75)
+	await glow_samples(swarm, camera, points, 13.0)
+	var repeated := await glow_samples(swarm, camera, points, 0.75)
+	check(sample_difference(first, repeated) < 0.01, "rendered random flashes reproduce after seeking backward")
+	check(swarm.set_parameter("blink_rate", 0.0).is_empty(), "zero rate enables steady firefly lights")
+	points = glow_grid(swarm)
+	first = await glow_samples(swarm, camera, points, 0.75)
+	repeated = await glow_samples(swarm, camera, points, 3.0)
+	check(sample_difference(first, repeated) < 0.01 and first[0] > 0.75, "zero rate keeps actual firefly lights bright and steady")
+	check(swarm.set_parameter("profile", "drone").is_empty() and swarm.set_parameter("blink_rate", 1.2).is_empty(), "select drones with a nonzero flash rate")
+	points = glow_grid(swarm)
+	first = await glow_samples(swarm, camera, points, 0.75)
+	repeated = await glow_samples(swarm, camera, points, 3.0)
+	check(sample_difference(first, repeated) < 0.01 and first[0] > 0.75, "drones stay steadily lit regardless of firefly flash rate")
+	check(swarm.apply_settings(saved).is_empty(), "restore composition after flash-render tests")
+	swarm.body.show()
+	swarm.set_process(true)
+
+
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	evidence = args[0] if not args.is_empty() else ""
@@ -73,7 +175,7 @@ func _run() -> void:
 	scene.ocean.get_node("Water").map_size = 128
 	scene.ocean.get_node("Water/WaterSprayEmitter").hide()
 	check(not swarm.visible and swarm.body == null, "disabled swarm allocates no rendering resources")
-	for change in [{"count": 1001}, {"count": 42.5}, {"words": [""]}, {"words": ["lowercase"]}, {"words": ["\u2603"]}, {"profile": "missing"}, {"speed": NAN}, {"bounds": [2, -1, 2]}, {"mode": "return"}, {"motion_version": 3}, {"motion_version": 1.5}]:
+	for change in [{"count": 1001}, {"count": 42.5}, {"words": [""]}, {"words": ["lowercase"]}, {"words": ["\u2603"]}, {"profile": "missing"}, {"speed": NAN}, {"bounds": [2, -1, 2]}, {"mode": "return"}, {"motion_version": 3}, {"motion_version": 1.5}, {"blink_rate": -0.1}, {"blink_rate": 3.1}, {"blink_rate": NAN}, {"blink_version": 1.5}]:
 		var invalid: Dictionary = swarm.DEFAULTS.duplicate(true)
 		invalid.merge(change, true)
 		check(not swarm.validate(invalid).is_empty(), "invalid configuration fails explicitly: " + str(change))
@@ -86,8 +188,11 @@ func _run() -> void:
 	}).is_empty(), "configure a real two-word show")
 	panel.pressed.emit()
 	panel.words.text = "hi\nJOY"
+	panel.fields.blink_rate.value = 0.5
 	panel.actions.apply.pressed.emit()
 	check(swarm.state.words == ["HI", "JOY"], "native Apply normalizes typed words and applies the show")
+	check(is_equal_approx(swarm.state.blink_rate, 0.5), "native flash-rate control applies its staged value")
+	check(swarm.set_parameter("blink_rate", 0.35).is_empty(), "restore natural default blinking")
 	panel.actions.start.pressed.emit()
 	check(swarm.state.running and swarm.state.elapsed == 0.0, "native Start runs the configured show")
 	panel.actions.pause.pressed.emit()
@@ -117,14 +222,16 @@ func _run() -> void:
 	var new_motion: Dictionary = swarm.settings_snapshot()
 	var legacy_motion: Dictionary = new_motion.duplicate(true)
 	legacy_motion.erase("motion_version")
-	check(swarm.apply_settings(legacy_motion, true).is_empty() and swarm.state.motion_version == 1, "unversioned recorded swarms retain original choreography")
+	legacy_motion.erase("blink_rate")
+	legacy_motion.erase("blink_version")
+	check(swarm.apply_settings(legacy_motion, true).is_empty() and swarm.state.motion_version == 1 and swarm.state.blink_version == 1 and swarm.material.get_shader_parameter("legacy_blink"), "unversioned recorded swarms retain original choreography and glow pulsing")
 	var legacy_departure: PackedVector3Array = swarm.positions_at(swarm.launch_stage.duration * 0.3)
 	var legacy_drift := 0.0
 	for index in legacy_departure.size():
 		var expected: Vector3 = swarm.homes[index].lerp(swarm.wander_start[index], swarm._ease(0.3))
 		legacy_drift = maxf(legacy_drift, legacy_departure[index].distance_to(expected))
 	check(legacy_drift < 0.000001, "legacy takes preserve their original flight paths and timing")
-	check(swarm.apply_settings(legacy_motion).is_empty() and swarm.state.motion_version == 2, "ordinary unversioned scene settings upgrade to natural cloud motion")
+	check(swarm.apply_settings(legacy_motion).is_empty() and swarm.state.motion_version == 2 and swarm.state.blink_version == 2 and is_equal_approx(swarm.state.blink_rate, 0.35), "ordinary unversioned scene settings upgrade to natural motion and blinking")
 	var span: float = swarm.preview_span()
 	var hold_time: float = swarm.launch_stage.duration + swarm.state.wander + swarm.cycle[1].duration + 1.0
 	check(swarm.positions_at(0.0) == swarm.homes, "home start places every member at its own launch slot")
@@ -214,6 +321,7 @@ func _run() -> void:
 	check(swarm.set_parameter("profile", "firefly").is_empty(), "replace drones with fireflies without replacing choreography")
 	var fireflies := await image("fireflies-HI")
 	check(red_pixels(fireflies) > 100 and swarm.body.multimesh.mesh is SphereMesh, "firefly profile changes actual geometry and emissive rendering")
+	await check_blinking(swarm, camera)
 	var original_state: Dictionary = swarm.settings_snapshot()
 	for sample in [["launch-cloud", swarm.launch_stage.duration * 0.4], ["destination-cloud", swarm.launch_stage.duration + swarm.state.wander * 0.5], ["return-cloud", span - swarm.return_stage.duration * 0.5]]:
 		check(swarm.preview(sample[1]).is_empty(), "preview natural " + sample[0])
@@ -234,7 +342,7 @@ func _run() -> void:
 	panel.dialog.hide()
 	scene.general_settings.default_buttons.swarm.pressed.emit()
 	var preferences: Dictionary = scene.general_settings.preferences.load_preferences(scene.preferences_path)
-	check(preferences.menus.has("swarm") and preferences.menus.swarm.words == ["HI", "JOY"], "independent menu saves applied show configuration")
+	check(preferences.menus.has("swarm") and preferences.menus.swarm.words == ["HI", "JOY"] and is_equal_approx(preferences.menus.swarm.blink_rate, 0.35), "independent menu saves applied show configuration and flash rate")
 	check(swarm.command("resume").is_empty(), "save an actively running show as the startup composition")
 	scene.general_settings.default_buttons.main.pressed.emit()
 	preferences = scene.general_settings.preferences.load_preferences(scene.preferences_path)
@@ -248,6 +356,7 @@ func _run() -> void:
 	swarm = scene.swarm
 	panel = scene.swarm_controls
 	check(swarm.state.enabled and not swarm.state.running and swarm.state.profile == "firefly" and swarm.state.words == ["HI", "JOY"], "main defaults restore the held composition without restarting the show")
+	check(is_equal_approx(swarm.state.blink_rate, 0.35) and swarm.state.blink_version == 2, "main defaults restore natural blinking")
 	check(swarm.positions_at(swarm.state.elapsed) == restore_positions, "restart exactly restores every deterministic member position")
 	var settings = scene.SettingsFile.new()
 	var legacy: Dictionary = settings._snapshot(scene)
@@ -265,6 +374,7 @@ func _run() -> void:
 	var take_path := prefix + ".json"
 	check(scene.take_capture.start(take_path, scene).is_empty(), "start actual swarm take")
 	await create_timer(0.2).timeout
+	check(swarm.set_parameter("blink_rate", 0.8).is_empty(), "record changing the flash rate without restarting choreography")
 	check(swarm.set_parameter("profile", "drone").is_empty(), "record a member-profile change without restarting choreography")
 	await create_timer(0.2).timeout
 	check(swarm.set_parameter("enabled", false).is_empty(), "record hiding the swarm")
@@ -275,9 +385,10 @@ func _run() -> void:
 	check(error.is_empty(), "load swarm take: " + error)
 	var outputs: Array[String] = []
 	if error.is_empty():
-		check(take.apply_at(0.15, scene).is_empty() and swarm.state.enabled, "seek to visible swarm")
+		check(take.apply_at(0.15, scene).is_empty() and swarm.state.enabled and is_equal_approx(swarm.state.blink_rate, 0.35), "seek to visible swarm with its recorded flash rate")
 		var first: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
 		check(take.apply_at(0.3, scene).is_empty() and swarm.state.profile == "drone" and swarm.body.multimesh.mesh is ArrayMesh, "recorded profile changes reconstruct actual drone geometry")
+		check(is_equal_approx(swarm.state.blink_rate, 0.8), "recorded flash-rate changes replay")
 		check(take.apply_at(0.6, scene).is_empty() and not swarm.state.enabled, "seek to hidden swarm")
 		check(take.apply_at(0.15, scene).is_empty() and swarm.positions_at(swarm.state.elapsed) == first, "backward seeking reproduces exact member positions")
 		var output := prefix + ".mp4"
@@ -314,11 +425,13 @@ func _run() -> void:
 		for frame in legacy_performance.frames:
 			if frame.has("swarm"):
 				frame.swarm.erase("motion_version")
+				frame.swarm.erase("blink_rate")
+				frame.swarm.erase("blink_version")
 		check(legacy_performance.validate(legacy_performance.frames, take.data.duration, scene, take.data.settings).is_empty(), "pre-cloud recorded performance frames remain valid")
-		check(legacy_performance.apply_at(0.15, scene).is_empty() and swarm.state.motion_version == 1, "actual performance replay selects legacy motion for unversioned frames")
+		check(legacy_performance.apply_at(0.15, scene).is_empty() and swarm.state.motion_version == 1 and swarm.state.blink_version == 1, "actual performance replay selects legacy motion and pulsing for unversioned frames")
 		var legacy_first: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
 		check(legacy_performance.apply_at(0.6, scene).is_empty() and legacy_performance.apply_at(0.15, scene).is_empty() and swarm.positions_at(swarm.state.elapsed) == legacy_first, "legacy performance frames remain deterministic across backward seeks")
-		check(swarm.apply_settings(swarm.settings_snapshot()).is_empty() and swarm.state.motion_version == 1 and swarm.configure({}).is_empty() and swarm.state.motion_version == 2, "applying a configuration upgrades an explicitly legacy show")
+		check(swarm.apply_settings(swarm.settings_snapshot()).is_empty() and swarm.state.motion_version == 1 and swarm.configure({}).is_empty() and swarm.state.motion_version == 2 and swarm.state.blink_version == 2, "applying a configuration upgrades an explicitly legacy show")
 	scene.queue_free()
 	await process_frame
 	if failures == 0:

@@ -9,20 +9,22 @@ const DEFAULTS := {
 	"home": [0.0, 4.0, 30.0], "center": [0.0, 55.0, -70.0],
 	"bounds": [100.0, 35.0, 45.0], "rotation": [0.0, 0.0, 0.0],
 	"width": 80.0, "height": 22.0, "home_spread": 3.0,
-	"size": 0.4, "brightness": 3.0, "color": [1.0, 0.65, 0.12], "color2": [0.25, 1.0, 0.55],
+	"size": 0.4, "brightness": 3.0, "blink_rate": 0.35,
+	"color": [1.0, 0.65, 0.12], "color2": [0.25, 1.0, 0.55],
 	"seed": 7341, "speed": 15.0, "launch": 4.0, "formation": 5.0,
 	"hold": 5.0, "wander": 5.0, "return": 5.0, "loops": 1, "start": "home",
-	"mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "motion_version": 2,
+	"mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "motion_version": 2, "blink_version": 2,
 }
 const RANGES := {
 	"count": [32.0, 1000.0], "width": [2.0, 500.0], "height": [2.0, 200.0],
 	"home_spread": [0.1, 50.0], "size": [0.05, 3.0], "brightness": [0.0, 12.0],
+	"blink_rate": [0.0, 3.0],
 	"seed": [0.0, 999999.0], "speed": [1.0, 100.0], "launch": [0.25, 120.0],
 	"formation": [0.25, 120.0], "hold": [0.25, 120.0], "wander": [0.25, 120.0],
 	"return": [0.25, 120.0], "loops": [0.0, 100.0], "elapsed": [0.0, 1000000000.0],
 }
 const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor"]
-const APPEARANCE := ["profile", "color", "color2", "brightness", "size"]
+const APPEARANCE := ["profile", "color", "color2", "brightness", "size", "blink_rate", "blink_version"]
 const FLIGHT_SPREAD := 0.22
 const STAGGER := 0.08
 const CLOUD_SPEED_SHARE := 0.1
@@ -63,11 +65,13 @@ static func validate(data: Variant) -> String:
 		return "Invalid swarm enabled/running state."
 	if data.get("profile") not in Profiles.PROFILES or data.get("start") not in ["home", "airborne"] or data.get("mode") not in ["show", "disperse", "return"]:
 		return "Invalid swarm profile, start or transport mode."
-	var motion_version: Variant = data.get("motion_version", 2)
-	if not _number(motion_version, 1.0, 2.0) or float(motion_version) != floorf(float(motion_version)):
-		return "Unsupported swarm motion version."
+	for key in ["motion_version", "blink_version"]:
+		var version: Variant = data.get(key, 2)
+		if not _number(version, 1.0, 2.0) or float(version) != floorf(float(version)):
+			return "Unsupported swarm " + key
 	for key in RANGES:
-		if not _number(data.get(key), RANGES[key][0], RANGES[key][1]):
+		var value: Variant = data.get(key, DEFAULTS.blink_rate if key == "blink_rate" else null)
+		if not _number(value, RANGES[key][0], RANGES[key][1]):
 			return "Invalid swarm " + key
 	for key in ["count", "seed", "loops"]:
 		if float(data[key]) != floorf(float(data[key])):
@@ -114,11 +118,11 @@ func configure(values: Dictionary) -> String:
 	if not error.is_empty():
 		return error
 	for key in values:
-		if key not in DEFAULTS or key in TRANSPORT or key == "motion_version":
+		if key not in DEFAULTS or key in TRANSPORT or key in ["motion_version", "blink_version"]:
 			return "Unknown or transport-only swarm setting: " + key
 	var candidate := state.duplicate(true)
 	candidate.merge(values, true)
-	candidate.merge({"enabled": true, "mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "motion_version": 2}, true)
+	candidate.merge({"enabled": true, "mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "motion_version": 2, "blink_version": 2}, true)
 	return apply_settings(candidate)
 
 
@@ -126,11 +130,13 @@ func set_parameter(key: String, value: Variant) -> String:
 	var error := _guard()
 	if not error.is_empty():
 		return error
-	if key not in APPEARANCE and key != "enabled":
+	if key == "blink_version" or (key not in APPEARANCE and key != "enabled"):
 		return "Apply the show configuration to change swarm " + key
 	_advance()
 	var candidate := state.duplicate(true)
 	candidate[key] = value
+	if key == "blink_rate":
+		candidate.blink_version = 2
 	error = validate(candidate)
 	if not error.is_empty():
 		return error
@@ -147,8 +153,10 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 	if not error.is_empty():
 		return error
 	state = data.duplicate(true)
-	# Pre-cloud takes retain their original paths and timing; ordinary old settings upgrade.
+	# Older takes keep their original motion and glow; ordinary old settings upgrade.
 	state.motion_version = int(data.get("motion_version", 1 if replay else 2))
+	state.blink_version = int(data.get("blink_version", 1 if replay else 2))
+	state.blink_rate = data.get("blink_rate", DEFAULTS.blink_rate)
 	replaying = replay
 	if not replay:
 		state.running = false
@@ -529,3 +537,5 @@ func render_frame() -> void:
 	material.set_shader_parameter("brightness", state.brightness)
 	material.set_shader_parameter("clock", state.elapsed)
 	material.set_shader_parameter("blink", Profiles.PROFILES[state.profile].blink)
+	material.set_shader_parameter("blink_rate", state.blink_rate)
+	material.set_shader_parameter("legacy_blink", state.blink_version == 1)

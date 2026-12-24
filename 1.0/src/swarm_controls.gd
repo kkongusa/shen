@@ -4,6 +4,7 @@ const Swarm = preload("res://swarm.gd")
 const MenuWindow = preload("res://menu_window.gd")
 const LABELS := {
 	"count": "Members", "size": "Member scale", "brightness": "Glow brightness",
+	"blink_rate": "Firefly flash rate (/s; 0 = steady)",
 	"width": "Maximum word width (m)", "height": "Maximum word height (m)",
 	"home_spread": "Home radius (m)", "speed": "Maximum travel speed (m/s)",
 	"launch": "Minimum launch time (s)", "formation": "Minimum formation/disperse (s)",
@@ -104,6 +105,8 @@ func _ready() -> void:
 		number.max_value = Swarm.RANGES[key][1]
 		number.step = 1.0 if key in ["count", "loops", "seed"] else 0.05
 		number.custom_minimum_size.x = 150
+		if key == "blink_rate":
+			number.tooltip_text = "Average flash rate with randomized individual timing and soft fades. Default 0.35 is about one flash every 3 seconds. Drones stay steady."
 		_row(layout, LABELS[key]).add_child(number)
 		fields[key] = number
 	for title in ["Primary glow color", "Secondary glow color"]:
