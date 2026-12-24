@@ -44,6 +44,14 @@ func _ready() -> void:
 	light.shadow_enabled = true
 	add_child(light)
 	light.hide()
+	RenderingServer.frame_pre_draw.connect(_update_view)
+
+
+func _update_view() -> void:
+	if not weather.enabled or not state.enabled or weather.sky_material == null:
+		return
+	var camera: Camera3D = weather.app.ocean.get_node("Camera")
+	weather.sky_material.set_shader_parameter("moon_view", camera.global_basis.orthonormalized().transposed())
 
 
 func set_parameter(key: String, value: float) -> String:

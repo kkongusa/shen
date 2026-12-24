@@ -11,6 +11,7 @@ uniform float sun_glow = 1.0;
 uniform sampler2D moon_texture : source_color, filter_linear_mipmap, repeat_enable;
 uniform bool moon_enabled = false;
 uniform vec3 moon_direction = vec3(0.0, 0.3, -0.95);
+uniform mat3 moon_view = mat3(1.0);
 uniform float moon_diameter = 0.518;
 uniform float moon_phase = 0.5;
 uniform float moon_roll = 0.0;
@@ -53,17 +54,30 @@ void sky() {
 	}
 	if (moon_enabled) {
 		float alignment = dot(EYEDIR, moon_direction);
+		vec3 center_view = moon_view * moon_direction;
+		bool in_front = center_view.z < -0.00001;
+		vec2 image_center = vec2(0.0);
+		vec2 image_offset = vec2(0.0);
+		if (!AT_CUBEMAP_PASS && in_front) {
+			// Compensate flat-screen perspective stretching, not the world-fixed center.
+			vec3 ray_view = moon_view * EYEDIR;
+			image_center = center_view.xy / -center_view.z;
+			image_offset = ray_view.xy / -ray_view.z - image_center;
+			alignment = inversesqrt(1.0 + dot(image_offset, image_offset));
+		}
 		float fraction = 0.5 - 0.5 * cos(TAU * moon_phase);
 		color += moon_glow_color.rgb * pow(max(alignment, 0.0), 256.0) *
 			moon_glow * fraction * smoothstep(0.0, 0.01, moon_direction.y) * moon_transmission * 0.1;
-		if (!AT_CUBEMAP_PASS && alignment > 0.0) {
+		if (!AT_CUBEMAP_PASS && in_front) {
 			vec3 east = normalize(cross(moon_direction, vec3(0.0, 1.0, 0.0)));
 			vec3 north = cross(east, moon_direction);
 			float roll = radians(moon_roll);
-			vec3 right = east * cos(roll) + north * sin(roll);
 			vec3 up = north * cos(roll) - east * sin(roll);
-			vec2 p = vec2(dot(EYEDIR, right), dot(EYEDIR, up)) /
-				(alignment * tan(radians(moon_diameter) * 0.5));
+			vec3 up_view = moon_view * up;
+			vec2 image_up = normalize(up_view.xy + image_center * up_view.z);
+			vec2 image_right = vec2(image_up.y, -image_up.x);
+			vec2 p = vec2(dot(image_offset, image_right), dot(image_offset, image_up)) /
+				tan(radians(moon_diameter) * 0.5);
 			float radius = length(p);
 			float edge = max(fwidth(radius), 0.00001) * (1.0 + moon_softness * 0.25);
 			float disk = 1.0 - smoothstep(1.0 - edge * 0.5, 1.0 + edge * 0.5, radius);

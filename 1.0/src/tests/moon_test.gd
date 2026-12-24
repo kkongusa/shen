@@ -85,6 +85,85 @@ func water_change(value: Image, baseline: Image) -> Color:
 	return result / count
 
 
+func disk_bounds(value: Image, center: Vector2, extent: float) -> Rect2i:
+	var first := value.get_size()
+	var last := Vector2i(-1, -1)
+	for y in range(maxi(0, int(center.y - extent)), mini(value.get_height(), int(center.y + extent))):
+		for x in range(maxi(0, int(center.x - extent)), mini(value.get_width(), int(center.x + extent))):
+			if value.get_pixel(x, y).get_luminance() > 0.05:
+				first = first.min(Vector2i(x, y))
+				last = last.max(Vector2i(x, y))
+	return Rect2i(first, last - first + Vector2i.ONE) if last.x >= 0 else Rect2i()
+
+
+func projection(scene: Node) -> void:
+	var moon = scene.weather.moon
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var water = scene.ocean.get_node("Water")
+	var original: Dictionary = moon.snapshot()
+	var pose := camera.global_transform
+	var original_fov := camera.fov
+	var original_size := root.size
+	var water_visible: bool = water.visible
+	water.hide()
+	var parameters := {"phase": 0.5, "diameter": 6.0, "detail": 0.0, "earthshine": 0.2}
+	for key in parameters:
+		check(moon.set_parameter(key, parameters[key]).is_empty(), "isolate lunar projection")
+	isolate_sky(scene.weather)
+	for sample in [
+		["center", 80.0, Vector3.ZERO, Vector2i(1440, 900)],
+		["left", 80.0, Vector3(0, 50, 0), Vector2i(1440, 900)],
+		["right", 80.0, Vector3(0, -50, 0), Vector2i(1440, 900)],
+		["up", 80.0, Vector3(32, 0, 0), Vector2i(1440, 900)],
+		["down", 80.0, Vector3(-32, 0, 0), Vector2i(1440, 900)],
+		["diagonal-roll", 80.0, Vector3(10, 35, 30), Vector2i(1440, 900)],
+		["zoom", 40.0, Vector3.ZERO, Vector2i(1440, 900)],
+		["square", 80.0, Vector3(0, 30, 0), Vector2i(900, 900)],
+	]:
+		root.size = sample[3]
+		camera.fov = sample[1]
+		var angles: Vector3 = sample[2]
+		camera.global_transform = Transform3D(pose.basis * Basis.from_euler(angles * PI / 180.0), pose.origin)
+		var frame := await image("moon-projection-" + sample[0])
+		var center := camera.unproject_position(camera.global_position + moon.global_basis.z * 10000.0)
+		var diameter := root.size.y * camera.get_camera_projection().y.y * tan(deg_to_rad(moon.state.diameter * 0.5))
+		var bounds := disk_bounds(frame, center, diameter * 3.0)
+		print("Moon projection %s: %s px, expected %.2f px at %s" % [sample[0], bounds.size, diameter, center])
+		check(bounds.has_area() and absi(bounds.size.x - bounds.size.y) <= 2, sample[0] + ": Full Moon remains round while the camera turns")
+		check(absf(bounds.size.x - diameter) <= 2.0 and absf(bounds.size.y - diameter) <= 2.0, sample[0] + ": apparent diameter depends on FOV, not position in the frame")
+		check(Vector2(bounds.get_center()).distance_to(center) <= 2.0, sample[0] + ": lunar center remains at its projected world direction")
+	camera.global_position += Vector3(1500, 300, -2000)
+	var moved := await image("moon-projection-translated")
+	var center := camera.unproject_position(camera.global_position + moon.global_basis.z * 10000.0)
+	var diameter := root.size.y * camera.get_camera_projection().y.y * tan(deg_to_rad(moon.state.diameter * 0.5))
+	var moved_bounds := disk_bounds(moved, center, diameter * 3.0)
+	check(Vector2(moved_bounds.size).distance_to(Vector2(diameter, diameter)) <= 3.0 and Vector2(moved_bounds.get_center()).distance_to(center) <= 2.0, "camera translation does not introduce lunar parallax or size changes")
+	root.size = original_size
+	camera.fov = 80.0
+	check(moon.set_parameter("brightness", 0.0).is_empty() and moon.set_parameter("glow", 0.15).is_empty(), "isolate lunar halo projection")
+	isolate_sky(scene.weather)
+	var halo_size := Vector2i.ZERO
+	for yaw in [0.0, 40.0]:
+		camera.global_transform = Transform3D(pose.basis * Basis(Vector3.UP, deg_to_rad(yaw)), pose.origin)
+		var halo := await image("moon-halo-projection-%s" % yaw)
+		center = camera.unproject_position(camera.global_position + moon.global_basis.z * 10000.0)
+		var bounds := disk_bounds(halo, center, 200.0)
+		check(bounds.has_area() and absi(bounds.size.x - bounds.size.y) <= 2, "lunar halo stays round away from the screen center")
+		if yaw == 0.0:
+			halo_size = bounds.size
+		else:
+			check(bounds.size.distance_to(halo_size) <= 3.0, "lunar halo does not swell as the camera turns")
+	camera.global_transform = Transform3D(pose.basis * Basis(Vector3.UP, PI), pose.origin)
+	var behind := await image("moon-projection-behind")
+	check(disk_bounds(behind, Vector2(root.size) * 0.5, root.size.x).size == Vector2i.ZERO, "Moon and halo behind the camera never wrap into view")
+	camera.global_transform = pose
+	camera.fov = original_fov
+	water.visible = water_visible
+	moon.restore(original, 0.0)
+	scene.weather._apply()
+	isolate_sky(scene.weather)
+
+
 func appearance(scene: Node, settings_file: RefCounted, settings_path: String) -> void:
 	var weather = scene.weather
 	var moon = weather.moon
@@ -299,6 +378,7 @@ func _run() -> void:
 	check(flux(phase_images[1]) > full * 0.01 and flux(phase_images[1]) < full * 0.15, "crescent uses spherical illumination rather than a resized disk")
 	check(flux(phase_images[2]) > full * 0.2 and flux(phase_images[2]) < full * 0.5, "quarter phase has the expected approximate Lambertian phase brightness")
 	check(flux(phase_images[2], 1) > flux(phase_images[2], -1) * 5.0 and flux(phase_images[4], -1) > flux(phase_images[4], 1) * 5.0, "waxing and waning illuminate opposite hemispheres")
+	await projection(scene)
 	await appearance(scene, settings_file, settings_path)
 	check(moon.set_parameter("roll", 180.0).is_empty(), "rotate the lunar pole")
 	isolate_sky(weather)

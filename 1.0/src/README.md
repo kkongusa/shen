@@ -700,11 +700,15 @@ settings imports and offline takes.
   when the camera moves. Camera alignment ignores pitch and rejects vertical aim.
 - **Moon elevation:** manual placement from -15 to 85 degrees. Editing stops
   any running/held Moon motion.
-- **Moon diameter / Earth size:** perspective-correct angular diameter;
+- **Moon diameter / Earth size:** angular diameter calibrated at the view center;
   default 0.518 degrees, with an artistic range of 0.05-10 degrees. Earth's
   approximate real orbital range is 0.488-0.568 degrees. Narrow the camera FOV
   to obtain a telephoto view. Size does not change shadow softness or water
-  reflection width.
+  reflection width. The visible disk and halo compensate flat-screen perspective
+  stretching: they stay round and keep the same apparent size as you pan, tilt
+  or roll the camera at a fixed FOV. The center remains at its world-fixed heading
+  and elevation, not attached to the camera. This is a perceptual presentation
+  choice rather than the edge stretching of an uncorrected rectilinear lens.
 - **Moon phase / Lunar cycle:** presets or a continuous cycle percentage:
   0/100 = New, 25 = First quarter, 50 = Full, 75 = Last quarter. Waxing
   illuminates the right side at zero tilt; waning illuminates the left.
