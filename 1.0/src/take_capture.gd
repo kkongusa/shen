@@ -27,6 +27,7 @@ var samples: Array = []
 var ripple_events: Array = []
 var performance: PerformanceTake
 var initial_ripples: Dictionary = {}
+var weather_track: Array = []
 
 
 func start(path: String, scene: Node) -> String:
@@ -65,6 +66,7 @@ func start(path: String, scene: Node) -> String:
 		wave_phase.append(cascade.time)
 	samples.clear()
 	ripple_events.clear()
+	weather_track.clear()
 	performance = PerformanceTake.new()
 	audio_frames = 0
 	last_status_second = -1
@@ -77,10 +79,12 @@ func start(path: String, scene: Node) -> String:
 	active = true
 	scene.ripples.event_occurred.connect(_ripple_event)
 	scene.get_node("Hail").collided.connect(_impact_event)
+	scene.weather.changed.connect(_weather_event)
 	flight.about_to_start.connect(_flight_transition)
 	flight.about_to_stop.connect(_flight_transition)
 	_capture_until(start_usec)
 	performance.capture(0.0, app)
+	_weather_event(0.0)
 	status_changed.emit("Capturing take 00:00")
 	return ""
 
@@ -132,8 +136,10 @@ func stop() -> void:
 	if error.is_empty():
 		error = PerformanceTake.validate_impacts(performance.impacts, duration, performance.frames)
 	if error.is_empty():
+		error = preload("res://weather.gd").validate_track(weather_track, duration)
+	if error.is_empty():
 		var data := {
-			"version": 3,
+			"version": 4,
 			"duration": duration,
 			"audio_file": audio_path.get_file(),
 			"settings": settings,
@@ -143,6 +149,7 @@ func stop() -> void:
 			"initial_ripples": initial_ripples,
 			"performance": performance.frames,
 			"impact_events": performance.impacts,
+			"weather_track": weather_track,
 		}
 		var content := JSON.stringify(data, "\t") + "\n"
 		if content.to_utf8_buffer().size() > TakeFile.MAX_FILE_SIZE:
@@ -255,6 +262,17 @@ func _disconnect_ripples() -> void:
 		app.ripples.event_occurred.disconnect(_ripple_event)
 	if is_instance_valid(app) and app.get_node("Hail").collided.is_connected(_impact_event):
 		app.get_node("Hail").collided.disconnect(_impact_event)
+	if is_instance_valid(app) and app.weather.changed.is_connected(_weather_event):
+		app.weather.changed.disconnect(_weather_event)
+
+
+func _weather_event(at_time: float = -1.0) -> void:
+	if not active:
+		return
+	var time := float(Time.get_ticks_usec() - start_usec) / 1000000.0 if at_time < 0.0 else at_time
+	if not weather_track.is_empty() and time == float(weather_track.back().time):
+		weather_track.pop_back()
+	weather_track.append({"time": time, "state": app.weather.settings_snapshot()})
 
 
 func _disconnect_flight() -> void:

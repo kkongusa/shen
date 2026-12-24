@@ -7,6 +7,7 @@ const Island = preload("res://island.gd")
 const AssetCatalog = preload("res://island_asset_catalog.gd")
 const Clouds = preload("res://clouds.gd")
 const Instruments = preload("res://instruments.gd")
+const Weather = preload("res://weather.gd")
 const MAX_FILE_SIZE := 1024 * 1024
 const OCEAN_RESOLUTIONS := [128, 256, 512, 1024]
 const OCEAN_OPTICS_DEFAULTS := {"underwater_visibility": true, "water_clarity": 12.0, "refraction_strength": 8.0}
@@ -78,7 +79,8 @@ func _snapshot(app: Node) -> Dictionary:
 			"smoothing": app.smoothing_slider.value, "strength": app.strength_slider.value,
 			"ambient_volume": app.ambient_volume_slider.value, "music_volume": app.music_volume_slider.value,
 		},
-		"mood": app.mood.settings_snapshot(),
+		"mood": app.weather.base_mood.duplicate(true) if app.weather.enabled else app.mood.settings_snapshot(),
+		"weather": app.weather.settings_snapshot(),
 		"island": app.island_controls.settings_snapshot(),
 		"flight": app.flight_controls.settings_snapshot(),
 		"ripples": app.ripple_controls.settings_snapshot(),
@@ -104,6 +106,8 @@ func ocean_snapshot(app: Node) -> Dictionary:
 		if app.music.playing:
 			values.displacement_scale = app.baselines[i].displacement
 			values.foam_amount = app.baselines[i].foam
+		else:
+			values.displacement_scale /= app.weather.wave_scale
 		cascades.append(values)
 	var ocean := {
 		"map_size": water.map_size, "mesh_quality": water.mesh_quality,
@@ -125,6 +129,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 		"mode": [0.0, 1.0], "smoothing": [0.0, 15.0], "strength": [0.0, 20.0],
 		"ambient_volume": [0.0, 1.0], "music_volume": [0.0, 1.0],
 	})
+	if data.has("weather"):
+		var weather_error := Weather.validate_settings(data.weather)
+		if not weather_error.is_empty():
+			return weather_error
 	if not error.is_empty():
 		return "Playback " + error
 	if float(playback.mode) not in [0.0, 1.0]:
@@ -392,11 +400,12 @@ func apply_ocean(app: Node, ocean: Dictionary) -> void:
 			if parameter.get(field) != values[field]:
 				parameter.set(field, values[field])
 		app.baselines.append({"displacement": values.displacement_scale, "foam": values.foam_amount})
-	if app.music.playing or not is_zero_approx(app.energy):
+	if app.music.playing or not is_zero_approx(app.energy) or app.weather.enabled:
 		app._apply_energy()
 
 
 func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) -> String:
+	app.weather.reset()
 	app.auto_flight.stop("Flight stopped: settings imported.")
 	app._stop()
 	var playback: Dictionary = data.playback
@@ -437,5 +446,7 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	camera.fov = data.camera.fov
 	camera._velocity = data.camera.velocity
 	app.ocean._camera_fov[0] = camera.fov
+	if data.has("weather"):
+		app.weather.restore_settings(data.weather)
 	var cloud_errors: String = app.get_node("Clouds").take_restore_errors()
 	return "Scene restored, but some cloud MIDI files could not load:\n" + cloud_errors if not cloud_errors.is_empty() else ""

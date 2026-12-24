@@ -505,7 +505,10 @@ It uses the same per-instance controllers, not a second playback engine:
 6. Use **Drop hail**, manual hail height, mallet timbre, instrument volume and
    water splash volume. Volumes range from 0 (mute) to 1. **Clear all hail** stops
    all clouds and their ringing, not just the selected one.
-7. **Capture take...**, **Stop take** and **Render take...** use the existing
+7. Select a **Weather** preset and transition duration, then **Apply**.
+   **Snow amount (%)** controls decorative snowfall; **Hold weather** stops
+   an unfinished transition, and **Off** restores manual mood controls.
+8. **Capture take...**, **Stop take** and **Render take...** use the existing
    take picker and export options. The panel displays capture/export progress
    and active/allocated/ready hail counts.
 
@@ -515,6 +518,60 @@ cloud is selected before choosing the file. Water volume and the global
 full-ring-out toggle are live session controls; the recorded WAV preserves their
 audible result. Persistent ring-out/quiet-tail defaults remain in Settings.
 This is manual performance control, not the deferred high-level animation DSL.
+
+#### Weather presets and song cues
+
+The performance panel offers three art-directed looks, without a full
+meteorological simulation:
+
+- **Clear Day:** blue sky, sparse drifting clouds, high warm sunlight and gentler
+  waves.
+- **Winter Snow:** cool overcast lighting, mist, blue-gray water and wind-blown
+  flakes. Snow is decorative: it does not strike instruments, consume the hail
+  pool, trigger audio, or create water ripples. MIDI hail continues independently.
+- **Sunrise:** starts a new dawn cue with the sun seven degrees below the horizon,
+  then raises it to eighteen degrees while warming the sky, water and lighting.
+  Applying Sunrise deliberately restarts dawn rather than fading from noon;
+  choose the duration to fit an introduction or musical crescendo.
+
+Transitions use eased interpolation over **0-3600 seconds**; zero applies the
+final look immediately. The panel defaults to 30 seconds. Applying another
+preset replaces the current transition. **Hold weather** preserves the current
+lighting and snow amount while clouds/flakes continue moving; **Off** hides snow
+and restores the preceding mood, sunlight orientation and unscaled wave settings.
+Weather owns sky/colors/brightness while enabled, so conflicting mood controls
+are disabled. Existing advanced ocean controls and music-driven wave response
+still compose with the weather's amplitude factor; changing weather wind does
+not rebuild FFT wind spectra. Preview pause freezes the weather clock too.
+
+The first activation replaces the original panoramic sky with a procedural sky.
+Weather clouds are part of that sky, not extra MIDI-emitting cloud objects.
+Snow uses one bounded 6,144-instance mesh with seeded analytic trajectories in a
+camera-centered volume, depth testing and no shadows or per-flake physics.
+Its phase is anchored in world space so moving the camera does not drag the snow.
+Flakes fade below mean sea level and at the volume edges. They do not accumulate
+on terrain, freeze the ocean, or collide with roofs/instruments. Exponential mist
+replaces volumetric fog while weather is active to keep GPU cost bounded.
+
+Weather is off at startup unless restored from imported scene settings.
+**Export settings / Import settings** preserve the active look, transition,
+snow amount and seed; older settings without weather remain supported.
+Mood's **Save as default** saves the pre-weather mood, not the active weather cue.
+
+Scripts can call `$Weather.set_preset("winter_snow", 8.0)`,
+`$Weather.set_preset("clear_day", 12.0)`,
+`$Weather.set_preset("sunrise", 45.0)`,
+`$Weather.set_snow_strength(0.5)` and `$Weather.disable()`.
+These commands return `""` on success or an explicit error message; handle the
+returned error. `$Weather.cancel()` holds a transition. Connect `started(preset)`
+and `finished(preset, completed, message)` before issuing commands when observing
+completion, including instantaneous transitions. Replacing/holding an active
+transition reports cancellation. Weather remains editable during take capture,
+but not during paused preview or offline replay/rendering.
+
+Choose cues explicitly for a song, or issue these commands from a script.
+There is no automatic Christmas/epic-song classifier, song-cue editor, storm
+simulation or animation DSL in this implementation.
 
 #### Ocean emergence and script-facing commands
 
@@ -1108,7 +1165,7 @@ For smoother results, choose **Offline**:
    live MIDI/hail playback. Resume the preview first if it is paused.
 2. Press **Play** when desired and move the camera normally. The take records your
    camera movement, instruments/clouds, physical hail and impact visuals,
-   music-driven wave displacement and foam, and the mixed audio,
+   music-driven wave displacement and foam, timed weather cues and the mixed audio,
    including volume changes, muting, and music starting or stopping. Click **Stop
    take** when finished. The capture lasts from start to stop, including any silence.
 3. Click **Render take**, choose the saved JSON, select a resolution and frame rate,
@@ -1125,12 +1182,19 @@ or cloud MIDI files. Live instruments can be edited/deleted after capture withou
 changing the saved performance. Reusing the same JSON filename creates a new WAV;
 older WAVs are not removed.
 The JSON is limited to 128 MiB and the float WAV to just under 4 GiB.
-New captures use take format **3**; formats 1 and 2 remain readable. Hail
+New captures use take format **4**; formats 1-3 remain readable. Hail
 trajectories and performance state are sampled on physics ticks, independently
 of camera/render sampling. Every actual first contact also records its timestamp,
 per-launch hail identity, receiver identity/type, actual note, MIDI velocity,
 incoming speed and world-space position. Events are validated before saving and
 loading; malformed, duplicate or out-of-range events fail explicitly.
+
+Weather is stored as compact timed command anchors (`weather_track`), including
+the initial state, seed, clock, wind phase, snow amount and transition endpoints.
+Export reconstructs the weather at each requested frame time, including backward
+or repeated seeks, instead of advancing particles from wall-clock time. Snow
+follows the recorded camera, not an interactive export camera, and weather does
+not rescale the already-recorded wave values a second time.
 
 Island, mood, and advanced ocean settings are captured **at the start
 of the take**; changes to these settings during capture are not replayed.

@@ -117,7 +117,7 @@ func _run() -> void:
 		quit(1)
 		return
 	check(take.data.performance[0].hail.size() == 1, "take begins with the already-airborne stone")
-	check(take.data.version == 3 and take.data.impact_events.size() == actual_hits.size() and actual_hits.size() >= 3, "v3 takes record every actual contact, including drum and water impacts")
+	check(take.data.version == 4 and take.data.impact_events.size() == actual_hits.size() and actual_hits.size() >= 3, "current takes record every actual contact, including drum and water impacts")
 	for index_hit in mini(actual_hits.size(), take.data.impact_events.size()):
 		var actual: Dictionary = actual_hits[index_hit]
 		var event: Dictionary = take.data.impact_events[index_hit]

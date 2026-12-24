@@ -13,6 +13,12 @@ or download code. License and attribution files remain with each component.
   one instance does not mutate another scene's original wave configuration;
   the water setter explicitly duplicates array-contained resources at runtime
   because Godot 4.3 does not localize those automatically.
+  Ocean compute dispatches have explicit producer/consumer barriers between
+  spectrum generation, modulation, both FFT passes, transpose and unpack.
+  Without those dependencies, successive updates could produce exploding
+  geometry, including before the first weather cue in offline exports.
+  Spectrum shaders use `rgba32f` to match their allocated texture, and kernels
+  without push constants no longer issue an invalid empty Vulkan push.
 - `imgui-godot`: [pkdawson/imgui-godot](https://github.com/pkdawson/imgui-godot)
   v6.2.1, commit `5b5081bc660d0a04325573861bc4e4420a0c29ba`.
   The GDScript binding generator uses the invoking Python interpreter and

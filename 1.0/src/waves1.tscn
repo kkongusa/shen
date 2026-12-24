@@ -1,4 +1,4 @@
-[gd_scene load_steps=27 format=3]
+[gd_scene load_steps=28 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -26,6 +26,7 @@
 [ext_resource type="Script" path="res://instruments.gd" id="24"]
 [ext_resource type="Script" path="res://ocean_controls.gd" id="25"]
 [ext_resource type="Script" path="res://performance_controls.gd" id="26"]
+[ext_resource type="Script" path="res://weather.gd" id="27"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -64,6 +65,9 @@ script = ExtResource("17")
 
 [node name="Instruments" type="Node" parent="."]
 script = ExtResource("24")
+
+[node name="Weather" type="Node3D" parent="."]
+script = ExtResource("27")
 
 [node name="AutoFlight" type="Node" parent="."]
 script = ExtResource("10")

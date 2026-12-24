@@ -40,6 +40,7 @@ enum Mode { MIDI, AUDIO }
 @onready var ripple_controls = $Controls/Panel/Layout/SettingsButtons/Ripples
 @onready var cloud_controls = $Controls/Panel/Layout/SettingsButtons/Clouds
 @onready var instruments = $Instruments
+@onready var weather = $Weather
 var xylophone: Node3D:
 	get:
 		return get_node("Instruments").get_instrument("xylophone")
@@ -280,6 +281,7 @@ func _toggle_preview_pause() -> void:
 		auto_flight.resume()
 	preview_pause.text = "Resume preview" if preview_paused else "Pause preview"
 	$Hail.set_paused(preview_paused)
+	weather.set_paused(preview_paused)
 	_update_recording_controls()
 
 func _update_recording_controls() -> void:
@@ -390,7 +392,7 @@ func _stop_music() -> void:
 func _capture_baselines() -> void:
 	var cascades = ocean.get_node("Water").parameters
 	for i in baselines.size():
-		baselines[i] = {"displacement": cascades[i].displacement_scale, "foam": cascades[i].foam_amount}
+		baselines[i] = {"displacement": cascades[i].displacement_scale / weather.wave_scale, "foam": cascades[i].foam_amount}
 
 func _reset() -> void:
 	next_note = 0
@@ -434,5 +436,9 @@ func _smoothed(current: float, target: float, elapsed: float, seconds: float) ->
 func _apply_energy() -> void:
 	var cascades = ocean.get_node("Water").parameters
 	for i in cascades.size():
-		cascades[i].displacement_scale = baselines[i].displacement * (1.0 + strength_slider.value * energy)
-		cascades[i].foam_amount = minf(10.0, baselines[i].foam + 2.5 * strength_slider.value * energy)
+		var displacement: float = baselines[i].displacement * weather.wave_scale * (1.0 + strength_slider.value * energy)
+		var foam: float = minf(10.0, baselines[i].foam + 2.5 * strength_slider.value * energy)
+		if cascades[i].displacement_scale != displacement:
+			cascades[i].displacement_scale = displacement
+		if cascades[i].foam_amount != foam:
+			cascades[i].foam_amount = foam

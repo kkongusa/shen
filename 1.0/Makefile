@@ -28,3 +28,4 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ripple_tiles_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/offline_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/performance_take_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/weather_test.gd

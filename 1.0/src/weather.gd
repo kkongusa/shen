@@ -1,0 +1,443 @@
+extends Node3D
+
+signal changed
+signal started(preset: String)
+signal finished(preset: String, completed: bool, message: String)
+
+const FLAKES := 6144
+const PRESETS := ["clear_day", "winter_snow", "sunrise"]
+const COLORS := ["sky_top", "sky_horizon", "cloud_color", "sun_color", "fog_color", "water_color", "foam_color"]
+const RANGES := {
+	"elevation": [-15.0, 85.0], "azimuth": [-360.0, 360.0], "sun_energy": [0.0, 3.0],
+	"ambient_energy": [0.0, 2.0], "fog_density": [0.0, 0.1],
+	"coverage": [0.0, 1.0], "snow": [0.0, 1.0], "wave_scale": [0.1, 1.5],
+}
+const STATE_RANGES := {"seed": [0.0, 999999.0], "clock": [0.0, 86400.0], "duration": [0.0, 3600.0], "elapsed": [0.0, 3600.0], "snow_strength": [0.0, 1.0]}
+
+@onready var app = get_parent()
+@onready var world: WorldEnvironment = $"../Ocean/Environment"
+@onready var sun: DirectionalLight3D = $"../Ocean/Sun"
+@onready var water = $"../Ocean/Water"
+
+var enabled := false
+var preset := "clear_day"
+var seed_value := 7341
+var clock := 0.0
+var wind_offset := Vector2.ZERO
+var elapsed := 0.0
+var duration := 0.0
+var snow_strength := 1.0
+var wave_scale := 1.0
+var from: Dictionary = {}
+var target: Dictionary = {}
+var replaying := false
+var paused := false
+var operation_active := false
+var last_usec := 0
+var base_environment: Environment
+var base_rotation := Vector3.ZERO
+var base_mood: Dictionary = {}
+var base_sun_visible := true
+var weather_environment: Environment
+var sky_material: ShaderMaterial
+var snow_material: ShaderMaterial
+var snow: MultiMeshInstance3D
+
+
+func _ready() -> void:
+	from = _look("clear_day")
+	target = from.duplicate(true)
+	last_usec = Time.get_ticks_usec()
+
+
+static func _look(name: String) -> Dictionary:
+	var result := {
+		"sky_top": [0.12, 0.4, 0.8], "sky_horizon": [0.65, 0.82, 0.96],
+		"cloud_color": [0.97, 0.97, 1.0], "sun_color": [1.0, 0.94, 0.8],
+		"fog_color": [0.65, 0.8, 0.9], "water_color": [0.035, 0.16, 0.22],
+		"foam_color": [0.8, 0.93, 1.0], "elevation": 55.0, "azimuth": -20.0,
+		"sun_energy": 1.2, "ambient_energy": 0.65, "fog_density": 0.0007,
+		"coverage": 0.25, "snow": 0.0, "wave_scale": 0.55, "wind": [0.6, 0.2],
+	}
+	if name == "winter_snow":
+		result.merge({
+			"sky_top": [0.22, 0.3, 0.43], "sky_horizon": [0.67, 0.74, 0.82],
+			"cloud_color": [0.72, 0.78, 0.85], "sun_color": [0.72, 0.83, 1.0],
+			"fog_color": [0.65, 0.74, 0.84], "water_color": [0.025, 0.09, 0.14],
+			"elevation": 24.0, "sun_energy": 0.45, "ambient_energy": 0.75,
+			"fog_density": 0.005, "coverage": 0.87, "snow": 1.0,
+			"wave_scale": 0.7, "wind": [1.1, 0.35],
+		}, true)
+	elif name == "sunrise" or name == "dawn":
+		result.merge({
+			"sky_top": [0.15, 0.27, 0.55], "sky_horizon": [1.0, 0.58, 0.3],
+			"cloud_color": [0.95, 0.69, 0.52], "sun_color": [1.0, 0.66, 0.32],
+			"fog_color": [0.74, 0.5, 0.4], "water_color": [0.07, 0.12, 0.18],
+			"elevation": 18.0, "sun_energy": 1.05, "ambient_energy": 0.5,
+			"fog_density": 0.0015, "coverage": 0.33, "wave_scale": 0.85,
+		}, true)
+		if name == "dawn":
+			result.merge({
+				"sky_top": [0.015, 0.025, 0.07], "sky_horizon": [0.25, 0.12, 0.2],
+				"cloud_color": [0.15, 0.12, 0.2], "fog_color": [0.11, 0.09, 0.16],
+				"elevation": -7.0, "sun_energy": 0.03, "ambient_energy": 0.12,
+			}, true)
+	return result
+
+
+func _guard() -> String:
+	if replaying or app.get_node("OfflineExport").active:
+		return "Weather cannot be changed during offline replay or rendering."
+	if app.preview_paused:
+		return "Resume the preview before changing weather."
+	return ""
+
+
+func set_preset(name: String, seconds: float = 10.0) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if name not in PRESETS or not is_finite(seconds) or seconds < 0.0 or seconds > 3600.0:
+		return "Choose a weather preset and a transition duration between 0 and 3600 seconds."
+	_advance(Time.get_ticks_usec())
+	cancel("Weather replaced by another preset.")
+	_capture_base()
+	from = _look("dawn") if name == "sunrise" else (current_look() if enabled else _look_from_scene())
+	target = _look(name)
+	preset = name
+	enabled = true
+	elapsed = 0.0
+	duration = seconds
+	operation_active = seconds > 0.0
+	_ensure_resources()
+	_apply()
+	started.emit(preset)
+	changed.emit()
+	if seconds == 0.0:
+		finished.emit(preset, true, "")
+	return ""
+
+
+func cancel(reason: String = "Weather transition cancelled.") -> void:
+	if not operation_active:
+		return
+	_advance(Time.get_ticks_usec())
+	if not operation_active:
+		return
+	from = current_look()
+	target = from.duplicate(true)
+	duration = 0.0
+	elapsed = 0.0
+	operation_active = false
+	finished.emit(preset, false, reason)
+	changed.emit()
+
+
+func disable() -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not enabled:
+		return ""
+	cancel("Weather disabled.")
+	enabled = false
+	_restore_base()
+	changed.emit()
+	return ""
+
+
+func reset() -> void:
+	cancel("Weather reset by scene restoration.")
+	replaying = false
+	if enabled:
+		enabled = false
+		_restore_base()
+	changed.emit()
+
+
+func set_snow_strength(value: float) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not is_finite(value) or value < 0.0 or value > 1.0:
+		return "Snow amount must be between 0 and 1."
+	_advance(Time.get_ticks_usec())
+	snow_strength = value
+	_apply()
+	changed.emit()
+	return ""
+
+
+func _capture_base() -> void:
+	if enabled:
+		return
+	base_environment = world.environment
+	base_rotation = sun.rotation
+	base_sun_visible = sun.visible
+	base_mood = app.mood.settings_snapshot()
+	weather_environment = null
+
+
+func _look_from_scene() -> Dictionary:
+	var result := _look("clear_day")
+	result.sun_color = _array(sun.light_color)
+	result.sun_energy = sun.light_energy
+	result.sky_top = app.mood.settings_snapshot().sky_color
+	result.sky_horizon = _array(world.environment.fog_light_color)
+	result.fog_color = result.sky_horizon.duplicate()
+	result.water_color = _array(water.water_color)
+	result.foam_color = _array(water.foam_color)
+	result.elevation = clampf(-sun.rotation_degrees.x, -15.0, 85.0)
+	result.azimuth = sun.rotation_degrees.y
+	result.wave_scale = 1.0
+	result.snow = 0.0
+	return result
+
+
+func _ensure_resources() -> void:
+	if weather_environment == null:
+		weather_environment = base_environment.duplicate(true)
+		var sky := Sky.new()
+		sky.process_mode = Sky.PROCESS_MODE_REALTIME
+		sky_material = ShaderMaterial.new()
+		sky_material.shader = preload("res://weather_sky.gdshader")
+		sky.sky_material = sky_material
+		weather_environment.sky = sky
+		weather_environment.volumetric_fog_enabled = false
+		weather_environment.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		weather_environment.fog_enabled = true
+		weather_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		weather_environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	if snow == null:
+		snow = MultiMeshInstance3D.new()
+		snow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		snow.ignore_occlusion_culling = true
+		snow.custom_aabb = AABB(Vector3(-34, -22, -34), Vector3(68, 44, 68))
+		snow_material = ShaderMaterial.new()
+		snow_material.shader = preload("res://weather_snow.gdshader")
+		snow.material_override = snow_material
+		var mesh := QuadMesh.new()
+		mesh.size = Vector2.ONE
+		snow.multimesh = MultiMesh.new()
+		snow.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		snow.multimesh.use_custom_data = true
+		snow.multimesh.mesh = mesh
+		snow.multimesh.instance_count = FLAKES
+		add_child(snow)
+		snow.hide()
+		_seed_flakes()
+
+
+func _seed_flakes() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	for index in FLAKES:
+		snow.multimesh.set_instance_transform(index, Transform3D.IDENTITY)
+		snow.multimesh.set_instance_custom_data(index, Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+
+
+func current_look() -> Dictionary:
+	var weight := 1.0 if duration == 0.0 else clampf(elapsed / duration, 0.0, 1.0)
+	weight = weight * weight * (3.0 - 2.0 * weight)
+	var result := {}
+	for key in _look("clear_day"):
+		if target[key] is Array:
+			var values := []
+			for index in target[key].size():
+				values.append(lerpf(from[key][index], target[key][index], weight))
+			result[key] = values
+		else:
+			result[key] = lerpf(from[key], target[key], weight)
+	return result
+
+
+func _wind_integral(at: float) -> Vector2:
+	# Integrate eased wind so speed changes cannot teleport the snow/cloud field.
+	var first := Vector2(from.wind[0], from.wind[1])
+	var last := Vector2(target.wind[0], target.wind[1])
+	if duration == 0.0:
+		return last * at
+	var u := clampf(at / duration, 0.0, 1.0)
+	return first * minf(at, duration) + (last - first) * duration * (u * u * u - 0.5 * u * u * u * u) + last * maxf(0.0, at - duration)
+
+
+func _apply() -> void:
+	if not enabled:
+		return
+	_ensure_resources()
+	var look := current_look()
+	world.environment = weather_environment
+	for key in ["sky_top", "sky_horizon", "cloud_color"]:
+		sky_material.set_shader_parameter(key, _color(look[key]))
+	sky_material.set_shader_parameter("coverage", look.coverage)
+	sky_material.set_shader_parameter("wind_offset", wind_offset)
+	sun.rotation_degrees = Vector3(-look.elevation, look.azimuth, 0.0)
+	sun.visible = true
+	sun.light_color = _color(look.sun_color)
+	sun.light_energy = look.sun_energy
+	weather_environment.ambient_light_color = _color(look.sky_horizon)
+	weather_environment.ambient_light_energy = look.ambient_energy
+	weather_environment.fog_light_color = _color(look.fog_color)
+	weather_environment.fog_density = look.fog_density
+	var water_color := _color(look.water_color)
+	var foam_color := _color(look.foam_color)
+	if water.water_color != water_color:
+		water.water_color = water_color
+	if water.foam_color != foam_color:
+		water.foam_color = foam_color
+	wave_scale = look.wave_scale
+	snow.visible = look.snow * snow_strength > 0.001
+	snow_material.set_shader_parameter("weather_time", clock)
+	snow_material.set_shader_parameter("amount", look.snow * snow_strength)
+	snow_material.set_shader_parameter("wind_offset", wind_offset)
+	var camera_position: Vector3 = app.ocean.get_node("Camera").global_position
+	snow.global_position = camera_position
+	snow_material.set_shader_parameter("camera_position", camera_position)
+	snow_material.set_shader_parameter("water_level", water.global_position.y)
+	app.mood.set_weather_locked(true)
+	if not replaying:
+		app._apply_energy()
+
+
+func _restore_base() -> void:
+	if snow != null:
+		snow.hide()
+	wave_scale = 1.0
+	if base_environment != null:
+		world.environment = base_environment
+		sun.rotation = base_rotation
+		sun.visible = base_sun_visible
+		app.mood.apply_settings(base_mood)
+	app.mood.set_weather_locked(false)
+	if not replaying:
+		app._apply_energy()
+
+
+func _advance(now: int) -> void:
+	var delta := maxf(0.0, float(now - last_usec) / 1000000.0)
+	last_usec = now
+	if not enabled or paused or replaying:
+		return
+	clock = fmod(clock + delta, 86400.0)
+	wind_offset += _wind_integral(elapsed + delta) - _wind_integral(elapsed)
+	elapsed = minf(duration, elapsed + delta)
+	if operation_active and elapsed >= duration:
+		operation_active = false
+		finished.emit(preset, true, "")
+
+
+func _process(_delta: float) -> void:
+	if replaying:
+		return
+	_advance(Time.get_ticks_usec())
+	_apply()
+
+
+func set_paused(value: bool) -> void:
+	_advance(Time.get_ticks_usec())
+	paused = value
+
+
+func settings_snapshot() -> Dictionary:
+	_advance(Time.get_ticks_usec())
+	return {
+		"enabled": enabled, "preset": preset, "seed": seed_value,
+		"clock": clock, "elapsed": elapsed, "duration": duration,
+		"wind_offset": [wind_offset.x, wind_offset.y],
+		"snow_strength": snow_strength, "from": from.duplicate(true), "target": target.duplicate(true),
+		"base_sun_rotation": [base_rotation.x, base_rotation.y, base_rotation.z],
+	}
+
+
+static func validate_settings(data: Variant) -> String:
+	if not data is Dictionary or not data.get("enabled") is bool or data.get("preset") not in PRESETS:
+		return "Invalid weather preset or enabled state."
+	for key in STATE_RANGES:
+		var limits: Array = STATE_RANGES[key]
+		if not _number(data.get(key), limits[0], limits[1]):
+			return "Invalid weather " + key
+	if data.seed != floorf(data.seed) or data.elapsed > data.duration or not _vector(data.get("base_sun_rotation"), 3, -1000000.0, 1000000.0):
+		return "Invalid weather timing, seed or base sun."
+	if not _vector(data.get("wind_offset"), 2, -1000000000.0, 1000000000.0):
+		return "Invalid weather wind offset."
+	for name in ["from", "target"]:
+		var look: Variant = data.get(name)
+		if not look is Dictionary:
+			return "Missing weather transition look."
+		for key in RANGES:
+			if not _number(look.get(key), RANGES[key][0], RANGES[key][1]):
+				return "Invalid weather " + key
+		for key in COLORS:
+			if not _vector(look.get(key), 3, 0.0, 1.0):
+				return "Invalid weather " + key
+		if not _vector(look.get("wind"), 2, -5.0, 5.0):
+			return "Invalid weather wind."
+	return ""
+
+
+static func validate_track(track: Variant, seconds: float) -> String:
+	if not track is Array or track.is_empty():
+		return "Missing weather timeline."
+	var previous := -1.0
+	for entry in track:
+		if not entry is Dictionary or not _number(entry.get("time"), 0.0, seconds) or float(entry.time) <= previous:
+			return "Invalid weather timeline time."
+		var error := validate_settings(entry.get("state"))
+		if not error.is_empty():
+			return error
+		previous = float(entry.time)
+	return "Missing initial weather state." if float(track[0].time) != 0.0 else ""
+
+
+func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.0) -> void:
+	operation_active = false
+	var was_enabled := enabled
+	if data.enabled:
+		_capture_base()
+	replaying = replay
+	enabled = data.enabled
+	preset = data.preset
+	var reseed: bool = seed_value != int(data.seed)
+	seed_value = int(data.seed)
+	clock = fmod(float(data.clock) + (offset if enabled else 0.0), 86400.0)
+	duration = data.duration
+	elapsed = minf(duration, float(data.elapsed) + (offset if enabled else 0.0))
+	snow_strength = data.snow_strength
+	from = data.from.duplicate(true)
+	target = data.target.duplicate(true)
+	wind_offset = Vector2(data.wind_offset[0], data.wind_offset[1])
+	if enabled:
+		wind_offset += _wind_integral(float(data.elapsed) + offset) - _wind_integral(float(data.elapsed))
+	base_rotation = Vector3(data.base_sun_rotation[0], data.base_sun_rotation[1], data.base_sun_rotation[2])
+	last_usec = Time.get_ticks_usec()
+	operation_active = enabled and not replay and elapsed < duration
+	if enabled:
+		_ensure_resources()
+		if reseed:
+			_seed_flakes()
+		_apply()
+	elif was_enabled:
+		_restore_base()
+	if not replay:
+		changed.emit()
+
+
+static func _number(value: Variant, minimum: float, maximum: float) -> bool:
+	return (value is float or value is int) and is_finite(float(value)) and value >= minimum and value <= maximum
+
+
+static func _vector(value: Variant, count: int, minimum: float, maximum: float) -> bool:
+	if not value is Array or value.size() != count:
+		return false
+	for item in value:
+		if not _number(item, minimum, maximum):
+			return false
+	return true
+
+
+static func _array(color: Color) -> Array:
+	return [color.r, color.g, color.b]
+
+
+static func _color(values: Array) -> Color:
+	return Color(values[0], values[1], values[2])

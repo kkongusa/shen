@@ -30,6 +30,14 @@ var setting_preset := false
 var blend_environment: Environment
 var blend_material: ShaderMaterial
 
+func set_weather_locked(value: bool) -> void:
+	preset.disabled = value
+	blend_slider.editable = not value
+	brightness.editable = not value
+	for picker in [sky_picker, sun_picker, water_picker, foam_picker]:
+		picker.disabled = value
+	preset.tooltip_text = "Weather owns lighting. Use Performance... > Weather Off to restore mood controls." if value else ""
+
 func _ready() -> void:
 	original_environment = world.environment
 	original_sun = sun.light_color

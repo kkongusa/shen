@@ -2,11 +2,13 @@ extends RefCounted
 
 const MAX_FILE_SIZE := 128 * 1024 * 1024
 const PerformanceTake = preload("res://performance_take.gd")
+const Weather = preload("res://weather.gd")
 
 var data: Dictionary
 var audio_path := ""
 var cursor := 0
 var performance: PerformanceTake
+var weather_cursor := 0
 
 
 func load_take(path: String, scene: Node) -> String:
@@ -21,7 +23,7 @@ func load_take(path: String, scene: Node) -> String:
 	if typeof(parser.data) != TYPE_DICTIONARY:
 		return "Take must be a JSON object."
 	var take: Dictionary = parser.data
-	if (take.get("version") != 1 and take.get("version") != 2 and take.get("version") != 3) or not _number(take.get("duration"), 0.001, 86400.0):
+	if (take.get("version") != 1 and take.get("version") != 2 and take.get("version") != 3 and take.get("version") != 4) or not _number(take.get("duration"), 0.001, 86400.0):
 		return "Invalid take version or duration."
 	if take.version >= 2 and (not take.has("performance") or not take.has("initial_ripples")):
 		return "Missing live performance or initial ripple state."
@@ -83,9 +85,14 @@ func load_take(path: String, scene: Node) -> String:
 		error = PerformanceTake.validate_impacts(take.get("impact_events"), float(take.duration), take.get("performance", []))
 		if not error.is_empty():
 			return error
+	if take.version >= 4 or take.has("weather_track"):
+		error = Weather.validate_track(take.get("weather_track"), float(take.duration))
+		if not error.is_empty():
+			return error
 	data = take
 	audio_path = selected_audio
 	cursor = 0
+	weather_cursor = 0
 	performance = null
 	if take.has("performance"):
 		performance = PerformanceTake.new()
@@ -112,9 +119,23 @@ func apply_at(time: float, scene: Node) -> String:
 	camera.fov = lerpf(a.fov, b.fov, weight)
 	var cascades = scene.ocean.get_node("Water").parameters
 	for i in cascades.size():
-		cascades[i].displacement_scale = lerpf(a.waves[i][0], b.waves[i][0], weight)
-		cascades[i].foam_amount = lerpf(a.waves[i][1], b.waves[i][1], weight)
-	return performance.apply_at(time, scene) if performance != null else ""
+		var displacement := lerpf(a.waves[i][0], b.waves[i][0], weight)
+		var foam := lerpf(a.waves[i][1], b.waves[i][1], weight)
+		if cascades[i].displacement_scale != displacement:
+			cascades[i].displacement_scale = displacement
+		if cascades[i].foam_amount != foam:
+			cascades[i].foam_amount = foam
+	var error := performance.apply_at(time, scene) if performance != null else ""
+	if not error.is_empty():
+		return error
+	if data.has("weather_track"):
+		if time < float(data.weather_track[weather_cursor].time):
+			weather_cursor = 0
+		while weather_cursor + 1 < data.weather_track.size() and float(data.weather_track[weather_cursor + 1].time) <= time:
+			weather_cursor += 1
+		var entry: Dictionary = data.weather_track[weather_cursor]
+		scene.weather.restore_settings(entry.state, true, maxf(0.0, time - float(entry.time)))
+	return ""
 
 
 func _number(value: Variant, minimum: float, maximum: float) -> bool:

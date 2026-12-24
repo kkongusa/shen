@@ -23,6 +23,9 @@ var sound: OptionButton
 var progress: Label
 var message: Label
 var refresh_clock := 0.0
+var weather_choice: OptionButton
+var weather_seconds: SpinBox
+var snow_amount: SpinBox
 
 
 func receiver() -> Node3D:
@@ -125,6 +128,35 @@ func _ready() -> void:
 	_number(row, "water_volume", 0.0, 1.0, 0.01, func(value): app.get_node("WaterReceiver").set_volume(value))
 	numbers.water_volume.tooltip_text = "Water splash volume (0-1)."
 	_toggle(layout, "ring_out", "Full sample ring-out (global)", func(value): hail.full_ring_out = value)
+	row = _row(layout, "Weather")
+	weather_choice = OptionButton.new()
+	for title in ["Clear Day", "Winter Snow", "Sunrise"]:
+		weather_choice.add_item(title)
+	weather_choice.tooltip_text = "Preset for the next Apply. Active weather is shown in the status below."
+	row.add_child(weather_choice)
+	weather_seconds = SpinBox.new()
+	weather_seconds.min_value = 0
+	weather_seconds.max_value = 3600
+	weather_seconds.value = 30
+	weather_seconds.suffix = "s"
+	weather_seconds.tooltip_text = "Transition duration. Sunrise starts at dawn and raises the sun to morning."
+	row.add_child(weather_seconds)
+	weather_seconds.get_line_edit().focus_exited.connect(weather_seconds.apply)
+	_button(row, "weather_apply", "Apply", func():
+		_commit_focus()
+		_report(app.weather.set_preset(app.weather.PRESETS[weather_choice.selected], weather_seconds.value))
+	)
+	_button(row, "weather_off", "Off", func(): _report(app.weather.disable()))
+	row = _row(layout, "Snow amount (%)")
+	snow_amount = SpinBox.new()
+	snow_amount.min_value = 0
+	snow_amount.max_value = 100
+	snow_amount.value = 100
+	snow_amount.tooltip_text = "Scales decorative flakes in Winter Snow, independently of musical hail."
+	row.add_child(snow_amount)
+	snow_amount.get_line_edit().focus_exited.connect(snow_amount.apply)
+	snow_amount.value_changed.connect(func(value): _report(app.weather.set_snow_strength(value / 100.0)))
+	_button(row, "weather_cancel", "Hold weather", func(): app.weather.cancel(); _refresh())
 	row = HBoxContainer.new()
 	layout.add_child(row)
 	_button(row, "capture", "Capture take...", func(): app.take_save_dialog.popup_centered_ratio(0.8))
@@ -156,6 +188,7 @@ func _ready() -> void:
 	instruments.changed.connect(_refresh)
 	app.get_node("TakeCapture").status_changed.connect(func(text): message.text = text; _refresh())
 	app.get_node("OfflineExport").status_changed.connect(func(text): message.text = text; _refresh())
+	app.get_node("Weather").changed.connect(_refresh)
 	call_deferred("_refresh")
 
 
@@ -332,6 +365,14 @@ func _refresh() -> void:
 	actions.capture.disabled = busy or app.preview_paused or replay
 	actions.stop_capture.disabled = not app.take_capture.active
 	actions.export.disabled = busy
+	for key in ["weather_apply", "weather_off", "weather_cancel"]:
+		actions[key].disabled = replay or app.preview_paused
+	actions.weather_cancel.disabled = actions.weather_cancel.disabled or not app.weather.operation_active
+	weather_choice.disabled = replay
+	weather_seconds.editable = not replay
+	snow_amount.editable = not replay and not app.preview_paused
+	if not snow_amount.get_line_edit().has_focus():
+		snow_amount.set_value_no_signal(app.weather.snow_strength * 100.0)
 	displayed_instrument = instrument_id
 	displayed_cloud = cloud_id
 	_update_progress()
@@ -345,11 +386,13 @@ func _update_progress() -> void:
 		reference = score.instrument.instrument_label if is_instance_valid(score.instrument) else "missing"
 		if score.target_id == "water":
 			reference = "Water"
-	progress.text = "%s\n%s\n%s | Hail %d/%d active, %d allocated, %d ready\n%s" % [
+	progress.text = "%s\n%s\n%s | Hail %d/%d active, %d allocated, %d ready\nWeather: %s\n%s" % [
 		"No MIDI selected" if score == null or score.selected_path.is_empty() else score.selected_path.get_file(),
 		"Create a cloud to play MIDI." if score == null else "Reference: %s. %s" % [reference, score.progress_text()],
 		"No instrument" if selected == null else selected.instrument_label + ": " + selected.emergence.state,
-		hail.bodies.size(), hail.MAX_HAIL, hail.allocated, hail.available.size(), app.record_status.text,
+		hail.bodies.size(), hail.MAX_HAIL, hail.allocated, hail.available.size(),
+		app.weather.preset.replace("_", " ") + (" (transitioning)" if app.weather.operation_active else "") if app.weather.enabled else "Off",
+		app.record_status.text,
 	]
 
 
