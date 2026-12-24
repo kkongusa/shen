@@ -3,6 +3,7 @@ extends VBoxContainer
 const Catalog = preload("res://island_asset_catalog.gd")
 const AssetGallery = preload("res://island_asset_gallery.gd")
 const SurfaceMaterials = preload("res://island_surface_materials.gd")
+const MenuWindow = preload("res://menu_window.gd")
 
 var asset_gallery: AssetGallery
 
@@ -57,7 +58,7 @@ func _ready() -> void:
 	enabled.toggled.connect(func(value): island.visible = value)
 	$Parameters/Generate.pressed.connect(_generate)
 	$Parameters/Randomize.pressed.connect(_randomize)
-	$Parameters/Edit.pressed.connect(func(): advanced.popup(Rect2i(20, 30, 500, 410)))
+	$Parameters/Edit.pressed.connect(func(): MenuWindow.open(advanced, Vector2i(500, 410)))
 	$Advanced/Layout/Generate.pressed.connect(_generate)
 	sand_picker.color_changed.connect(func(color): island_material.set_shader_parameter("sand_color", color))
 	grass_picker.color_changed.connect(func(color): island_material.set_shader_parameter("grass_color", color))

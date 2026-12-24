@@ -50,6 +50,10 @@ func is_playable() -> bool:
 	return state in ["unmanaged", "surface"]
 
 
+func accepts_hail() -> bool:
+	return state != "submerged"
+
+
 func _guard() -> String:
 	for key in ["duration", "clearance", "submerged_margin", "droplet_amount"]:
 		var value: float = get(key)
@@ -63,9 +67,6 @@ func _guard() -> String:
 		return "Ocean emergence cannot be changed during offline replay or rendering."
 	if is_active():
 		return "This instrument is already moving. Cancel its emergence first."
-	for score in app.get_node("Clouds").emitters:
-		if score.active and score.target_id == receiver.instrument_id:
-			return "Stop MIDI referencing this instrument before ocean emergence."
 	return ""
 
 

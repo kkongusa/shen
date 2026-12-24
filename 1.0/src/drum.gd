@@ -5,7 +5,7 @@ signal struck(speed: float)
 const ImpactSounds = preload("res://impact_sounds.gd")
 const FIRST_NOTE := 0
 const LAST_NOTE := 127
-var body: StaticBody3D
+var body: AnimatableBody3D
 var sample: AudioStreamWAV
 var pad_bounds := AABB(Vector3(-17, 0.3, -18), Vector3(34, 0.2, 19))
 
@@ -27,7 +27,8 @@ func _rebuild() -> void:
 	if body != null:
 		remove_child(body)
 		body.queue_free()
-	body = StaticBody3D.new()
+	body = AnimatableBody3D.new()
+	body.sync_to_physics = false
 	body.collision_layer = HailSystem.RECEIVER_LAYER if enabled else 0
 	body.collision_mask = HailSystem.HAIL_LAYER
 	body.set_meta("hail_receiver", self)

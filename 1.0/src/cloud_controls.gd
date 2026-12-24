@@ -1,5 +1,7 @@
 extends Button
 
+const MenuWindow = preload("res://menu_window.gd")
+
 @onready var app = get_node("../../../../..")
 @onready var clouds = app.get_node("Clouds")
 @onready var instruments = app.get_node("Instruments")
@@ -88,7 +90,7 @@ func _ready() -> void:
 	hint = Label.new()
 	layout.add_child(hint)
 	_build_midi_tab()
-	pressed.connect(func(): _stop_moving(); _refresh(); dialog.popup_centered())
+	pressed.connect(func(): _stop_moving(); _refresh(); MenuWindow.open(dialog))
 	clouds.changed.connect(func():
 		selected = mini(selected, clouds.objects.size() - 1)
 		_refresh()
@@ -404,7 +406,7 @@ func update_controls() -> void:
 	var playing: bool = score != null and score.active
 	var reference_ready: bool = score == null or not is_instance_valid(score.instrument) or score.instrument.emergence == null or score.instrument.emergence.is_playable()
 	var reference_available: bool = score != null and is_instance_valid(score.instrument) and score.instrument.enabled and reference_ready
-	var available: bool = score != null and reference_ready and (not score.launch_map.is_empty() or reference_available)
+	var available: bool = score != null and (not score.launch_map.is_empty() or reference_available)
 	for control in [midi_target, midi_choose, midi_drums, midi_aimed, midi_loop, midi_custom_silence]:
 		control.disabled = score == null or locked
 	ignore_velocity.disabled = score == null

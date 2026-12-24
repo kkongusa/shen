@@ -70,7 +70,7 @@ func _run() -> void:
 	check(mallet.global_basis.is_equal_approx(mallet_pose.basis) and mallet.global_position.x == mallet_pose.origin.x and mallet.global_position.z == mallet_pose.origin.z, "preparation preserves horizontal placement and rotation")
 	var manual_notes: Array[int] = [39]
 	check(mallet.bars[0].collision_layer == 0 and not mallet.drop(manual_notes).is_empty(), "submerged instruments cannot produce premature manual impacts")
-	check(score.play().contains("raising") and score.calibrate().contains("raising") and score.place_above_target().contains("raising"), "MIDI, cloud placement and calibration wait for completed emergence")
+	check(score.play().contains("raising") and score.calibrate().contains("raising") and score.place_above_target().contains("raising"), "uncalibrated MIDI, cloud placement and calibration require a stable reference")
 	check(pad_motion.prepare_submerged().is_empty(), "prepare the drum independently")
 	check(pad_motion.droplets == null, "zero droplet amount avoids allocating a spray")
 	await _check_geometry(scene, mallet)
@@ -85,6 +85,7 @@ func _run() -> void:
 	scene.get_node("Controls").hide()
 	scene.xylophone_controls.emergence_buttons.rise.pressed.emit()
 	check(motion.is_active() and motion.duration == 0.8 and motion.clearance == 4.5, "native Rise uses the instance's configured duration and clearance")
+	check(mallet.bars[0].collision_layer != 0, "rising instruments can intercept physical hail before motion finishes")
 	check(scene.xylophone_controls.emergence_inputs.droplet_amount.editable, "droplet amount remains adjustable during animation")
 	check(pad_motion.rise(1.2).is_empty(), "scripts can start another instrument concurrently")
 	check(not motion.lower().is_empty() and not motion.rise(NAN).is_empty(), "overlapping or invalid commands fail explicitly")
@@ -95,7 +96,7 @@ func _run() -> void:
 	check(first_result[0] == "rising" and first_result[1] and pad_motion.is_active(), "a per-instance await completes without waiting for another instrument")
 	var second_result: Array = await pad_motion.finished
 	check(second_result[1] and terminal.size() == 1, "each accepted animation completes exactly once")
-	check(mallet.global_position.y == motion.to_y and drum.global_position.y == pad_motion.to_y and mallet.bars[0].collision_layer != 0 and drum.body.collision_layer != 0, "both instrument types restore their collision surfaces only at completion")
+	check(mallet.global_position.y == motion.to_y and drum.global_position.y == pad_motion.to_y and mallet.bars[0].collision_layer != 0 and drum.body.collision_layer != 0, "both instrument types retain collision surfaces after reaching the surface")
 	check(not pad_motion.droplets.visible and pad_motion.droplets.multimesh.visible_instance_count == 0, "zero droplet amount keeps spray hidden while motion and ripple effects still complete")
 	var lowest := INF
 	for point in mallet.launch_points().values():
@@ -107,15 +108,16 @@ func _run() -> void:
 	score.source_notes = [{"time": 0.1, "note": 60, "velocity": 100, "channel": 0}]
 	score.duration = 0.2
 	score._filter_notes()
-	check(score.play().is_empty() and motion.lower().contains("Stop MIDI"), "playback starts after emergence and prevents lowering its live reference")
+	check(score.set_playback_options(true, false, 0, 0).is_empty() and score.play().is_empty(), "start a continuous MIDI loop after emergence")
 	await ticks(90)
 	check(mallet.next_voice > 0, "post-emergence MIDI triggers a real collision and sound")
-	score.stop()
-	check(motion.lower(0.8).is_empty() and pad_motion.lower(0.8).is_empty(), "scripts can lower multiple instruments simultaneously after MIDI stops")
+	check(motion.lower(0.8).is_empty() and pad_motion.lower(0.8).is_empty() and score.active, "scripts can lower multiple instruments without interrupting MIDI")
 	await motion.finished
 	if pad_motion.is_active():
 		await pad_motion.finished
 	check(not pad_motion.is_active() and motion.state == "submerged" and pad_motion.state == "submerged", "parallel lowering leaves both instruments fully submerged")
+	check(score.active, "the loop remains active after the reference instrument submerges")
+	score.stop()
 	scene.take_capture.stop()
 	scene.preferences_path = prefix + ".cfg"
 	scene.general_settings.default_buttons.instrument.pressed.emit()

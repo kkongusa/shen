@@ -1,5 +1,7 @@
 extends Button
 
+const MenuWindow = preload("res://menu_window.gd")
+
 @onready var app = get_node("../../../../..")
 @onready var ripples = get_node("../../../../../Ripples")
 @onready var take_capture = get_node("../../../../../TakeCapture")
@@ -17,7 +19,7 @@ extends Button
 
 
 func _ready() -> void:
-	pressed.connect(func(): dialog.popup_centered())
+	pressed.connect(func(): MenuWindow.open(dialog))
 	dialog.about_to_popup.connect(update_controls)
 	ripples.enabled_changed.connect(update_controls)
 	enabled.toggled.connect(_toggle)

@@ -1,5 +1,7 @@
 extends VBoxContainer
 
+const MenuWindow = preload("res://menu_window.gd")
+
 const PRESETS := ["sequence", "coast", "beach", "orbit", "reveal"]
 const LABELS := ["Cinematic sequence", "Coastal flyby", "Low beach pass", "Island orbit", "Overhead reveal"]
 
@@ -21,7 +23,7 @@ func _ready() -> void:
 		preset.add_item(label)
 	start_button.pressed.connect(_start)
 	stop_button.pressed.connect(func(): flight.stop())
-	$Actions/Options.pressed.connect(func(): options.popup_centered())
+	$Actions/Options.pressed.connect(func(): MenuWindow.open(options))
 	flight.state_changed.connect(_state_changed)
 	_update_buttons()
 

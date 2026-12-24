@@ -323,8 +323,6 @@ func play() -> String:
 		return "The MIDI score is already playing."
 	if not is_instance_valid(cloud) or not cloud.is_inside_tree():
 		return "Choose an existing cloud before playing MIDI."
-	if is_instance_valid(instrument) and instrument.emergence != null and not instrument.emergence.is_playable():
-		return "Finish raising the reference instrument before playing MIDI."
 	if launch_map.is_empty():
 		var error := calibrate()
 		if not error.is_empty():

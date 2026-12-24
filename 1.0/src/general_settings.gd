@@ -2,6 +2,7 @@ extends Button
 
 const PreferencesFile = preload("res://preferences_file.gd")
 const SettingsFile = preload("res://settings_file.gd")
+const MenuWindow = preload("res://menu_window.gd")
 const PATH_LABELS := {
 	"midi_directory": "MIDI folder", "audio_directory": "WAV folder",
 	"scene_file": "Default scene JSON",
@@ -292,6 +293,8 @@ func install_default_buttons() -> void:
 	}
 	for scope in windows:
 		var window: AcceptDialog = windows[scope]
+		if not window is ConfirmationDialog:
+			MenuWindow.configure(window)
 		var button := window.add_button("Save as default", true, "save-default")
 		default_buttons[scope] = button
 		button.tooltip_text = "Save island terrain, population, assets and materials for the next launch." if scope in ["island", "island_assets"] else "Restore this menu's current settings on the next launch. Does not start playback or recording."

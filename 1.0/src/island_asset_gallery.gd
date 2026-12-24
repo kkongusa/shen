@@ -4,6 +4,7 @@ signal selection_changed
 
 const Catalog = preload("res://island_asset_catalog.gd")
 const SurfaceMaterials = preload("res://island_surface_materials.gd")
+const MenuWindow = preload("res://menu_window.gd")
 
 var selections := Catalog.defaults()
 var surface_selections := Catalog.surface_defaults()
@@ -61,8 +62,9 @@ func _ready() -> void:
 
 
 func open() -> void:
-	_show_category(category.selected)
-	popup_centered_clamped(Vector2i(700, 570), 0.9)
+	if not visible:
+		_show_category(category.selected)
+	MenuWindow.open(self, Vector2i(700, 570), 0.9)
 
 
 func set_selections(values: Dictionary) -> void:

@@ -1,6 +1,7 @@
 extends Button
 
 const SettingsFile = preload("res://settings_file.gd")
+const MenuWindow = preload("res://menu_window.gd")
 const BUSY_MESSAGE := "Stop recording, take capture and offline rendering before applying or saving ocean settings."
 const LABELS := {
 	"displacement_scale": ["Displacement scale", "Base wave height before music modulation."],
@@ -112,10 +113,13 @@ func _ready() -> void:
 			message.text = "Standard ocean settings selected. Apply now or Save as default for the next launch."
 	)
 	pressed.connect(func():
+		if dialog.visible:
+			MenuWindow.open(dialog)
+			return
 		refresh()
 		message.text = ""
 		update_controls()
-		dialog.popup_centered_clamped(Vector2i(720, 660))
+		MenuWindow.open(dialog, Vector2i(720, 660))
 	)
 
 

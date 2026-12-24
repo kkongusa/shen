@@ -12,8 +12,24 @@ extends Camera3D
 
 var enable_camera_movement := true
 
+func _gui_captures_input() -> bool:
+	if not get_window().has_focus():
+		return true
+	var viewport := get_viewport()
+	var focus := viewport.gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit:
+		return true
+	for window in viewport.get_embedded_subwindows():
+		if window.visible and window.has_focus():
+			return true
+	return false
+
 func _input(event):
-	if not current or not enable_camera_movement:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+		if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+		return
+	if not current or not enable_camera_movement or _gui_captures_input():
 		return
 
 	if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
@@ -23,6 +39,8 @@ func _input(event):
 			rotation.x = clamp(rotation.x, PI/-2, PI/2)
 
 	if event is InputEventMouseButton:
+		if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED and get_viewport().gui_get_hovered_control() != null:
+			return
 		match event.button_index:
 			MOUSE_BUTTON_RIGHT:
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED if event.pressed else Input.MOUSE_MODE_VISIBLE)
@@ -32,7 +50,11 @@ func _input(event):
 				_velocity = clamp(_velocity / speed_scale, min_speed, max_speed)
 
 func _process(delta):
-	if not current:
+	if not current or not enable_camera_movement:
+		return
+	if _gui_captures_input():
+		if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 		return
 
 	var direction = Vector3(

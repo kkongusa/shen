@@ -45,6 +45,15 @@ on an adjacent GodotOceanWaves checkout or download dependency source.
 Open **Ocean...** in the main panel, or press **Ctrl+H**, for native Shen
 controls with the same styling and **Save as default** behavior as other menus.
 
+Live control menus (Ocean, Clouds, Instruments, Ripples, Flight, Island details
+and the asset gallery) are non-modal: leave several open and operate them
+independently. Drag their title bars to arrange them; reopening a menu retains
+its position for this session, and opening an already-visible menu focuses it.
+New windows are staggered so one does not completely cover another. Keyboard
+camera movement is suspended while a tool window or text field has focus;
+click the scene to resume navigation. General settings, recording destination
+confirmations and file pickers remain modal.
+
 - **Waves:** separate pages for each cascade (overlapping wave layer), with
   tile dimensions, displacement/normal scales, wind speed/direction, fetch,
   swell, directional spread, high-frequency detail, whitecaps and base foam.
@@ -471,9 +480,9 @@ emergence** controls:
   model below mean sea level. This is setup, not an animated lowering.
 - **Rise:** smoothly raise it to its surface pose. On a previously unmanaged
   instrument, this first prepares it below water automatically.
-- **Lower:** smoothly return beneath the water. Start this after MIDI finishes.
+- **Lower:** smoothly return beneath the water, including during MIDI loops.
 - **Cancel motion:** stop at the current pose and report cancellation. A
-  partially emerged instrument remains unplayable until Rise completes.
+  partially emerged instrument can still receive physical hail at its held pose.
 - **Rise / lower duration:** 0.2-60 seconds, default 4.
 - **Surface clearance:** minimum playing-point height above **mean** water,
   0.5-30 m, default 4. Existing higher surface poses are retained.
@@ -510,7 +519,7 @@ var result: Array = await motion.finished
 if not result[1]:
     push_error(result[2])
     return
-# Sequence cloud positioning / MIDI only after successful emergence.
+# Place/calibrate a new cloud here; existing MIDI may keep running.
 ```
 
 Public commands are `prepare_submerged() -> String`, `rise(seconds = -1) ->
@@ -519,18 +528,28 @@ Omitting the duration uses the instance setting. Empty command results mean
 accepted; errors are explicit and produce no completion event.
 Each accepted rise/lower emits `started(action)` and exactly one
 `finished(action, completed, message)`, including cancellation. Actions are
-`"rising"` / `"lowering"`. `is_active()`, `is_playable()` and `state` permit
+`"rising"` / `"lowering"`. `is_active()`, `is_playable()`, `accepts_hail()` and `state` permit
 inspection. Independent instance controllers support parallel motion; a
 future orchestrator should subscribe to all terminal signals before starting
 parallel commands, then join their results. No DSL or automatic performance
 sequencer is included yet.
 
-Overlapping commands on one instance are rejected. Stop its referencing MIDI
-before preparing, rising or lowering. Cloud placement/calibration, MIDI and
-manual hail wait while an emergence-controlled instrument is submerged,
-moving or cancelled; collisions are disabled during these states. After
-emergence, use **Place above reference** so a new cloud calibration matches the
-final surface pose. Existing patterns are never silently moved.
+Overlapping motion commands on one instance are rejected, but its referencing
+MIDI can keep running during preparation, rising, lowering and cancellation.
+A cloud with an existing launch map can also start while its reference is
+submerged or moving. The MIDI clock, calibrated map and airborne trajectories
+are not reset, retimed or steered to follow the instrument. Rising/lowering
+instruments receive real hail collisions, so higher surfaces intercept stones
+sooner and lower surfaces later. Water intercepts unobstructed stones at mean
+sea level, producing splashes rather than fabricated instrument notes; fully
+submerged instruments have their colliders disabled.
+
+Cloud placement/calibration and manual hail still require a stable emerged
+instrument (`is_playable()`). Calibrate the cloud at the desired surface pose
+before preparing the instrument below water. A cloud without a saved launch
+map cannot auto-calibrate against a submerged, moving or cancelled reference.
+Existing patterns are never silently moved. Physical hail eligibility
+(`accepts_hail()`) is independent of readiness for these setup operations.
 Preview pause freezes motion and effects. Disabling/deleting an instrument,
 manual placement or scene import cancels its live operation; commands are
 blocked during offline replay/rendering.

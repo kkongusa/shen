@@ -98,7 +98,8 @@ func _build() -> void:
 	for index in NOTE_COUNT:
 		var note := FIRST_NOTE + index
 		var sharp := note_name(note).contains("#")
-		var bar := StaticBody3D.new()
+		var bar := AnimatableBody3D.new()
+		bar.sync_to_physics = false
 		bar.name = "Bar%d" % index
 		bar.collision_layer = 0
 		bar.collision_mask = HAIL_LAYER

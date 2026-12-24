@@ -2,6 +2,7 @@ extends Button
 
 const Mallet = preload("res://xylophone.gd")
 const PreferencesFile = preload("res://preferences_file.gd")
+const MenuWindow = preload("res://menu_window.gd")
 
 @onready var app = get_node("../../../../..")
 @onready var instruments = app.get_node("Instruments")
@@ -219,7 +220,7 @@ func _ready() -> void:
 	play_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	play_hint.text = "Left-click any instrument to drop hail. Ctrl+U restores/hides controls."
 	call_deferred("_attach_play_hint")
-	pressed.connect(func(): update_controls(); dialog.popup_centered_clamped(Vector2i(700, 740)))
+	pressed.connect(func(): update_controls(); MenuWindow.open(dialog, Vector2i(700, 740)))
 	instruments.changed.connect(update_controls)
 	instruments.struck.connect(func(id: String, note: int, speed: float):
 		if id == selected_id:

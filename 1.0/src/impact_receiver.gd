@@ -147,9 +147,9 @@ func move_receiver(location: Vector3) -> void:
 
 
 func refresh_hail_collisions() -> void:
-	var playable: bool = enabled and (emergence == null or emergence.is_playable())
+	var collidable: bool = enabled and (emergence == null or emergence.accepts_hail())
 	for body in find_children("*", "StaticBody3D", true, false):
-		body.collision_layer = HailSystem.RECEIVER_LAYER if playable else 0
+		body.collision_layer = HailSystem.RECEIVER_LAYER if collidable else 0
 
 
 func place_ahead() -> void:
