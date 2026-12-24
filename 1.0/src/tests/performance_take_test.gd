@@ -31,6 +31,10 @@ func _run() -> void:
 	water.get_node("WaterSprayEmitter").visible = false
 	var manager = scene.get_node("Instruments")
 	var hail = scene.get_node("Hail")
+	var actual_hits: Array = []
+	hail.collided.connect(func(body, receiver, note):
+		actual_hits.append({"hail": body.get_meta("launch_id"), "receiver": receiver.instrument_id, "note": note, "position": body.global_position})
+	)
 	var clouds = scene.get_node("Clouds")
 	var mallet = manager.get_instrument("xylophone")
 	check(mallet.set_enabled(true).is_empty(), "enable mallet")
@@ -113,6 +117,12 @@ func _run() -> void:
 		quit(1)
 		return
 	check(take.data.performance[0].hail.size() == 1, "take begins with the already-airborne stone")
+	check(take.data.version == 3 and take.data.impact_events.size() == actual_hits.size() and actual_hits.size() >= 3, "v3 takes record every actual contact, including drum and water impacts")
+	for index_hit in mini(actual_hits.size(), take.data.impact_events.size()):
+		var actual: Dictionary = actual_hits[index_hit]
+		var event: Dictionary = take.data.impact_events[index_hit]
+		var event_position := Vector3(event.position[0], event.position[1], event.position[2])
+		check(event.hail == actual.hail and event.note == actual.note and event.receiver == ("water" if actual.receiver.is_empty() else actual.receiver) and event_position.is_equal_approx(actual.position), "impact events retain the actual launch identity, receiver, note and contact position")
 	check(take.data.initial_ripples.enabled and not take.data.initial_ripples.simulation.tiles.is_empty(), "take includes the existing numerical ripple field")
 	var flash_time := -1.0
 	var moved_time := -1.0
@@ -159,6 +169,16 @@ func _run() -> void:
 		check(replay_take.apply_at(flash_time, replay).is_empty(), "replay physical mallet impact")
 		var receiver = replay.get_node("Instruments").get_instrument(mallet.instrument_id)
 		check(receiver.materials[39].emission_energy_multiplier > 0.0 and receiver.next_voice == 0, "replay displays the real hit without retriggering duplicate audio")
+	for event in take.data.impact_events:
+		if event.type != "mallet":
+			continue
+		var instant: float = event.time
+		check(replay_take.apply_at(maxf(0.0, instant - 0.0001), replay).is_empty(), "seek immediately before the recorded contact")
+		var receiver = replay.get_node("Instruments").get_instrument(event.receiver)
+		check(receiver.materials[event.note - 21].emission_energy_multiplier == 0.0, "an explicit contact flash does not start before its recorded event")
+		check(replay_take.apply_at(instant, replay).is_empty() and receiver.materials[event.note - 21].emission_energy_multiplier > 0.8 and receiver.next_voice == 0, "the exact contact time restores the impact flash without rerunning physics or audio")
+		check(replay_take.apply_at(instant, replay).is_empty() and receiver.materials[event.note - 21].emission_energy_multiplier > 0.8, "repeated contact-time seeks are idempotent")
+		break
 	if added_time >= 0:
 		check(replay_take.apply_at(added_time, replay).is_empty() and replay.get_node("Instruments").get_instrument(drum_id) != null, "replay seeks back and restores a newly created drum")
 	if removed_time >= 0:
@@ -170,6 +190,21 @@ func _run() -> void:
 	var invalid_path := prefix + "-invalid.json"
 	_write(invalid_path, invalid)
 	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "malformed performance positions fail explicitly")
+	invalid = take.data.duplicate(true)
+	invalid.impact_events[0].note = 999
+	_write(invalid_path, invalid)
+	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "invalid impact notes fail explicitly")
+	invalid = take.data.duplicate(true)
+	invalid.impact_events.append(invalid.impact_events.back().duplicate())
+	_write(invalid_path, invalid)
+	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "duplicate impact identities fail explicitly")
+	invalid = take.data.duplicate(true)
+	invalid.erase("impact_events")
+	_write(invalid_path, invalid)
+	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "v3 takes require their impact event stream")
+	invalid.version = 2
+	_write(invalid_path, invalid)
+	check(preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "v2 sampled-performance takes remain compatible without explicit impacts")
 	invalid = take.data.duplicate(true)
 	invalid.initial_ripples.simulation.tiles[0].data = ""
 	_write(invalid_path, invalid)

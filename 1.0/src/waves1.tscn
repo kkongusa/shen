@@ -1,4 +1,4 @@
-[gd_scene load_steps=26 format=3]
+[gd_scene load_steps=27 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -25,6 +25,7 @@
 [ext_resource type="Script" path="res://drum.gd" id="23"]
 [ext_resource type="Script" path="res://instruments.gd" id="24"]
 [ext_resource type="Script" path="res://ocean_controls.gd" id="25"]
+[ext_resource type="Script" path="res://performance_controls.gd" id="26"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -156,6 +157,11 @@ script = ExtResource("16")
 layout_mode = 2
 text = "Instruments..."
 script = ExtResource("18")
+
+[node name="Performance" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
+layout_mode = 2
+text = "Performance..."
+script = ExtResource("26")
 
 [node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options"]
 offset_left = 8.0

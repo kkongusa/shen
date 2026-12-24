@@ -66,8 +66,14 @@ func play_impact(sample: Dictionary, location: Vector3, stone: RigidBody3D, spee
 	var emitter := HailSystem.owner_of(stone)
 	var playback_velocity: int = 127 if is_instance_valid(emitter) and emitter.ignore_velocity else velocity
 	var strength := float(playback_velocity) / 127.0 if stone.has_meta("midi_velocity") else clampf(speed / 9.0, 0.15, 1.0)
-	var voice := voices[next_voice]
-	next_voice = (next_voice + 1) % voices.size()
+	var chosen := next_voice
+	for offset in voices.size():
+		var index := (next_voice + offset) % voices.size()
+		if not voices[index].playing and not voices[index].stream_paused:
+			chosen = index
+			break
+	var voice := voices[chosen]
+	next_voice = (chosen + 1) % voices.size()
 	fades.erase(voice)
 	voice.stream = sample.stream
 	voice.pitch_scale = sample.get("pitch_scale", 1.0)

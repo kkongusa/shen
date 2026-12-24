@@ -10,9 +10,16 @@ var last_clouds: Array = []
 var cursor := -1
 var replaying := false
 var stones: Dictionary = {}
+var impacts: Array = []
+var impact_cursor := 0
+var last_hits: Dictionary = {}
+var impact_by_hail: Dictionary = {}
+var last_time := -1.0
 
 
 func capture(time: float, scene: Node) -> void:
+	if not frames.is_empty() and time <= float(frames.back().time):
+		return
 	var frame := {"time": time, "hail": [], "flashes": {}}
 	var instruments: Array = scene.get_node("Instruments").settings_snapshot()
 	var clouds: Array = scene.get_node("Clouds").configurations.duplicate(true)
@@ -26,7 +33,7 @@ func capture(time: float, scene: Node) -> void:
 		last_clouds = clouds
 	for stone in scene.get_node("Hail").bodies:
 		var position: Vector3 = stone.global_position
-		frame.hail.append([str(stone.get_instance_id()), position.x, position.y, position.z])
+		frame.hail.append([stone.get_meta("launch_id"), position.x, position.y, position.z])
 	for receiver in scene.get_node("Instruments").objects:
 		if receiver.instrument_type != "mallet":
 			continue
@@ -95,6 +102,37 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 	return ""
 
 
+static func validate_impacts(data: Variant, duration: float, frames_data: Array) -> String:
+	if not data is Array:
+		return "Missing performance impact events."
+	var receivers := {"water": "water"}
+	for frame in frames_data:
+		for receiver in frame.get("instruments", []):
+			receivers[receiver.id] = receiver.type
+	var previous := -1.0
+	var seen := {}
+	for event in data:
+		if not event is Dictionary or not _number(event.get("time"), 0.0, duration) or float(event.time) < previous:
+			return "Invalid performance impact time."
+		if not event.get("hail") is String or event.hail.is_empty() or event.hail.length() > 64 or seen.has(event.hail):
+			return "Invalid or duplicate performance impact identity."
+		if not event.get("receiver") is String or not receivers.has(event.receiver) or event.get("type") != receivers[event.receiver]:
+			return "Invalid performance impact receiver."
+		var limits: Array = {"mallet": [21, 108], "drum": [35, 35], "water": [-1, -1]}[event.type]
+		if not _number(event.get("note"), limits[0], limits[1]) or float(event.note) != floorf(float(event.note)):
+			return "Invalid performance impact note."
+		if not _number(event.get("velocity"), 1, 127) or float(event.velocity) != floorf(float(event.velocity)) or not _number(event.get("speed"), 0.2, 1000000.0):
+			return "Invalid performance impact strength."
+		if not event.get("position") is Array or event.position.size() != 3:
+			return "Invalid performance impact position."
+		for coordinate in event.position:
+			if not _number(coordinate, -1000000.0, 1000000.0):
+				return "Invalid performance impact position."
+		seen[event.hail] = true
+		previous = float(event.time)
+	return ""
+
+
 static func _number(value: Variant, minimum: float, maximum: float) -> bool:
 	return (value is float or value is int) and is_finite(float(value)) and value >= minimum and value <= maximum
 
@@ -104,6 +142,8 @@ func apply_at(time: float, scene: Node) -> String:
 	if not replaying:
 		hail.begin_replay()
 		stones.clear()
+		for event in impacts:
+			impact_by_hail[event.hail] = event
 		replaying = true
 	var target := maxi(cursor, 0)
 	if cursor >= 0 and time < float(frames[cursor].time):
@@ -148,8 +188,13 @@ func apply_at(time: float, scene: Node) -> String:
 		next_positions[item[0]] = Vector3(item[1], item[2], item[3])
 	var keep := {}
 	for item in a.hail:
+		keep[item[0]] = true
+	for id in stones.keys():
+		if not keep.has(id):
+			hail.release(stones[id])
+			stones.erase(id)
+	for item in a.hail:
 		var id: String = item[0]
-		keep[id] = true
 		var position := Vector3(item[1], item[2], item[3])
 		if not stones.has(id):
 			var stone: RigidBody3D = hail.spawn(position)
@@ -157,18 +202,36 @@ func apply_at(time: float, scene: Node) -> String:
 			stone.collision_layer = 0
 			stone.collision_mask = 0
 			stones[id] = stone
-		stones[id].global_position = position.lerp(next_positions.get(id, position), weight)
-	for id in stones.keys():
-		if not keep.has(id):
-			var stone: RigidBody3D = stones[id]
-			hail.bodies.erase(stone)
-			hail.remove_child(stone)
-			stone.queue_free()
-			stones.erase(id)
+		var destination: Vector3 = next_positions.get(id, position)
+		var event: Dictionary = impact_by_hail.get(id, {})
+		if not event.is_empty() and event.time > a.time and event.time < b.time:
+			var contact := Vector3(event.position[0], event.position[1], event.position[2])
+			if time < event.time:
+				position = position.lerp(contact, clampf((time - a.time) / (event.time - a.time), 0.0, 1.0))
+			else:
+				position = contact.lerp(destination, clampf((time - event.time) / (b.time - event.time), 0.0, 1.0))
+			stones[id].global_position = position
+		else:
+			stones[id].global_position = position.lerp(destination, weight)
 	for receiver in scene.get_node("Instruments").objects:
 		if receiver.instrument_type == "mallet":
 			for material in receiver.materials:
 				material.emission_energy_multiplier = 0.0
 			for flash in a.flashes.get(receiver.instrument_id, []):
 				receiver.materials[int(flash[0])].emission_energy_multiplier = float(flash[1])
+	if time < last_time:
+		impact_cursor = 0
+		last_hits.clear()
+	while impact_cursor < impacts.size() and float(impacts[impact_cursor].time) <= time:
+		var event: Dictionary = impacts[impact_cursor]
+		if event.type == "mallet":
+			last_hits[[event.receiver, int(event.note) - 21]] = float(event.time)
+		impact_cursor += 1
+	for hit in last_hits:
+		var receiver = scene.get_node("Instruments").get_instrument(hit[0])
+		if receiver != null and receiver.instrument_type == "mallet":
+			var material: StandardMaterial3D = receiver.materials[hit[1]]
+			# Retain sampled decay if live physics ran slower than the recording clock.
+			material.emission_energy_multiplier = maxf(material.emission_energy_multiplier, maxf(0.0, 0.22 - (time - last_hits[hit])) * 4.0)
+	last_time = time
 	return ""

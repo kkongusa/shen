@@ -17,6 +17,13 @@ const TAIL_FADE_SECONDS := 0.05
 @onready var clouds = $"../Clouds"
 
 var bodies: Array[RigidBody3D] = []
+var available: Array[RigidBody3D] = []
+var allocated := 0
+var next_launch_id := 0
+var ice_mesh: SphereMesh
+var ice_material: StandardMaterial3D
+var ice_shape: SphereShape3D
+var ice_physics: PhysicsMaterial
 var preview_paused := false
 var replaying := false
 var full_ring_out: bool = PreferencesFile.DEFAULTS.full_ring_out
@@ -101,46 +108,88 @@ func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin
 	return {"paths": paths, "steps": steps, "time": (steps + 1) * step, "step": step, "gravity": gravity, "airtime": airtime, "aimed": aimed}
 
 
-func spawn(location: Vector3, velocity: Vector3 = Vector3.ZERO, midi_velocity: int = 0, emitter: Node = null) -> RigidBody3D:
+func _new_stone() -> RigidBody3D:
+	if ice_mesh == null:
+		ice_mesh = SphereMesh.new()
+		ice_mesh.radius = RADIUS
+		ice_mesh.height = RADIUS * 2.0
+		ice_material = StandardMaterial3D.new()
+		ice_material.albedo_color = Color(0.8, 0.93, 1.0)
+		ice_material.roughness = 0.18
+		ice_material.metallic = 0.15
+		ice_shape = SphereShape3D.new()
+		ice_shape.radius = RADIUS
+		ice_physics = PhysicsMaterial.new()
+		ice_physics.bounce = 0.08
+		ice_physics.friction = 0.6
 	var stone := RigidBody3D.new()
-	stone.mass = 2.8 * (float(midi_velocity) / 127.0 if midi_velocity > 0 else 1.0)
-	if midi_velocity > 0:
-		stone.set_meta("midi_velocity", midi_velocity)
-	if emitter != null:
-		stone.set_meta("emitter", emitter)
-	stone.collision_layer = HAIL_LAYER
-	stone.collision_mask = RECEIVER_LAYER
+	stone.freeze = true
+	stone.collision_layer = 0
+	stone.collision_mask = 0
 	stone.continuous_cd = true
 	stone.contact_monitor = true
 	stone.max_contacts_reported = 4
 	stone.linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	stone.linear_damp = 0.0
-	stone.physics_material_override = PhysicsMaterial.new()
-	stone.physics_material_override.bounce = 0.08
-	stone.physics_material_override.friction = 0.6
+	stone.physics_material_override = ice_physics
 	var collision := CollisionShape3D.new()
-	collision.shape = SphereShape3D.new()
-	collision.shape.radius = RADIUS
+	collision.shape = ice_shape
 	stone.add_child(collision)
 	var ice := MeshInstance3D.new()
-	ice.mesh = SphereMesh.new()
-	ice.mesh.radius = RADIUS
-	ice.mesh.height = RADIUS * 2.0
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.8, 0.93, 1.0)
-	material.roughness = 0.18
-	material.metallic = 0.15
-	ice.material_override = material
+	ice.mesh = ice_mesh
+	ice.material_override = ice_material
 	stone.add_child(ice)
+	stone.body_entered.connect(_contact.bind(stone))
+	add_child(stone)
+	allocated += 1
+	return stone
+
+
+func spawn(location: Vector3, velocity: Vector3 = Vector3.ZERO, midi_velocity: int = 0, emitter: Node = null) -> RigidBody3D:
+	if bodies.size() >= MAX_HAIL:
+		var error := "Hail pool exhausted (%d active stones)." % MAX_HAIL
+		push_error(error)
+		get_parent().status.text = error
+		return null
+	var stone: RigidBody3D = available.pop_back() if not available.is_empty() else _new_stone()
+	next_launch_id += 1
+	stone.set_meta("launch_id", str(next_launch_id))
+	stone.mass = 2.8 * (float(midi_velocity) / 127.0 if midi_velocity > 0 else 1.0)
+	if midi_velocity > 0:
+		stone.set_meta("midi_velocity", midi_velocity)
+	if emitter != null:
+		stone.set_meta("emitter", emitter)
 	stone.set_meta("age", 0.0)
 	stone.set_meta("incoming_speed", velocity.length())
 	stone.set_meta("sounded", false)
-	stone.body_entered.connect(_contact.bind(stone))
-	add_child(stone)
-	stone.global_position = location
+	stone.global_transform = Transform3D(Basis.IDENTITY, location)
+	stone.contact_monitor = true
+	stone.collision_layer = 0 if replaying else HAIL_LAYER
+	stone.collision_mask = 0 if replaying else RECEIVER_LAYER
+	stone.freeze = replaying
+	stone.sleeping = false
 	stone.linear_velocity = velocity
+	stone.angular_velocity = Vector3.ZERO
+	stone.show()
 	bodies.append(stone)
 	return stone
+
+
+func release(stone: RigidBody3D) -> void:
+	if not bodies.has(stone):
+		return
+	bodies.erase(stone)
+	stone.freeze = true
+	stone.collision_layer = 0
+	stone.collision_mask = 0
+	# Reset overlap bookkeeping so an immediate relaunch can hit the same bar.
+	stone.contact_monitor = false
+	stone.hide()
+	stone.linear_velocity = Vector3.ZERO
+	stone.angular_velocity = Vector3.ZERO
+	for key in stone.get_meta_list():
+		stone.remove_meta(key)
+	available.append(stone)
 
 
 func drop(locations: Array[Vector3]) -> String:
@@ -166,7 +215,7 @@ func launch(note: int, plan_data: Dictionary, elapsed: int, velocity: int, emitt
 
 
 func _contact(body: Node, stone: RigidBody3D) -> void:
-	if stone.get_meta("sounded") or not body.has_meta("hail_receiver"):
+	if replaying or not bodies.has(stone) or stone.get_meta("sounded") or not body.has_meta("hail_receiver"):
 		return
 	var receiver: Node3D = body.get_meta("hail_receiver")
 	var speed: float = stone.get_meta("incoming_speed")
@@ -200,8 +249,7 @@ func _physics_process(delta: float) -> void:
 			var emitter := owner_of(stone)
 			if is_instance_valid(emitter):
 				emitter.on_expired(stone)
-			stone.queue_free()
-			bodies.remove_at(index)
+			release(stone)
 
 
 func set_paused(value: bool) -> void:
@@ -239,9 +287,7 @@ func clear_emitter(emitter: Node) -> void:
 	for index in range(bodies.size() - 1, -1, -1):
 		var stone := bodies[index]
 		if owner_of(stone) == emitter:
-			remove_child(stone)
-			stone.queue_free()
-			bodies.remove_at(index)
+			release(stone)
 	for receiver in receivers():
 		receiver.clear_emitter(emitter)
 
@@ -280,10 +326,8 @@ func fade_emitter(emitter: Node) -> void:
 
 func clear() -> void:
 	clouds.stop_all()
-	for stone in bodies:
-		remove_child(stone)
-		stone.queue_free()
-	bodies.clear()
+	for stone in bodies.duplicate():
+		release(stone)
 	for receiver in receivers():
 		receiver.fades.clear()
 		for voice in receiver.voices:

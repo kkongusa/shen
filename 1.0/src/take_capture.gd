@@ -76,9 +76,11 @@ func start(path: String, scene: Node) -> String:
 	start_usec = Time.get_ticks_usec()
 	active = true
 	scene.ripples.event_occurred.connect(_ripple_event)
+	scene.get_node("Hail").collided.connect(_impact_event)
 	flight.about_to_start.connect(_flight_transition)
 	flight.about_to_stop.connect(_flight_transition)
 	_capture_until(start_usec)
+	performance.capture(0.0, app)
 	status_changed.emit("Capturing take 00:00")
 	return ""
 
@@ -99,6 +101,11 @@ func _process(_delta: float) -> void:
 		status_changed.emit("Capturing take %02d:%02d" % [seconds / 60, seconds % 60])
 
 
+func _physics_process(_delta: float) -> void:
+	if active:
+		performance.capture(float(Time.get_ticks_usec() - start_usec) / 1000000.0, app)
+
+
 func stop() -> void:
 	if not active:
 		return
@@ -110,6 +117,7 @@ func stop() -> void:
 		error = "No audio was captured."
 	if error.is_empty():
 		_capture_until(now)
+		performance.capture(duration, app)
 		_write_wav_header()
 		audio.flush()
 		if audio.get_error() != OK or audio.get_length() != 44 + audio_frames * 8:
@@ -122,8 +130,10 @@ func stop() -> void:
 	if error.is_empty():
 		error = PerformanceTake.validate(performance.frames, duration, app, settings)
 	if error.is_empty():
+		error = PerformanceTake.validate_impacts(performance.impacts, duration, performance.frames)
+	if error.is_empty():
 		var data := {
-			"version": 2,
+			"version": 3,
 			"duration": duration,
 			"audio_file": audio_path.get_file(),
 			"settings": settings,
@@ -132,6 +142,7 @@ func stop() -> void:
 			"ripple_events": ripple_events,
 			"initial_ripples": initial_ripples,
 			"performance": performance.frames,
+			"impact_events": performance.impacts,
 		}
 		var content := JSON.stringify(data, "\t") + "\n"
 		if content.to_utf8_buffer().size() > TakeFile.MAX_FILE_SIZE:
@@ -213,7 +224,6 @@ func _capture_until(timestamp: int) -> void:
 			samples.append(_sample(sample_time, flight.pose_at_usec(sample_usec), interpolated))
 			sample_time += FLIGHT_SAMPLE_INTERVAL
 	samples.append(_sample(time, transform, waves))
-	performance.capture(time, app)
 
 
 func _flight_transition() -> void:
@@ -228,9 +238,23 @@ func _ripple_event(kind: String, position: Vector2, strength: float, radius: flo
 		})
 
 
+func _impact_event(stone: RigidBody3D, receiver: Node3D, note: int) -> void:
+	var position := stone.global_position
+	performance.impacts.append({
+		"time": float(Time.get_ticks_usec() - start_usec) / 1000000.0,
+		"hail": stone.get_meta("launch_id"),
+		"receiver": "water" if receiver.instrument_id.is_empty() else receiver.instrument_id,
+		"type": "water" if receiver.instrument_type.is_empty() else receiver.instrument_type,
+		"note": note, "velocity": stone.get_meta("midi_velocity", clampi(roundi(float(stone.get_meta("incoming_speed")) / 12.0 * 127.0), 1, 127)),
+		"speed": stone.get_meta("incoming_speed"), "position": [position.x, position.y, position.z],
+	})
+
+
 func _disconnect_ripples() -> void:
 	if is_instance_valid(app) and app.ripples.event_occurred.is_connected(_ripple_event):
 		app.ripples.event_occurred.disconnect(_ripple_event)
+	if is_instance_valid(app) and app.get_node("Hail").collided.is_connected(_impact_event):
+		app.get_node("Hail").collided.disconnect(_impact_event)
 
 
 func _disconnect_flight() -> void:

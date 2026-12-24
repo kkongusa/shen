@@ -21,9 +21,9 @@ func load_take(path: String, scene: Node) -> String:
 	if typeof(parser.data) != TYPE_DICTIONARY:
 		return "Take must be a JSON object."
 	var take: Dictionary = parser.data
-	if (take.get("version") != 1 and take.get("version") != 2) or not _number(take.get("duration"), 0.001, 86400.0):
+	if (take.get("version") != 1 and take.get("version") != 2 and take.get("version") != 3) or not _number(take.get("duration"), 0.001, 86400.0):
 		return "Invalid take version or duration."
-	if take.version == 2 and (not take.has("performance") or not take.has("initial_ripples")):
+	if take.version >= 2 and (not take.has("performance") or not take.has("initial_ripples")):
 		return "Missing live performance or initial ripple state."
 	if typeof(take.get("settings")) != TYPE_DICTIONARY:
 		return "Take settings are missing."
@@ -79,6 +79,10 @@ func load_take(path: String, scene: Node) -> String:
 		error = preload("res://ripples.gd").validate_state(take.initial_ripples)
 		if not error.is_empty():
 			return error
+	if take.version >= 3 or take.has("impact_events"):
+		error = PerformanceTake.validate_impacts(take.get("impact_events"), float(take.duration), take.get("performance", []))
+		if not error.is_empty():
+			return error
 	data = take
 	audio_path = selected_audio
 	cursor = 0
@@ -86,6 +90,7 @@ func load_take(path: String, scene: Node) -> String:
 	if take.has("performance"):
 		performance = PerformanceTake.new()
 		performance.frames = take.performance
+		performance.impacts = take.get("impact_events", [])
 	return ""
 
 

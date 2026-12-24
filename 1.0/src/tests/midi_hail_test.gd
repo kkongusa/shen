@@ -293,9 +293,10 @@ func test_quiet_boundaries(scene: Node) -> void:
 	instrument.fade_emitter(other, hail.TAIL_FADE_SECONDS)
 	instrument.next_voice = instrument.voices.find(quiet_voices[0])
 	instrument.play_impact({"stream": sample}, instrument.global_position, stone, 9.0, 127)
-	var reused_gain: float = quiet_voices[0].volume_db
+	var fresh: AudioStreamPlayer3D = instrument.voices[(instrument.next_voice - 1 + instrument.VOICES) % instrument.VOICES]
+	var reused_gain: float = fresh.volume_db
 	await ticks(6)
-	check(quiet_voices[0].playing and is_equal_approx(quiet_voices[0].volume_db, reused_gain) and not quiet_voices[1].playing, "voice reuse cancels the old fade without stopping or attenuating the new strike")
+	check(not quiet_voices.has(fresh) and fresh.playing and is_equal_approx(fresh.volume_db, reused_gain) and not quiet_voices[0].playing and not quiet_voices[1].playing, "idle-first voice reuse leaves old fades intact without stopping or attenuating the new strike")
 	instrument.clear_emitter(other)
 	check(instrument.fades.is_empty(), "clearing an emitter cancels its fades")
 	stone.free()

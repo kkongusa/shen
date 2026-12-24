@@ -44,6 +44,7 @@ var xylophone: Node3D:
 	get:
 		return get_node("Instruments").get_instrument("xylophone")
 @onready var xylophone_controls = $Controls/Panel/Layout/SettingsButtons/Xylophone
+@onready var performance_controls = $Controls/Panel/Layout/SettingsButtons/Performance
 @onready var general_settings = $Controls/Panel/Layout/Header/GeneralSettings
 @onready var import_settings_dialog: FileDialog = $Controls/ImportSettingsDialog
 @onready var export_settings_dialog: FileDialog = $Controls/ExportSettingsDialog
@@ -298,6 +299,7 @@ func _update_recording_controls() -> void:
 	cloud_controls.update_controls()
 	xylophone_controls.update_controls()
 	ocean_controls.update_controls()
+	performance_controls._refresh()
 
 func _create_audio_bus(prefix: String) -> String:
 	var bus_name := "%s_%d" % [prefix, get_instance_id()]

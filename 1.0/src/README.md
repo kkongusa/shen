@@ -446,11 +446,22 @@ octaves are not concert-pitch labels; the catalog corrects that offset.
 See the [sample pack documentation](../../assets/versilian/vcsl/README.md) for
 research comparisons, license, source URLs, checksums and reproduction commands.
 This is sample playback, not a simulation of a vibrating wooden bar. There are
-128 mallet voices (oldest voice replaced if all are busy) and a dedicated limited
+128 preallocated mallet voices and a dedicated limited
 audio bus. The drum and water have separate limited buses with 64 and 32 voices.
+Playback reuses an idle voice first, without cutting off a ringing or paused
+voice unnecessarily. When every voice is busy, bounded round-robin replacement
+is used; replacing a voice cancels its old fade and resets its ownership, pitch,
+gain and position.
 The shared physics runtime permits at most 192 live stones. All stones disappear
 0.15 seconds after their first contact, after 8 seconds, or after falling
-5 metres below mean sea level. Support frames and island meshes are not hail
+5 metres below mean sea level. Bodies are returned to a reusable pool rather than
+destroyed. The pool grows on demand up to 192 bodies and shares sphere meshes,
+materials and collision shapes. Inactive bodies are hidden, frozen and have no
+collision layers/masks. Checkout resets all per-flight metadata and physical
+state, and gives each flight a new identity even when its node is reused.
+Clear and per-cloud stop also return hail to the pool. Offline visual hail
+uses the same pool without collisions or simulation.
+Support frames and island meshes are not hail
 receivers. The stand has a fixed height rather than buoyancy or wave-following;
 large waves can still pass through it.
 
@@ -470,6 +481,40 @@ transport, and instrument/cloud controls remain available during capture.
 Instrument movement, enable state, creation/deletion, airborne trajectories,
 and mallet hit flashes are recorded for offline playback. Audio comes from the
 actual live mix; export does not rerun collisions or synthesize notes again.
+
+#### Compact performance panel
+
+Open **Performance...** for a non-modal, scrollable performance desk. The
+advanced **Clouds...** and **Instruments...** menus remain available alongside it.
+It uses the same per-instance controllers, not a second playback engine:
+
+1. Select an instrument and enable **On**. Select a cloud or press **New**.
+2. Press **Use as reference** to assign that instrument to this cloud. Instrument
+   selection otherwise only chooses which receiver the panel edits; it does not
+   silently retarget an active MIDI performer.
+3. **Choose MIDI...**, set cloud drop height, then **Place above reference**.
+   Placement captures the launch map; **Calibrate** refreshes it without moving
+   the cloud. As in the advanced menu, placement/calibration require a stable,
+   enabled reference and stopped cloud.
+4. Configure **Loop**, **Aimed hail** and **Ignore velocity**, then use
+   **Play / Pause / Stop**. The filename, reference and transport progress appear
+   below the controls. Advanced percussion/silence options stay in **Clouds...**.
+5. Adjust emergence duration, exact clearance, submerged margin and droplet
+   amount; apply **Prepare submerged**, **Rise / apply clearance** or
+   **Lower / apply depth**. These remain independent of MIDI transport.
+6. Use **Drop hail**, manual hail height, mallet timbre, instrument volume and
+   water splash volume. Volumes range from 0 (mute) to 1. **Clear all hail** stops
+   all clouds and their ringing, not just the selected one.
+7. **Capture take...**, **Stop take** and **Render take...** use the existing
+   take picker and export options. The panel displays capture/export progress
+   and active/allocated/ready hail counts.
+
+Controls follow changes made in advanced menus while preserving focused typed
+edits. The MIDI picker stays bound to the cloud that opened it, even if another
+cloud is selected before choosing the file. Water volume and the global
+full-ring-out toggle are live session controls; the recorded WAV preserves their
+audible result. Persistent ring-out/quiet-tail defaults remain in Settings.
+This is manual performance control, not the deferred high-level animation DSL.
 
 #### Ocean emergence and script-facing commands
 
@@ -1080,11 +1125,21 @@ or cloud MIDI files. Live instruments can be edited/deleted after capture withou
 changing the saved performance. Reusing the same JSON filename creates a new WAV;
 older WAVs are not removed.
 The JSON is limited to 128 MiB and the float WAV to just under 4 GiB.
+New captures use take format **3**; formats 1 and 2 remain readable. Hail
+trajectories and performance state are sampled on physics ticks, independently
+of camera/render sampling. Every actual first contact also records its timestamp,
+per-launch hail identity, receiver identity/type, actual note, MIDI velocity,
+incoming speed and world-space position. Events are validated before saving and
+loading; malformed, duplicate or out-of-range events fail explicitly.
 
 Island, mood, and advanced ocean settings are captured **at the start
 of the take**; changes to these settings during capture are not replayed.
 Instrument/cloud changes and impact flashes are replayed from timed samples.
 Camera, hail positions, and wave values are interpolated between recorded samples.
+Recorded contacts act as extra hail interpolation points so a frame between
+physics samples does not cut across an impact. Explicit mallet events start
+flashes at the recorded contact time while retaining sampled visual decay.
+Backward and repeated seeks restore the same event state without playing sounds.
 Hail is replayed visually rather than resimulated, so export speed cannot change
 the recorded collisions or double-play their sound. The ocean is simulated
 again at export, so individual wave and spray details may differ from the live view.
