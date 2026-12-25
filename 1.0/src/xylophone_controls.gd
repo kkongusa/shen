@@ -169,7 +169,12 @@ func _ready() -> void:
 			instrument.manual_note = notes.get_selected_id() + Mallet.FIRST_NOTE
 	)
 	notes.item_selected.connect(func(_index): instrument.manual_note = notes.get_selected_id() + Mallet.FIRST_NOTE)
-	drop_button = _button(actions, "Drop hail", func(): _drop([notes.get_selected_id()]))
+	drop_button = _button(actions, "Drop hail", func():
+		var indices: Array[int] = []
+		if instrument == null or instrument.instrument_type != "drum_kit":
+			indices.append(notes.get_selected_id())
+		_drop(indices)
+	)
 	octave_button = _button(actions, "View octave", func(): _view(true))
 	clear_button = _button(actions, "Clear all hail", func(): app.get_node("Hail").clear())
 	var position_row := HBoxContainer.new()
@@ -407,7 +412,7 @@ func update_controls() -> void:
 		octaves.select(instrument.manual_note / 12 - 1)
 		_fill_notes()
 		notes.select(notes.get_item_index(instrument.manual_note - Mallet.FIRST_NOTE))
-	sound_info.text = "CC0 mallet samples: Versilian Studios / Sam Gossner." if mallet else ("CC0 upright piano samples: FreePats." if piano else "Original synthesized drum sound.")
+	sound_info.text = "CC0 mallet samples: Versilian Studios / Sam Gossner." if mallet else ("CC0 upright piano samples: FreePats." if piano else ("Drum kit recordings: Lars Muldjord / FreePats (CC BY 4.0)." if exists and instrument.instrument_type == "drum_kit" else "Original synthesized drum sound."))
 	octaves.disabled = not available or not pitched
 	notes.disabled = octaves.disabled
 	for button in [view_button, drop_button, place_button]:

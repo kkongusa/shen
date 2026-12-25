@@ -6,10 +6,11 @@ signal struck(id: String, note: int, speed: float)
 const Mallet = preload("res://xylophone.gd")
 const Drum = preload("res://drum.gd")
 const Piano = preload("res://piano.gd")
+const DrumKit = preload("res://drum_kit.gd")
 const Emergence = preload("res://instrument_emergence.gd")
 const PreferencesFile = preload("res://preferences_file.gd")
-const TYPES := {"mallet": Mallet, "drum": Drum, "piano": Piano}
-const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad", "piano": "Upright piano"}
+const TYPES := {"mallet": Mallet, "drum": Drum, "piano": Piano, "drum_kit": DrumKit}
+const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad", "piano": "Upright piano", "drum_kit": "Acoustic drum kit"}
 const MAX_INSTRUMENTS := 16
 
 var objects: Array[Node3D] = []
@@ -193,6 +194,12 @@ func apply_settings(data: Array) -> String:
 				return error
 		elif item.type == "piano":
 			error = Piano.Samples.new().load_library()
+			if not error.is_empty():
+				return error
+		elif item.type == "drum_kit":
+			var kit := DrumKit.new()
+			error = kit.load_samples()
+			kit.free()
 			if not error.is_empty():
 				return error
 		checked[item.type] = true

@@ -210,9 +210,11 @@ static func validate_impacts(data: Variant, duration: float, frames_data: Array)
 			return "Invalid or duplicate performance impact identity."
 		if not event.get("receiver") is String or not receivers.has(event.receiver) or event.get("type") != receivers[event.receiver]:
 			return "Invalid performance impact receiver."
-		var limits: Array = {"mallet": [21, 108], "piano": [21, 108], "drum": [35, 35], "water": [-1, -1]}[event.type]
+		var limits: Array = {"mallet": [21, 108], "piano": [21, 108], "drum": [35, 35], "drum_kit": [36, 51], "water": [-1, -1]}[event.type]
 		if not _number(event.get("note"), limits[0], limits[1]) or float(event.note) != floorf(float(event.note)):
 			return "Invalid performance impact note."
+		if event.type == "drum_kit" and not Instruments.DrumKit.PIECES.has(int(event.note)):
+			return "Invalid drum kit impact note."
 		if not _number(event.get("velocity"), 1, 127) or float(event.velocity) != floorf(float(event.velocity)) or not _number(event.get("speed"), 0.2, 1000000.0):
 			return "Invalid performance impact strength."
 		if not event.get("position") is Array or event.position.size() != 3:

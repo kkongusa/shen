@@ -401,7 +401,7 @@ Both offline takes and real-time recordings include live cloud edits.
 ### Instrument instances
 
 Open **Instruments...** to select, name, enable or delete an instance. Choose
-**Mallet instrument**, **Drum pad**, or **Upright piano** and click **Add instrument**
+**Mallet instrument**, **Drum pad**, **Upright piano**, or **Acoustic drum kit** and click **Add instrument**
 to create another. Up to 16 instances can coexist, including multiple copies of any
 type. The initial mallet and drum are both disabled and can also be deleted.
 New instances are placed ahead of the camera with a sideways offset to avoid
@@ -423,6 +423,30 @@ including multiple clouds referencing the same one. References are persistent
 IDs, not list indices or a canonical instrument. A deleted reference is shown
 as missing; an existing calibrated drop pattern can still play, but
 recalibration requires choosing an available instance.
+
+### Acoustic drum kit
+
+Add an **Acoustic drum kit**, create a cloud, and select the kit under
+**Clouds... > MIDI - hail > Launch-map reference**. **Fit drum kit + 1 m**
+resizes and positions that cloud around the kit's complete geometry, adds at
+least one metre of margin on each side, and calibrates the launch map. It does
+not resize other clouds. Refit after moving or rotating the kit. Enable
+**Include percussion channel (10)** before playing a conventional drum MIDI.
+
+The kit has five drums (kick, snare, two rack toms and floor tom), closed
+hi-hat, crash and ride. Their supported General MIDI notes are respectively
+36, 38, 48, 45, 41, 42, 49 and 51. Other notes and articulations are skipped,
+not substituted. Hail sounds the first playing surface it actually hits;
+click a surface for a manual drop, or use **Drop hail** for the kick.
+The kick's footplate is a direct hail target, not a moving pedal or beater;
+the hi-hat does not open or close, and the kit's stands and shells are visual
+only. Cymbals and drum heads do not animate. Simultaneous hits produce
+independent recorded sounds; the one recording per piece is volume-scaled by
+velocity rather than switching velocity layers.
+
+The recorded kit hits are derived from Lars Muldjord's MuldjordKit,
+assembled by FreePats, under CC BY 4.0; see
+[sample provenance and modifications](../../assets/muldjord-kit/README.md).
 
 ### Upright piano
 

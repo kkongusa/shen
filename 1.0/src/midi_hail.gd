@@ -255,6 +255,38 @@ func place_above_target() -> String:
 	return calibrate()
 
 
+func fit_above_drum_kit(margin: float = 1.0) -> String:
+	if active:
+		return "Stop this cloud before fitting it."
+	if not is_instance_valid(instrument) or not instrument.enabled or instrument.instrument_type != "drum_kit":
+		return "Choose an enabled acoustic drum kit as the reference."
+	if instrument.emergence != null and not instrument.emergence.is_playable():
+		return "Finish raising the drum kit before fitting the cloud."
+	if not is_finite(margin) or margin < 0.0:
+		return "Invalid drum kit cloud margin."
+	var orientation := instrument.global_basis.orthonormalized()
+	var origin: Vector3 = instrument.hail_placement(0.0)
+	var inverse := Transform3D(orientation, origin).affine_inverse()
+	var bounds := AABB()
+	var first := true
+	for mesh in instrument.find_children("*", "MeshInstance3D", true, false):
+		var part: AABB = (inverse * mesh.global_transform) * mesh.get_aabb()
+		bounds = part if first else bounds.merge(part)
+		first = false
+	if first:
+		return "The drum kit has no geometry to fit."
+	# Keep the padded footprint inside the central visible puff, not just its box.
+	var width := 2.0 * (maxf(absf(bounds.position.x), absf(bounds.end.x)) + margin) * sqrt(2.0) / 0.4
+	var depth := 2.0 * (maxf(absf(bounds.position.z), absf(bounds.end.z)) + margin) * sqrt(2.0) / 0.34
+	if width > 80.0 or depth > 80.0:
+		return "The drum kit and margin exceed the maximum cloud size."
+	var index: int = manager.objects.find(cloud)
+	manager.configurations[index].size[0] = maxf(2.0, width)
+	manager.configurations[index].size[2] = maxf(2.0, depth)
+	manager.update_cloud(index)
+	return place_above_target()
+
+
 func _status(message: String) -> void:
 	status = message
 	status_changed.emit()
