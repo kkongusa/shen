@@ -100,3 +100,9 @@ of stones hitting water and a quieter, -18 dBFS peak-normalized derivative of
 take 02 used by Shen's water impacts. The source WAVs are decoded from public
 high-quality MP3 previews, not the original lossless downloads. Source previews,
 license, checksums, processing instructions and research notes are included.
+
+## NASA celestial maps
+
+[`stars/`](./stars/) contains NASA's 4K Deep Star Maps and Shen's derived
+twinkle-phase map, with source, checksums and reuse information. Shen 1.0
+stages these locally for its optional weather-sky stars.

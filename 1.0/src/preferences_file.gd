@@ -1,5 +1,7 @@
 extends RefCounted
 
+const StarSky = preload("res://star_sky.gd")
+
 const DEFAULTS := {
 	"midi_directory": "", "audio_directory": "", "output_directory": "",
 	"scene_file": "", "load_scene_on_start": false,
@@ -7,6 +9,9 @@ const DEFAULTS := {
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
 	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
 	"cloud_rain_enabled": false, "cloud_rain_intensity": 50.0,
+	"stars_enabled": false, "stars_mode": 0, "stars_latitude": 0.0, "stars_longitude": 0.0,
+	"stars_utc": "2026-01-01T00:00:00Z", "stars_animate": false,
+	"stars_brightness": 1.0, "stars_threshold": 0.0, "stars_twinkle": 0.5,
 }
 const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "flight", "ripples", "instruments", "clouds", "bonfire", "swarm", "torches"]
 const RANGES := {
@@ -15,6 +20,9 @@ const RANGES := {
 	"record_mode": [0, 1, 1], "resolution": [0, 4, 1], "frame_rate": [0, 2, 1],
 	"quiet_threshold_db": [-90.0, -20.0, 1.0], "quiet_hold_seconds": [0.05, 2.0, 0.05],
 	"cloud_rain_intensity": [1.0, 100.0, 1.0],
+	"stars_mode": [0, 1, 1], "stars_latitude": [-90.0, 90.0, 0.01],
+	"stars_longitude": [-180.0, 180.0, 0.01], "stars_brightness": [0.0, 5.0, 0.01],
+	"stars_threshold": [0.0, 100.0, 1.0], "stars_twinkle": [0.0, 1.0, 0.01],
 }
 
 
@@ -32,6 +40,9 @@ func validate(values: Dictionary, check_paths: bool = true) -> String:
 		elif DEFAULTS[key] is bool:
 			if not value is bool:
 				return "Invalid checkbox preference: " + key
+		elif key == "stars_utc":
+			if not StarSky.valid_utc(value):
+				return "Use a valid UTC date and time in YYYY-MM-DDTHH:MM:SSZ format (1900-2100)."
 		else:
 			if not value is String or ("\n" in value) or ("\r" in value):
 				return "Invalid path preference: " + key

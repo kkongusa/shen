@@ -56,6 +56,12 @@ cp "$root/../assets/nox-sound/stone-water/stone-water-02-soft.wav" \
 mkdir -p "$runtime/moon"
 cp "$root/../assets/moon/lroc_color_2k.jpg" "$root/../assets/moon/README.md" "$runtime/moon/"
 node "$root/build_support/texture-import.mjs" "$runtime/moon/lroc_color_2k.jpg"
+mkdir -p "$runtime/stars"
+cp "$root/../assets/stars/starmap_2020_4k.exr" "$root/../assets/stars/hiptyc_2020_4k.exr" \
+    "$root/../assets/stars/star_phases_4k.png" \
+    "$root/../assets/stars/README.md" "$runtime/stars/"
+node "$root/build_support/texture-import.mjs" "$runtime/stars/starmap_2020_4k.exr"
+node "$root/build_support/texture-import.mjs" "$runtime/stars/hiptyc_2020_4k.exr"
 mkdir -p "$runtime/bonfire/wood"
 for map in Color NormalGL Roughness; do
     cp "$root/../assets/shen/huts/textures/wood/Wood066_1K-JPG_$map.jpg" "$runtime/bonfire/wood/"

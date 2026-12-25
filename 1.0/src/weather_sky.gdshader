@@ -8,6 +8,17 @@ uniform float coverage = 0.2;
 uniform vec2 wind_offset;
 uniform float sun_angular_diameter = 0.53;
 uniform float sun_glow = 1.0;
+uniform sampler2D stars_map : filter_linear_mipmap, repeat_enable;
+uniform sampler2D stars_bright_map : filter_linear_mipmap, repeat_enable;
+uniform sampler2D stars_phase_map : filter_nearest, repeat_enable;
+uniform bool stars_enabled = false;
+uniform int stars_mode = 0;
+uniform float stars_latitude = 0.0;
+uniform float stars_sidereal = 0.0;
+uniform float stars_brightness = 1.0;
+uniform float stars_threshold = 0.0;
+uniform float stars_twinkle = 0.5;
+uniform float stars_clock = 0.0;
 uniform sampler2D moon_texture : source_color, filter_linear_mipmap, repeat_enable;
 uniform bool moon_enabled = false;
 uniform vec3 moon_direction = vec3(0.0, 0.3, -0.95);
@@ -35,9 +46,51 @@ float noise(vec2 p) {
 	return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
 }
 
+vec2 star_coordinates(vec3 direction) {
+	float latitude = radians(stars_latitude);
+	float north = -direction.z;
+	float east = direction.x;
+	float up = direction.y;
+	float declination = asin(clamp(north * cos(latitude) + up * sin(latitude), -1.0, 1.0));
+	float hour_angle = atan(-east, up * cos(latitude) - north * sin(latitude));
+	return vec2(fract(0.5 - (stars_sidereal - hour_angle) / TAU), 0.5 - declination / PI);
+}
+
+float star_flicker(vec2 uv) {
+	ivec2 size = textureSize(stars_phase_map, 0);
+	ivec2 pixel = ivec2(floor(uv * vec2(size)));
+	pixel = ivec2(pixel.x % size.x, clamp(pixel.y, 0, size.y - 1));
+	uvec3 encoded = uvec3(round(texelFetch(stars_phase_map, pixel, 0).rgb * 255.0));
+	uint hash = encoded.r | (encoded.g << 8u) | (encoded.b << 16u);
+	if (hash == 0u) {
+		return 1.0;
+	}
+	float phase = float(hash & 65535u) * (TAU / 65536.0);
+	float period = float(2u + hash % 5u);
+	return 1.0 - stars_twinkle * (0.5 + 0.5 * sin(stars_clock * TAU / period + phase));
+}
+
 void sky() {
 	float height = clamp(EYEDIR.y, 0.0, 1.0);
 	vec3 color = mix(sky_horizon.rgb, sky_top.rgb, pow(height, 0.35));
+	vec3 stars = vec3(0.0);
+	if (stars_enabled && EYEDIR.y > 0.0) {
+		vec2 uv = star_coordinates(EYEDIR);
+		vec3 map = texture(stars_map, uv).rgb;
+		if (stars_threshold > 0.0) {
+			float cutoff = exp2(-12.0 + 12.0 * stars_threshold / 100.0);
+			map *= step(cutoff, max(map.r, max(map.g, map.b)));
+		}
+		if (stars_mode == 1 && !AT_CUBEMAP_PASS && stars_twinkle > 0.0) {
+			vec3 bright = texture(stars_bright_map, uv).rgb;
+			if (max(bright.r, max(bright.g, bright.b)) > 0.001) {
+				map -= min(map, bright) * (1.0 - star_flicker(uv));
+			}
+		}
+		float darkness = LIGHT0_ENABLED ? 1.0 - smoothstep(-0.2, 0.0, LIGHT0_DIRECTION.y) : 1.0;
+		stars = map * stars_brightness * darkness * smoothstep(0.0, 0.05, height);
+		color += stars;
+	}
 	if (LIGHT0_ENABLED) {
 		float alignment = clamp(dot(EYEDIR, LIGHT0_DIRECTION), 0.0, 1.0);
 		float daylight = smoothstep(-0.08, 0.05, LIGHT0_DIRECTION.y);
@@ -82,6 +135,7 @@ void sky() {
 			float edge = max(fwidth(radius), 0.00001) * (1.0 + moon_softness * 0.25);
 			float disk = 1.0 - smoothstep(1.0 - edge * 0.5, 1.0 + edge * 0.5, radius);
 			if (disk > 0.0) {
+				color -= stars * disk;
 				vec3 normal = normalize(vec3(p, sqrt(max(0.0, 1.0 - dot(p, p)))));
 				vec2 lunar_uv = vec2(atan(normal.x, normal.z) / TAU + 0.5, acos(clamp(normal.y, -1.0, 1.0)) / PI);
 				vec3 albedo = texture(moon_texture, lunar_uv, moon_softness).rgb;

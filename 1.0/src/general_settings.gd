@@ -83,6 +83,37 @@ func _ready() -> void:
 	_row(rain, "Rain intensity (light to heavy)").add_child(slider)
 	fields.cloud_rain_intensity = slider
 	fields.cloud_rain_enabled.toggled.connect(func(_value): _update_rain_controls())
+	var stars := _tab(tabs, "Stars")
+	_note(stars, "NASA's real sky map is visible when weather is enabled and the sky is dark.\nUTC and location determine the sky; the Sun and Moon remain independent.\nTwinkling uses more GPU time and approximates individual bright stars.")
+	_check(stars, "stars_enabled", "Show stars")
+	_choice(stars, "stars_mode", "Star rendering", ["NASA texture", "Individual twinkle"])
+	_number(stars, "stars_latitude", "Observer latitude (deg)", -90, 90, 0.01)
+	_number(stars, "stars_longitude", "Observer longitude (east positive)", -180, 180, 0.01)
+	var utc := LineEdit.new()
+	utc.custom_minimum_size.x = 200
+	utc.placeholder_text = "YYYY-MM-DDTHH:MM:SSZ"
+	_row(stars, "Date / time (UTC)").add_child(utc)
+	fields.stars_utc = utc
+	_check(stars, "stars_animate", "Advance the star map with time")
+	_number(stars, "stars_brightness", "Star brightness", 0.0, 5.0, 0.01)
+	var threshold := HSlider.new()
+	threshold.min_value = 0.0
+	threshold.max_value = 100.0
+	threshold.step = 1.0
+	threshold.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	threshold.custom_minimum_size.x = 220
+	threshold.tooltip_text = "0 shows the full map; higher values hide dimmer parts before brightness and twinkle. This is not a stellar magnitude."
+	var threshold_row := _row(stars, "Minimum brightness (0 = all)")
+	threshold_row.add_child(threshold)
+	var threshold_value := Label.new()
+	threshold_value.custom_minimum_size.x = 30
+	threshold_value.text = "0"
+	threshold_row.add_child(threshold_value)
+	threshold.value_changed.connect(func(value: float): threshold_value.text = str(int(value)))
+	fields.stars_threshold = threshold
+	_number(stars, "stars_twinkle", "Twinkle strength", 0.0, 1.0, 0.01)
+	fields.stars_enabled.toggled.connect(func(_value): _update_star_controls())
+	fields.stars_mode.item_selected.connect(func(_value): _update_star_controls())
 	message = Label.new()
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	message.custom_minimum_size.x = 540
@@ -171,6 +202,7 @@ func _fill(data: Dictionary) -> void:
 			field.button_pressed = data[key]
 	_update_tail_controls()
 	_update_rain_controls()
+	_update_star_controls()
 
 
 func _update_tail_controls() -> void:
@@ -180,6 +212,10 @@ func _update_tail_controls() -> void:
 
 func _update_rain_controls() -> void:
 	fields.cloud_rain_intensity.editable = fields.cloud_rain_enabled.button_pressed
+
+
+func _update_star_controls() -> void:
+	fields.stars_twinkle.editable = fields.stars_enabled.button_pressed and fields.stars_mode.selected == 1
 
 
 func _read() -> Dictionary:
@@ -225,8 +261,14 @@ func _save() -> void:
 		message.text = "Stop recording, offline rendering and MIDI hail before applying general settings."
 		return
 	var data := _read()
+	var error := preferences.validate(data)
+	if error.is_empty() and data.stars_enabled:
+		error = app.weather.prepare_star_resources()
+	if not error.is_empty():
+		message.text = error
+		return
 	_sync_scene_preferences(draft_menus, data)
-	var error := preferences.save_preferences(app.preferences_path, data, draft_menus)
+	error = preferences.save_preferences(app.preferences_path, data, draft_menus)
 	if not error.is_empty():
 		message.text = error
 		return
@@ -298,6 +340,12 @@ func apply_defaults() -> String:
 	hail.quiet_hold_seconds = values.quiet_hold_seconds
 	var clouds = app.get_node("Clouds")
 	clouds.apply_rain({"enabled": values.cloud_rain_enabled, "intensity": values.cloud_rain_intensity, "clock": clouds.rain.clock})
+	var star_defaults: Dictionary = preferences.StarSky.from_preferences(values)
+	if app.weather.stars.utc == star_defaults.utc:
+		star_defaults.elapsed = app.weather.stars.elapsed
+	var stars_error: String = app.weather.set_star_settings(star_defaults)
+	if not stars_error.is_empty():
+		warnings.append(stars_error)
 	app._update_recording_controls()
 	return "\n".join(warnings)
 
@@ -350,6 +398,12 @@ func _sync_scene_preferences(menus: Dictionary, data: Dictionary) -> void:
 		menus.scene.cloud_rain = {
 			"enabled": data.cloud_rain_enabled, "intensity": data.cloud_rain_intensity, "clock": 0.0,
 		}
+		if menus.scene.get("weather") is Dictionary:
+			var stars: Dictionary = preferences.StarSky.from_preferences(data)
+			var previous: Variant = menus.scene.weather.get("stars")
+			if previous is Dictionary and previous.get("utc") == stars.utc and previous.has("elapsed"):
+				stars.elapsed = previous.elapsed
+			menus.scene.weather.stars = stars
 
 
 func _overlay(snapshot: Dictionary, scope: String, data: Variant) -> Dictionary:

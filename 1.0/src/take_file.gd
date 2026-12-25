@@ -136,7 +136,9 @@ func apply_at(time: float, scene: Node) -> String:
 		while weather_cursor + 1 < data.weather_track.size() and float(data.weather_track[weather_cursor + 1].time) <= time:
 			weather_cursor += 1
 		var entry: Dictionary = data.weather_track[weather_cursor]
-		scene.weather.restore_settings(entry.state, true, maxf(0.0, time - float(entry.time)))
+		error = scene.weather.restore_settings(entry.state, true, maxf(0.0, time - float(entry.time)))
+		if not error.is_empty():
+			return error
 	scene.bonfire.render_frame()
 	scene.swarm.render_frame()
 	scene.torches.render_frame()

@@ -150,6 +150,9 @@ application restarts.
   default) and set its intensity from light to heavy. Rain continues through
   musical rests but stops when a cloud is paused or stopped. Saving applies it
   immediately and makes it the startup default. Rain increases GPU work.
+- **Stars:** choose the NASA texture or individually twinkling bright stars,
+  observer location, UTC date/time, brightness and optional sky rotation. Stars
+  are off by default and appear in a dark weather sky.
 
 **Save as default** validates paths, saves atomically and updates the current
 controls. Cancel discards edits. **Restore standard defaults** resets the form;
@@ -705,6 +708,50 @@ overrides from the current scene; missing appearance defaults to Earth size.
 Choose cues explicitly for a song, or issue these commands from a script.
 There is no automatic Christmas/epic-song classifier, song-cue editor, storm
 simulation or animation DSL in this implementation.
+
+##### Stars and the real sky
+
+Open the **gear > Stars** tab and enable **Show stars**, then choose
+**Performance... > Weather > Moonlit Night > Apply**. Stars are visible only
+while weather is enabled and fade out as the Sun rises. Weather clouds and the
+Moon hide stars behind them. The sky's compass is world -Z = north and +X = east.
+
+Enter observer latitude and longitude in degrees (north and east positive),
+and UTC as `YYYY-MM-DDTHH:MM:SSZ` from 1900 through 2100. The defaults are
+0 degrees latitude/longitude and `2026-01-01T00:00:00Z`; no location service or
+network connection is used. **Advance the star map with time** rotates the sky
+at the sidereal rate while weather is active; preview pause freezes it, and
+weather Off stops its clock. A new UTC value resets elapsed sky time. Switching
+rendering mode, location or brightness does not rewind the clock.
+
+**NASA texture** displays the static 4K full-sky map. **Individual twinkle**
+adds independently varying brightness for resolved bright-star components;
+the **Twinkle strength** control sets the variation, while **Star brightness**
+controls the entire map. Raise **Minimum brightness** to hide dimmer areas in
+either mode; 0 shows the full map, and higher values progressively reduce it.
+The threshold uses sampled map brightness before the brightness and twinkle
+controls, not astronomical magnitude. It filters pixels rather than catalog
+stars, so it can also remove the Milky Way and dim edges of bright stars.
+The original source includes very faint stars and the
+Milky Way. Very faint stars remain static, and close or overlapping stars may
+share a twinkle phase at this resolution. Twinkling is decorative and does not
+change the sky reflection cubemap. Loading the star maps uses additional GPU
+memory; detailed mode adds GPU work. The sky is world-fixed, not attached to
+the camera.
+
+The map uses J2000 celestial coordinates and an approximate sidereal transform,
+not a precision planetarium: stellar proper motion, precession, atmospheric
+refraction and real-time ephemerides are not modeled. The artistic Sun and Moon
+are positioned independently and need not match the chosen location or time.
+Scene settings and offline takes preserve the star settings and animation
+progress. Older scene files retain the current gear setting; older weather
+tracks without star data replay with stars off.
+
+The 4K celestial maps come from NASA's
+[Deep Star Maps 2020](https://science.nasa.gov/svs/deep-star-maps-2020/).
+The bundled source data, derived phase map, credits, checksums and reuse
+considerations are documented in [`../../assets/stars/`](../../assets/stars/README.md).
+The build stages the files locally; running Shen does not download them.
 
 ##### Textured Moon, phases and rise/set
 

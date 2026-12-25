@@ -6,6 +6,7 @@ signal finished(preset: String, completed: bool, message: String)
 
 const FLAKES := 6144
 const Moon = preload("res://moon.gd")
+const StarSky = preload("res://star_sky.gd")
 const PRESETS := ["clear_day", "winter_snow", "sunrise", "moonlit_night"]
 const COLORS := ["sky_top", "sky_horizon", "cloud_color", "sun_color", "fog_color", "water_color", "foam_color"]
 const RANGES := {
@@ -55,6 +56,10 @@ var sky_material: ShaderMaterial
 var snow_material: ShaderMaterial
 var snow: MultiMeshInstance3D
 var moon: Moon
+var stars: Dictionary = StarSky.DEFAULTS.duplicate()
+var star_textures: Array[Texture2D] = []
+var stars_bound := false
+var stars_load_reported := false
 
 
 func _ready() -> void:
@@ -187,6 +192,40 @@ func reset() -> void:
 	moon.state = Moon.DEFAULTS.duplicate(true)
 	transition_held = false
 	changed.emit()
+
+
+func set_star_settings(value: Dictionary) -> String:
+	if replaying or app.get_node("OfflineExport").active:
+		return "Stars cannot be changed during offline replay or rendering."
+	var error := StarSky.validate(value)
+	if not error.is_empty():
+		return error
+	if value.enabled:
+		error = prepare_star_resources()
+		if not error.is_empty():
+			return error
+	_advance(Time.get_ticks_usec())
+	stars = StarSky.DEFAULTS.duplicate()
+	stars.merge(value, true)
+	if enabled:
+		_apply()
+	changed.emit()
+	return ""
+
+
+func prepare_star_resources() -> String:
+	if star_textures.size() == 3:
+		return ""
+	var loaded: Array[Texture2D] = []
+	for path in ["res://stars/starmap_2020_4k.exr", "res://stars/hiptyc_2020_4k.exr", "res://stars/star_phases_4k.png"]:
+		if not ResourceLoader.exists(path):
+			return "Cannot load NASA star texture: " + path + ". Rebuild Shen and check its star assets."
+		var texture := ResourceLoader.load(path)
+		if not texture is Texture2D:
+			return "Cannot load NASA star texture: " + path + ". Rebuild Shen and check its star assets."
+		loaded.append(texture)
+	star_textures = loaded
+	return ""
 
 
 func set_sun_direction(degrees: float) -> String:
@@ -387,6 +426,8 @@ func _capture_base() -> void:
 	base_sun_visible = sun.visible
 	base_mood = app.mood.settings_snapshot()
 	weather_environment = null
+	stars_bound = false
+	stars_load_reported = false
 
 
 func _look_from_scene() -> Dictionary:
@@ -490,6 +531,26 @@ func _apply() -> void:
 	sky_material.set_shader_parameter("sun_angular_diameter", sun_appearance.diameter)
 	sky_material.set_shader_parameter("sun_glow", sun_appearance.glow)
 	moon.apply_to_sky(sky_material)
+	if stars.enabled and not stars_bound and not stars_load_reported:
+		var error := prepare_star_resources()
+		if error.is_empty():
+			sky_material.set_shader_parameter("stars_map", star_textures[0])
+			sky_material.set_shader_parameter("stars_bright_map", star_textures[1])
+			sky_material.set_shader_parameter("stars_phase_map", star_textures[2])
+			stars_bound = true
+		else:
+			push_error(error)
+			app.status.text = error
+			stars_load_reported = true
+	sky_material.set_shader_parameter("stars_enabled", stars.enabled and stars_bound)
+	if stars.enabled and stars_bound:
+		sky_material.set_shader_parameter("stars_mode", int(stars.mode))
+		sky_material.set_shader_parameter("stars_latitude", float(stars.latitude))
+		sky_material.set_shader_parameter("stars_sidereal", StarSky.sidereal_radians(stars))
+		sky_material.set_shader_parameter("stars_brightness", float(stars.brightness))
+		sky_material.set_shader_parameter("stars_threshold", float(stars.threshold))
+		sky_material.set_shader_parameter("stars_twinkle", float(stars.twinkle))
+		sky_material.set_shader_parameter("stars_clock", clock)
 	if sun_position.direction_enabled:
 		sun.global_rotation_degrees = Vector3(-look.elevation, look.azimuth, 0.0)
 	else:
@@ -543,6 +604,8 @@ func _advance(now: int) -> void:
 	if not enabled or paused or replaying:
 		return
 	clock = fmod(clock + delta, 86400.0)
+	if stars.animate:
+		stars.elapsed = minf(float(stars.elapsed) + delta, 1000000000.0)
 	moon.advance(delta)
 	if transition_held:
 		var wind: Array = current_look().wind
@@ -578,6 +641,7 @@ func settings_snapshot() -> Dictionary:
 		"sun_position": sun_position.duplicate(), "transition_held": transition_held,
 		"sun_appearance": sun_appearance.duplicate(),
 		"moon": moon.snapshot(),
+		"stars": stars.duplicate(),
 	}
 
 
@@ -614,6 +678,10 @@ static func validate_settings(data: Variant) -> String:
 		var error := Moon.validate(data.moon)
 		if not error.is_empty():
 			return error
+	if data.has("stars"):
+		var error := StarSky.validate(data.stars)
+		if not error.is_empty():
+			return error
 	for name in ["from", "target"]:
 		var look: Variant = data.get(name)
 		if not look is Dictionary:
@@ -643,7 +711,12 @@ static func validate_track(track: Variant, seconds: float) -> String:
 	return "Missing initial weather state." if float(track[0].time) != 0.0 else ""
 
 
-func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.0) -> void:
+func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.0) -> String:
+	var incoming: Variant = data.get("stars", StarSky.DEFAULTS if replay else stars)
+	if incoming.enabled:
+		var error := prepare_star_resources()
+		if not error.is_empty():
+			return error
 	operation_active = false
 	var was_enabled := enabled
 	if data.enabled:
@@ -659,6 +732,13 @@ func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.
 	sun_position = data.get("sun_position", SUN_DEFAULTS).duplicate()
 	sun_appearance = data.get("sun_appearance", SUN_APPEARANCE_DEFAULTS).duplicate()
 	moon.restore(data.get("moon", Moon.DEFAULTS), offset if enabled else 0.0)
+	if data.has("stars"):
+		stars = StarSky.DEFAULTS.duplicate()
+		stars.merge(data.stars, true)
+	elif replay:
+		stars = StarSky.DEFAULTS.duplicate()
+	if enabled and stars.animate:
+		stars.elapsed = minf(float(stars.elapsed) + offset, 1000000000.0)
 	elapsed = minf(duration, float(data.elapsed) + (offset if enabled and not transition_held else 0.0))
 	snow_strength = data.snow_strength
 	from = data.from.duplicate(true)
@@ -682,6 +762,7 @@ func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.
 		_restore_base()
 	if not replay:
 		changed.emit()
+	return ""
 
 
 static func _number(value: Variant, minimum: float, maximum: float) -> bool:

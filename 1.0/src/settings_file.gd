@@ -466,7 +466,9 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	camera.fov = data.camera.fov
 	camera._velocity = data.camera.velocity
 	if data.has("weather"):
-		app.weather.restore_settings(data.weather)
+		var weather_error: String = app.weather.restore_settings(data.weather)
+		if not weather_error.is_empty():
+			return weather_error
 	var bonfire_error: String = app.bonfire.apply_settings(data.get("bonfire", Bonfire.DEFAULTS))
 	if not bonfire_error.is_empty():
 		return bonfire_error
