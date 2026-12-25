@@ -52,6 +52,42 @@ func _box(parent: Node3D, size: Vector3, location: Vector3, material: Material) 
 	return mesh
 
 
+func _side_panel(x: float, material: Material) -> void:
+	var outline := PackedVector2Array([
+		Vector2(-3.25, 0.35), Vector2(3.25, 0.35),
+		Vector2(3.25, 6.85), Vector2(1.65, 6.85),
+		Vector2(1.35, 7.15), Vector2(1.0, 7.8),
+		Vector2(1.0, 13.1), Vector2(-3.25, 13.1),
+	])
+	var builder := SurfaceTool.new()
+	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
+	builder.set_smooth_group(-1)
+	var triangles := Geometry2D.triangulate_polygon(outline)
+	for index in range(0, triangles.size(), 3):
+		for corner in [0, 1, 2]:
+			var point := outline[triangles[index + corner]]
+			builder.add_vertex(Vector3(-0.15, point.y, point.x))
+		for corner in [2, 1, 0]:
+			var point := outline[triangles[index + corner]]
+			builder.add_vertex(Vector3(0.15, point.y, point.x))
+	for index in outline.size():
+		var a := outline[index]
+		var b := outline[(index + 1) % outline.size()]
+		var vertices := [
+			Vector3(-0.15, a.y, a.x), Vector3(0.15, a.y, a.x), Vector3(0.15, b.y, b.x),
+			Vector3(-0.15, a.y, a.x), Vector3(0.15, b.y, b.x), Vector3(-0.15, b.y, b.x),
+		]
+		for vertex in vertices:
+			builder.add_vertex(vertex)
+	builder.generate_normals()
+	var panel := MeshInstance3D.new()
+	panel.name = "CabinetLeftSide" if x < 0 else "CabinetRightSide"
+	panel.mesh = builder.commit()
+	panel.material_override = material
+	panel.position.x = x
+	add_child(panel)
+
+
 func _build() -> void:
 	build_audio("ShenPiano")
 	var cabinet := StandardMaterial3D.new()
@@ -72,9 +108,9 @@ func _build() -> void:
 	gold.metallic = 0.8
 	gold.roughness = 0.3
 	_box(self, Vector3(15.2, 0.35, 6.5), Vector3(0, 0.175, 0), cabinet)
-	_box(self, Vector3(15.2, 0.3, 6.5), Vector3(0, 12.95, 0), cabinet)
-	_box(self, Vector3(0.3, 12.5, 6.5), Vector3(-7.45, 6.6, 0), cabinet)
-	_box(self, Vector3(0.3, 12.5, 6.5), Vector3(7.45, 6.6, 0), cabinet)
+	_box(self, Vector3(15.2, 0.3, 4.25), Vector3(0, 12.95, -1.125), cabinet)
+	_side_panel(-7.45, cabinet)
+	_side_panel(7.45, cabinet)
 	_box(self, Vector3(14.6, 12.4, 0.3), Vector3(0, 6.55, -3.1), cabinet)
 	_box(self, Vector3(14.6, 6.35, 0.3), Vector3(0, 3.525, 3.1), cabinet)
 	_box(self, Vector3(14.6, 0.18, 2.4), Vector3(0, 6.96, 1.9), cabinet)

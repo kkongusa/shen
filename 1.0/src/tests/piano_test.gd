@@ -13,6 +13,16 @@ func check(condition: bool, message: String) -> void:
 		printerr("FAIL: " + message)
 
 
+func mesh_intersects_segment(mesh_instance: MeshInstance3D, start: Vector3, end: Vector3) -> bool:
+	var faces := mesh_instance.mesh.get_faces()
+	for index in range(0, faces.size(), 3):
+		var hit: Variant = Geometry3D.segment_intersects_triangle(start, end,
+			mesh_instance.transform * faces[index], mesh_instance.transform * faces[index + 1], mesh_instance.transform * faces[index + 2])
+		if hit != null:
+			return true
+	return false
+
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -33,6 +43,19 @@ func _run() -> void:
 		return
 	var piano = result.instrument
 	check(piano.actions.size() == 88 and piano.DIMENSIONS == Vector3(15.2, 13.1, 6.5), "the piano has 88 keys and ten-times YUS5 exterior proportions")
+	for action in piano.actions:
+		var half_length := 0.65 if action.sharp else 1.0
+		for offset in [-half_length + 0.05, 0.0, half_length - 0.05]:
+			var start: Vector3 = Vector3(action.position.x, 14.0, action.position.z + offset)
+			var end: Vector3 = Vector3(start.x, action.position.y + 0.06, start.z)
+			for child in piano.get_children():
+				if child is MeshInstance3D:
+					check(not mesh_intersects_segment(child, start, end), "cabinet leaves key %d open to vertical hail at z %.2f" % [action.key.get_meta("bar_index") + 21, start.z])
+	for name in ["CabinetLeftSide", "CabinetRightSide"]:
+		var panel: MeshInstance3D = piano.get_node(name)
+		var side := signf(panel.position.x)
+		check(mesh_intersects_segment(panel, Vector3(side * 7.0, 5.0, 2.5), Vector3(side * 8.0, 5.0, 2.5)), name + " supports the projecting keybed")
+		check(not mesh_intersects_segment(panel, Vector3(side * 7.0, 10.0, 2.5), Vector3(side * 8.0, 10.0, 2.5)), name + " recedes above the keyboard")
 	var controls = scene.xylophone_controls
 	controls.select_instance(piano.instrument_id)
 	check(not controls.notes.disabled and not controls.chord_button.disabled and controls.sound.disabled, "piano note and chord controls are enabled without mallet sound selection")
@@ -195,6 +218,10 @@ func _run() -> void:
 			await process_frame
 		await RenderingServer.frame_post_draw
 		check(root.get_texture().get_image().save_png(args[0].path_join("upright-piano.png")) == OK, "capture the upright piano")
+		piano.camera.global_position = piano.to_global(Vector3(18, 14, 20))
+		piano.camera.look_at(piano.to_global(Vector3(0, 6.6, 0)), Vector3.UP)
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0].path_join("upright-piano-side.png")) == OK, "capture the piano side profile")
 	for index in 180:
 		await physics_frame
 		await process_frame
