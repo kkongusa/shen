@@ -98,7 +98,6 @@ func _run() -> void:
 	if not failure.is_empty():
 		_finish()
 		return
-	scene.ocean.should_render_imgui = false
 	scene.get_node("Controls").visible = false
 	var source: Camera3D = scene.ocean.get_node("Camera")
 	source.set_process(false)

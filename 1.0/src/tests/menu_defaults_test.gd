@@ -36,7 +36,8 @@ func _test_scene_defaults(folder: String) -> void:
 	var rotation := Vector3(-0.2, 1.1, 0.0)
 	camera.position = position
 	camera.rotation = rotation
-	camera.fov = 67.0
+	scene.flight_controls.camera_fov.value = 67.0
+	check(is_equal_approx(camera.fov, 67.0), "camera FOV control updates the scene before saving")
 	camera._velocity = 8.0
 	scene.island_controls.enabled.button_pressed = true
 	scene.island_controls.radius_input.value = 73

@@ -108,16 +108,12 @@ These controls follow ocean Apply/Save as default behavior and are included in
 scene exports and offline takes. Older files without them use the new standard
 visibility settings; disable visibility to restore the opaque-water appearance.
 
-The original ImGui panel is developer-only in Shen. To opt in after building,
-run this from the repository root, then press Ctrl+H:
-
-```sh
-sh 1.0/build_support/godot.sh --path 1.0/build/waves1 -- --legacy-ocean-controls
-```
-
-This diagnostic interface bypasses the native staged-edit workflow; do not
-use it to change ocean settings during capture. The ImGui dependency remains
-vendored; this UI refactor does not replace the wave simulation backend.
+The old ImGui panel has been removed; the native controls use the same ocean
+simulation backend. Open **Flight settings...** to adjust the camera field of
+view and see camera position and FPS. Field-of-view changes apply immediately;
+use the main header's **Save as default** to retain the camera view.
+The ImGui runtime remains loaded for now: removing it caused a reproducible
+Vulkan device loss in the saved-menu defaults integration test on Intel graphics.
 
 ## Own music
 
@@ -288,8 +284,9 @@ Open **Ripples...** and select **Enable ripples** to add impact waves to
 the FFT ocean. Ripples are off by default. Enabling places the test object's
 drop position 12 metres ahead of the camera; **Place drop ahead** moves that
 position without clearing existing waves. Waves remain fixed in world coordinates as
-the camera moves. Click **Drop object** or enable automatic drops, and adjust
-test-object impact strength/radius and global ripple normal strength.
+the camera moves. Under **Diagnostics: test object**, click **Drop test object** or enable automatic
+drops and adjust test-object impact strength/radius. Global ripple normal
+strength remains above the diagnostic section.
 **Clear all ripples** removes the current waves, including hail and emergence
 ripples. Preview pause also pauses the object and ripple simulation.
 The dialog shows the active tile count and updates automatically when hail or

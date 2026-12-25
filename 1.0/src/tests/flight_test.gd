@@ -21,6 +21,22 @@ func _run() -> void:
 	var island = scene.get_node("Island")
 	var camera: Camera3D = scene.ocean.get_node("Camera")
 	var flight = scene.auto_flight
+	scene.flight_controls.get_node("Actions/Options").pressed.emit()
+	await process_frame
+	check(is_equal_approx(scene.flight_controls.camera_fov.value, camera.fov), "opening flight settings shows the current camera field of view")
+	check(scene.flight_controls.camera_info.get_global_rect().end.y <= scene.flight_controls.options.get_ok_button().get_global_rect().position.y, "camera settings and diagnostics fit above the dialog close button")
+	scene.flight_controls.camera_fov.value = 67.0
+	check(is_equal_approx(camera.fov, 67.0), "camera field of view changes immediately from flight settings")
+	camera.fov = 72.0
+	await process_frame
+	check(is_equal_approx(scene.flight_controls.camera_fov.value, 72.0) and scene.flight_controls.camera_info.text.contains("FPS:"), "camera controls refresh after an external field-of-view change and show diagnostics")
+	scene.flight_controls.options.hide()
+	root.content_scale_factor = 1.4
+	scene.flight_controls.get_node("Actions/Options").pressed.emit()
+	await process_frame
+	check(scene.flight_controls.camera_info.get_global_rect().end.y <= scene.flight_controls.options.get_ok_button().get_global_rect().position.y, "camera settings fit at maximum UI scale")
+	scene.flight_controls.options.hide()
+	root.content_scale_factor = 1.0
 	var water: Node3D = scene.ocean.get_node("Water")
 	island.visible = true
 	camera.global_position = island.global_position + Vector3(0, 60, -85)

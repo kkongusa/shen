@@ -32,7 +32,16 @@ func _run() -> void:
 	check(ripples.hail_impact(Vector2.ZERO, 0.12, 0.65).is_empty(), "an emergence-style splash automatically enables ripples")
 	check(controls.enabled.button_pressed and not controls.clear_button.disabled and not controls.automatic.disabled, "automatic enable immediately refreshes recovery controls without toggling or reopening")
 	controls.pressed.emit()
+	await process_frame
 	check(controls.activity.text.contains("1 / 128"), "the ripple dialog exposes actual active GPU tile usage")
+	check(controls.automatic.get_parent().name == "Diagnostics" and controls.drop_button.get_parent().get_parent().name == "Diagnostics" and controls.clear_button.get_parent().name == "Layout", "test-object controls are grouped separately from shared ripple controls")
+	check(controls.radius.get_global_rect().end.y <= controls.dialog.get_ok_button().get_global_rect().position.y, "ripple diagnostics fit above the dialog close button")
+	controls.dialog.hide()
+	root.content_scale_factor = 1.4
+	controls.pressed.emit()
+	await process_frame
+	check(controls.radius.get_global_rect().end.y <= controls.dialog.get_ok_button().get_global_rect().position.y, "ripple diagnostics fit at maximum UI scale")
+	root.content_scale_factor = 1.0
 	controls.clear_button.pressed.emit()
 	check(ripples.simulation.tiles.is_empty() and ripples.simulation.pending.is_empty(), "the visible Clear all ripples button clears an automatically enabled simulation")
 	controls.dialog.hide()

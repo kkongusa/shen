@@ -402,9 +402,7 @@ func apply_ocean(app: Node, ocean: Dictionary) -> void:
 		app.ocean.previous_tile = Vector3i.MAX
 	if water.updates_per_second != ocean.updates_per_second:
 		water.updates_per_second = ocean.updates_per_second
-	app.ocean._updates_per_second[0] = water.updates_per_second
 	water.get_node("WaterSprayEmitter").visible = ocean.sea_spray
-	app.ocean._is_sea_spray_visible[0] = ocean.sea_spray
 	for field in OCEAN_OPTICS_DEFAULTS:
 		water.set(field, ocean.get(field, OCEAN_OPTICS_DEFAULTS[field]))
 	app.baselines.clear()
@@ -439,7 +437,6 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	app.ambient_volume_slider.value = playback.ambient_volume
 	app.music_volume_slider.value = playback.music_volume
 	apply_ocean(app, data.ocean)
-	var water = app.ocean.get_node("Water")
 	app.ocean_controls.refresh()
 	app.mood.apply_settings(data.mood)
 	var instrument_error: String = app.get_node("Instruments").apply_settings(data.instruments)
@@ -456,14 +453,11 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	var ripple_error: String = app.ripple_controls.apply_settings(data.get("ripples", {}))
 	if not ripple_error.is_empty():
 		return ripple_error
-	app.ocean._water_color = [water.water_color.r, water.water_color.g, water.water_color.b]
-	app.ocean._foam_color = [water.foam_color.r, water.foam_color.g, water.foam_color.b]
 	var camera = app.ocean.get_node("Camera")
 	camera.position = Vector3(data.camera.position[0], data.camera.position[1], data.camera.position[2])
 	camera.rotation = Vector3(data.camera.rotation[0], data.camera.rotation[1], data.camera.rotation[2])
 	camera.fov = data.camera.fov
 	camera._velocity = data.camera.velocity
-	app.ocean._camera_fov[0] = camera.fov
 	if data.has("weather"):
 		app.weather.restore_settings(data.weather)
 	var bonfire_error: String = app.bonfire.apply_settings(data.get("bonfire", Bonfire.DEFAULTS))

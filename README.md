@@ -30,6 +30,11 @@ The historical [ripple sandbox](1.0/sandbox/ripples/README.md) retains a
 pre-existing incompatibility with the current tiled simulation; it is not part
 of the production regression suite.
 
+## Utilities
+
+Shared command-line tools, including the MIDI silence canonicalizer, are in
+[tools](tools/README.md).
+
 ## Isolation and shared assets
 
 Each generation owns its source, engine-specific dependencies, asset selection

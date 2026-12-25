@@ -61,9 +61,7 @@ func _run() -> void:
 	shortcut.pressed = true
 	root.push_input(shortcut)
 	await process_frame
-	check(controls.dialog.visible and not scene.ocean.should_render_imgui and not scene.ocean.legacy_controls_enabled, "Ctrl+H opens native ocean controls without enabling the legacy panel")
-	scene.ocean._input(shortcut)
-	check(not scene.ocean.should_render_imgui, "the legacy shortcut cannot bypass its developer-only gate")
+	check(controls.dialog.visible, "Ctrl+H opens native ocean controls")
 	check(controls.cascade_fields.size() == water.parameters.size() and controls.cascades.get_tab_count() == water.parameters.size(), "every wave cascade is editable in the native menu")
 
 	var before: Dictionary = settings._snapshot(scene)

@@ -99,8 +99,6 @@ var preferences_path := "user://preferences.cfg"
 
 func _ready() -> void:
 	_set_default_window_size()
-	ocean.should_render_imgui = false
-	ocean.legacy_controls_enabled = "--legacy-ocean-controls" in OS.get_cmdline_user_args()
 	ambient_bus = _create_audio_bus("WavesAmbient")
 	music_bus = _create_audio_bus("WavesMusic")
 	ocean.get_node("OceanAudioPlayer").bus = ambient_bus
@@ -164,7 +162,7 @@ func _input(event: InputEvent) -> void:
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit:
 		return
-	if event.keycode == KEY_H and not event.shift_pressed and not ocean.legacy_controls_enabled:
+	if event.keycode == KEY_H and not event.shift_pressed:
 		ocean_controls.pressed.emit()
 		get_viewport().set_input_as_handled()
 	elif event.keycode == KEY_U and not event.shift_pressed:

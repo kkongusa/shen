@@ -53,7 +53,6 @@ func _run() -> void:
 	check(scene.record_status.text.begins_with("Recording failed:"), "mux failure is reported")
 	check(FileAccess.get_file_as_string(output) == "existing output", "mux failure preserves existing output")
 	check(root.disable_3d == original_3d_disabled and AudioServer.get_bus_effect_count(0) == effect_count, "mux failure restores viewport and audio effects")
-	scene.ocean.should_render_imgui = true
 	scene.ripple_controls.enabled.button_pressed = true
 	scene.ambient_volume_slider.value = 0.0
 	scene.music_volume_slider.value = 0.8

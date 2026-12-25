@@ -15,6 +15,8 @@ const LABELS := ["Cinematic sequence", "Coastal flyby", "Low beach pass", "Islan
 @onready var speed: SpinBox = $Options/Layout/Speed/Value
 @onready var clearance: SpinBox = $Options/Layout/Clearance/Value
 @onready var smooth_dome: CheckBox = $Options/Layout/SmoothDome
+@onready var camera_fov: SpinBox = $Options/Layout/CameraFov/Value
+@onready var camera_info: Label = $Options/Layout/CameraInfo
 @onready var status: Label = $"../Status"
 
 
@@ -24,8 +26,22 @@ func _ready() -> void:
 	start_button.pressed.connect(_start)
 	stop_button.pressed.connect(func(): flight.stop())
 	$Actions/Options.pressed.connect(func(): MenuWindow.open(options))
+	options.about_to_popup.connect(_refresh_camera)
+	camera_fov.value_changed.connect(func(value): app.ocean.get_node("Camera").fov = value)
 	flight.state_changed.connect(_state_changed)
 	_update_buttons()
+
+func _process(_delta: float) -> void:
+	if options.visible:
+		var camera: Camera3D = app.ocean.get_node("Camera")
+		if not camera_fov.get_line_edit().has_focus():
+			camera_fov.set_value_no_signal(camera.fov)
+		var position := camera.global_position
+		camera_info.text = "Camera: %.2f, %.2f, %.2f  |  FPS: %d" % [position.x, position.y, position.z, Engine.get_frames_per_second()]
+
+
+func _refresh_camera() -> void:
+	camera_fov.set_value_no_signal(app.ocean.get_node("Camera").fov)
 
 
 func _start() -> void:

@@ -5,5 +5,6 @@
 /1.0/vendor/imgui-godot/gdext/godot-cpp/__pycache__/
 /1.0/vendor/imgui-godot/gdext/dear_bindings/**/__pycache__/
 /1.0/vendor/ply/**/__pycache__/
+/tools/**/__pycache__/
 # The Pirate Kit mirror does not identify this audio file's license.
 /assets/quaternius/pirate-kit/audio/calm.mp3

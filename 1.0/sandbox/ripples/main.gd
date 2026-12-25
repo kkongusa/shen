@@ -21,7 +21,6 @@ var auto_timer := 0.0
 
 func _ready() -> void:
 	ocean = load("res://ocean_demo.tscn").instantiate()
-	ocean.should_render_imgui = false
 	add_child(ocean)
 	water = ocean.get_node("Water")
 	camera = ocean.get_node("Camera")

@@ -7,14 +7,14 @@ const MenuWindow = preload("res://menu_window.gd")
 @onready var take_capture = get_node("../../../../../TakeCapture")
 @onready var dialog: AcceptDialog = $Options
 @onready var enabled: CheckBox = $Options/Layout/Enabled
-@onready var automatic: CheckBox = $Options/Layout/Automatic
-@onready var drop_button: Button = $Options/Layout/Actions/Drop
-@onready var place_button: Button = $Options/Layout/Actions/Place
-@onready var clear_button: Button = $Options/Layout/Actions/Clear
-@onready var strength: SpinBox = $Options/Layout/Strength/Value
-@onready var radius: SpinBox = $Options/Layout/Radius/Value
+@onready var automatic: CheckBox = $Options/Layout/Diagnostics/Automatic
+@onready var drop_button: Button = $Options/Layout/Diagnostics/Actions/Drop
+@onready var place_button: Button = $Options/Layout/Diagnostics/Actions/Place
+@onready var clear_button: Button = $Options/Layout/Clear
+@onready var strength: SpinBox = $Options/Layout/Diagnostics/Strength/Value
+@onready var radius: SpinBox = $Options/Layout/Diagnostics/Radius/Value
 @onready var normal: SpinBox = $Options/Layout/Normal/Value
-@onready var location: Label = $Options/Layout/Location
+@onready var location: Label = $Options/Layout/Diagnostics/Location
 @onready var activity: Label = $Options/Layout/Activity
 
 
