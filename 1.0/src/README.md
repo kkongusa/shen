@@ -146,6 +146,10 @@ application restarts.
   independent threshold/hold values for a mallet or drum instance. Unchecked
   instances inherit the gear settings; global full sample ring-out still wins.
   Overrides are stored in scene JSON, instrument defaults and recorded takes.
+- **Cloud rain:** enable decorative rain for clouds playing MIDI hail (off by
+  default) and set its intensity from light to heavy. Rain continues through
+  musical rests but stops when a cloud is paused or stopped. Saving applies it
+  immediately and makes it the startup default. Rain increases GPU work.
 
 **Save as default** validates paths, saves atomically and updates the current
 controls. Cancel discards edits. **Restore standard defaults** resets the form;
@@ -335,6 +339,21 @@ clouds; existing and restored sizes are preserved.
 Select clouds individually from the dropdown; **Delete** removes the
 selected cloud and its light. Up to 16 clouds are supported; no clouds are added
 until you create them.
+
+The gear menu's **Cloud rain** tab optionally adds falling droplets beneath
+each cloud playing MIDI hail, including during rests and lead-in or trailing
+silence. Rain stops when that cloud is paused, stopped, or finishes. Each
+cloud's approximately oval footprint follows
+the cloud's broad lobes rather than the fine wispy detail. The slider changes
+the drop rate; drops are decorative, do not strike instruments or make sounds
+or ripples, and are separate from MIDI hail. They are clipped at mean sea level
+while water is visible, but do not physically collide with terrain or roofs. The number of droplets is
+capped per cloud and their visible fall distance is capped at 200 m to limit
+GPU cost. Cloud rain settings and animation phase are included in scene JSON
+and offline takes; importing a scene can override the gear defaults. New takes
+record which clouds are hailing for offline replay. Older takes without this
+information do not display decorative rain. Older scene files without rain
+settings leave the current gear setting unchanged.
 
 - **Position X/Y/Z** moves the cloud in world metres; Y controls altitude.
   **Place ahead of camera** brings a cloud back into view.

@@ -70,6 +70,19 @@ func _ready() -> void:
 	_number(midi, "quiet_hold_seconds", "Quiet hold (seconds)", 0.05, 2.0, 0.05)
 	_note(midi, "Unchecked: fade quiet tails after the hold, then apply the cloud's\nAfter ringing delay. Lower thresholds preserve more of the decay.\nMeasured before instrument volume and camera attenuation;\nocean/wind and other clouds never affect this decision.")
 	fields.full_ring_out.toggled.connect(func(_value): _update_tail_controls())
+	var rain := _tab(tabs, "Cloud rain")
+	_note(rain, "Decorative rain appears only while each cloud's MIDI hail is playing.\nIt continues through musical rests and stops when paused or stopped.\nEnabling rain adds GPU load, especially with large or multiple clouds.")
+	_check(rain, "cloud_rain_enabled", "Enable cloud rain")
+	var slider := HSlider.new()
+	slider.min_value = 1.0
+	slider.max_value = 100.0
+	slider.step = 1.0
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.custom_minimum_size.x = 220
+	slider.tooltip_text = "1 = light, 100 = heavy"
+	_row(rain, "Rain intensity (light to heavy)").add_child(slider)
+	fields.cloud_rain_intensity = slider
+	fields.cloud_rain_enabled.toggled.connect(func(_value): _update_rain_controls())
 	message = Label.new()
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	message.custom_minimum_size.x = 540
@@ -150,16 +163,23 @@ func _fill(data: Dictionary) -> void:
 			field.text = data[key]
 		elif field is SpinBox:
 			field.value = data[key]
+		elif field is HSlider:
+			field.value = data[key]
 		elif field is OptionButton:
 			field.select(int(data[key]))
 		elif field is CheckBox:
 			field.button_pressed = data[key]
 	_update_tail_controls()
+	_update_rain_controls()
 
 
 func _update_tail_controls() -> void:
 	for key in ["quiet_threshold_db", "quiet_hold_seconds"]:
 		fields[key].editable = not fields.full_ring_out.button_pressed
+
+
+func _update_rain_controls() -> void:
+	fields.cloud_rain_intensity.editable = fields.cloud_rain_enabled.button_pressed
 
 
 func _read() -> Dictionary:
@@ -172,6 +192,8 @@ func _read() -> Dictionary:
 			# Hidden tabs may not have populated their edit text yet.
 			if field.get_line_edit().has_focus():
 				field.apply()
+			data[key] = field.value
+		elif field is HSlider:
 			data[key] = field.value
 		elif field is OptionButton:
 			data[key] = field.selected
@@ -203,7 +225,7 @@ func _save() -> void:
 		message.text = "Stop recording, offline rendering and MIDI hail before applying general settings."
 		return
 	var data := _read()
-	_sync_main_volumes(draft_menus, data)
+	_sync_scene_preferences(draft_menus, data)
 	var error := preferences.save_preferences(app.preferences_path, data, draft_menus)
 	if not error.is_empty():
 		message.text = error
@@ -274,6 +296,8 @@ func apply_defaults() -> String:
 	hail.full_ring_out = values.full_ring_out
 	hail.quiet_threshold_db = values.quiet_threshold_db
 	hail.quiet_hold_seconds = values.quiet_hold_seconds
+	var clouds = app.get_node("Clouds")
+	clouds.apply_rain({"enabled": values.cloud_rain_enabled, "intensity": values.cloud_rain_intensity, "clock": clouds.rain.clock})
 	app._update_recording_controls()
 	return "\n".join(warnings)
 
@@ -317,11 +341,15 @@ func _inline_button(parent: Node, scope: String) -> void:
 	button.pressed.connect(func(): save_menu(scope, button))
 
 
-func _sync_main_volumes(menus: Dictionary, data: Dictionary) -> void:
+func _sync_scene_preferences(menus: Dictionary, data: Dictionary) -> void:
 	for scope in ["scene", "main"]:
 		if menus.has(scope):
 			for key in ["ambient_volume", "music_volume"]:
 				menus[scope].playback[key] = data[key]
+	if menus.has("scene"):
+		menus.scene.cloud_rain = {
+			"enabled": data.cloud_rain_enabled, "intensity": data.cloud_rain_intensity, "clock": 0.0,
+		}
 
 
 func _overlay(snapshot: Dictionary, scope: String, data: Variant) -> Dictionary:

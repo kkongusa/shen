@@ -10,6 +10,7 @@ const Torches = preload("res://torches.gd")
 var frames: Array = []
 var last_instruments: Array = []
 var last_clouds: Array = []
+var last_rain_clouds: Array = []
 var cursor := -1
 var replaying := false
 var stones: Dictionary = {}
@@ -27,6 +28,7 @@ var swarm_time := 0.0
 var last_torches: Array = []
 var torches_anchor: Array = []
 var torches_time := 0.0
+var replay_rain_clouds: Array = []
 
 
 func capture(time: float, scene: Node) -> void:
@@ -62,6 +64,10 @@ func capture(time: float, scene: Node) -> void:
 	if frames.is_empty() or clouds != last_clouds:
 		frame.clouds = clouds
 		last_clouds = clouds
+	var rain_clouds: Array = scene.get_node("Clouds").raining_cloud_ids()
+	if frames.is_empty() or rain_clouds != last_rain_clouds:
+		frame.rain_clouds = rain_clouds
+		last_rain_clouds = rain_clouds
 	for stone in scene.get_node("Hail").bodies:
 		var position: Vector3 = stone.global_position
 		frame.hail.append([stone.get_meta("launch_id"), position.x, position.y, position.z])
@@ -83,6 +89,8 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 		return "Missing performance samples."
 	var previous := -1.0
 	var instrument_types := {}
+	var cloud_ids := {}
+	var active_rain: Array = []
 	var validator := Settings.new()
 	for frame in data:
 		if not frame is Dictionary or not _number(frame.get("time"), 0.0, duration) or float(frame.time) <= previous:
@@ -125,6 +133,19 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 			var error := validator._validate(state, scene)
 			if not error.is_empty():
 				return "Invalid performance clouds: " + error
+			cloud_ids.clear()
+			for cloud in frame.clouds:
+				if cloud.has("id"):
+					cloud_ids[cloud.id] = true
+		if frame.has("rain_clouds"):
+			if not data[0].has("rain_clouds") or not frame.rain_clouds is Array or frame.rain_clouds.size() > cloud_ids.size():
+				return "Invalid performance cloud rain state."
+			active_rain = frame.rain_clouds
+		var seen_rain := {}
+		for id in active_rain:
+			if not id is String or not cloud_ids.has(id) or seen_rain.has(id):
+				return "Invalid performance cloud rain reference."
+			seen_rain[id] = true
 		if not frame.get("hail") is Array or frame.hail.size() > Hail.MAX_HAIL:
 			return "Invalid performance hail."
 		var ids := {}
@@ -228,7 +249,10 @@ func apply_at(time: float, scene: Node) -> String:
 				receiver.set_physics_process(false)
 		if frame.has("clouds"):
 			scene.get_node("Clouds").apply_settings(frame.clouds)
+		if frame.has("rain_clouds"):
+			replay_rain_clouds = frame.rain_clouds
 	cursor = target
+	scene.get_node("Clouds").set_replay_rain(replay_rain_clouds)
 	if not bonfire_anchor.is_empty():
 		scene.bonfire.state.clock = minf(1000000000.0, float(bonfire_anchor.clock) + maxf(0.0, time - bonfire_time))
 	if not swarm_anchor.is_empty():

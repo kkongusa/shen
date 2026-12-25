@@ -4,9 +4,13 @@ signal changed
 signal playback_changed
 
 const CLOUD_SHADER = preload("res://cloud.gdshader")
+const RAIN_SHADER = preload("res://cloud_rain.gdshader")
 const Xylophone = preload("res://xylophone.gd")
 const MidiHail = preload("res://midi_hail.gd")
 const MAX_CLOUDS := 16
+const MAX_RAIN_DROPS := 4096
+const MAX_RAIN_FALL := 200.0
+const RAIN_DEFAULTS := {"enabled": false, "intensity": 50.0, "clock": 0.0}
 const NUMBER_RANGES := {
 	"density": [0.05, 3.0], "light_energy": [0.0, 16.0],
 	"light_range": [1.0, 120.0], "seed": [0.0, 999999.0],
@@ -16,6 +20,8 @@ var configurations: Array[Dictionary] = []
 var objects: Array[Node3D] = []
 var emitters: Array[Node] = []
 var restore_errors: Array[String] = []
+var rain: Dictionary = RAIN_DEFAULTS.duplicate()
+var replay_rain_clouds := {}
 
 
 func take_restore_errors() -> String:
@@ -38,6 +44,14 @@ func any_active() -> bool:
 func stop_all() -> void:
 	for emitter in emitters:
 		emitter.stop()
+
+
+func raining_cloud_ids() -> Array:
+	var result := []
+	for index in emitters.size():
+		if emitters[index].active and not emitters[index].paused:
+			result.append(configurations[index].id)
+	return result
 
 
 func create_cloud() -> int:
@@ -97,7 +111,12 @@ func _append(configuration: Dictionary) -> int:
 	if not error.is_empty():
 		restore_errors.append("Cloud %d MIDI: %s" % [objects.size(), error])
 		get_parent().get_node("Controls/Panel/Layout/Status").text = "Cloud MIDI: " + error
-	emitter.status_changed.connect(func(): playback_changed.emit())
+	emitter.status_changed.connect(func():
+		var index := emitters.find(emitter)
+		if index >= 0:
+			_update_rain(objects[index], configurations[index])
+		playback_changed.emit()
+	)
 	update_cloud(objects.size() - 1)
 	return objects.size() - 1
 
@@ -120,6 +139,7 @@ func update_cloud(index: int) -> void:
 	light.light_energy = data.light_energy
 	light.omni_range = data.light_range
 	_update_lighting(volume.material_override)
+	_update_rain(cloud, data)
 	var emitter = emitters[index]
 	if emitter.active and emitter.geometry() != emitter.source_geometry:
 		emitter.stop("MIDI stopped: source cloud geometry changed. Restart playback.")
@@ -138,9 +158,103 @@ func _update_lighting(material: ShaderMaterial) -> void:
 	material.set_shader_parameter("ambient_color", ocean.get_node("Environment").environment.fog_light_color.lightened(0.35))
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if rain.enabled and not get_parent().preview_paused and not get_parent().get_node("Hail").replaying:
+		rain.clock = fposmod(rain.clock + delta, 86400.0)
 	for cloud in objects:
 		_update_lighting(cloud.get_node("Volume").material_override)
+		if rain.enabled:
+			_update_rain_clock(cloud)
+
+
+static func validate_rain(value: Variant) -> String:
+	if not value is Dictionary or not value.get("enabled") is bool:
+		return "Invalid cloud rain enabled setting."
+	for key in ["intensity", "clock"]:
+		var number: Variant = value.get(key)
+		var limits: Array = [1.0, 100.0] if key == "intensity" else [0.0, 86400.0]
+		if not (number is int or number is float) or not is_finite(float(number)) or number < limits[0] or number > limits[1]:
+			return "Invalid cloud rain " + key + "."
+	return ""
+
+
+func apply_rain(value: Dictionary) -> void:
+	rain = value.duplicate()
+	for index in objects.size():
+		_update_rain(objects[index], configurations[index])
+
+
+func set_rain_time(value: float) -> void:
+	rain.clock = fposmod(value, 86400.0)
+	if rain.enabled:
+		for cloud in objects:
+			_update_rain_clock(cloud)
+
+
+func set_replay_rain(ids: Array) -> void:
+	var selected := {}
+	for id in ids:
+		selected[id] = true
+	if selected == replay_rain_clouds:
+		return
+	replay_rain_clouds = selected
+	for index in objects.size():
+		_update_rain(objects[index], configurations[index])
+
+
+func _update_rain(cloud: Node3D, data: Dictionary) -> void:
+	var drops: MultiMeshInstance3D = cloud.get_node_or_null("Rain")
+	var cloud_index := objects.find(cloud)
+	var hailing: bool = replay_rain_clouds.has(data.id) if get_parent().get_node("Hail").replaying else (cloud_index >= 0 and emitters[cloud_index].active and not emitters[cloud_index].paused)
+	if not rain.enabled or not hailing:
+		if drops != null:
+			cloud.remove_child(drops)
+			drops.queue_free()
+		return
+	var size := Vector3(data.size[0], data.size[1], data.size[2])
+	var water: Node3D = get_parent().ocean.get_node("Water")
+	var vertical_extent := cloud.global_basis.transposed().y.abs().dot(size * 0.5)
+	var height := clampf(cloud.global_position.y + vertical_extent - water.global_position.y, 1.0, MAX_RAIN_FALL)
+	var lifetime := (sqrt(25.0 + 19.6 * height) - 5.0) / 9.8
+	var density := lerpf(0.04, 0.8, (float(rain.intensity) - 1.0) / 99.0)
+	var count := clampi(ceili(size.x * size.z * density * lifetime), 1, MAX_RAIN_DROPS)
+	if drops == null:
+		drops = MultiMeshInstance3D.new()
+		drops.name = "Rain"
+		drops.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mesh := SphereMesh.new()
+		mesh.radius = 0.018
+		mesh.height = 0.1
+		mesh.radial_segments = 8
+		mesh.rings = 4
+		var material := ShaderMaterial.new()
+		material.shader = RAIN_SHADER
+		drops.material_override = material
+		drops.multimesh = MultiMesh.new()
+		drops.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		drops.multimesh.mesh = mesh
+		drops.custom_aabb = AABB(Vector3.ONE * -MAX_RAIN_FALL * 2.0, Vector3.ONE * MAX_RAIN_FALL * 4.0)
+		cloud.add_child(drops)
+	if drops.multimesh.instance_count != count:
+		drops.multimesh.instance_count = count
+		for index in count:
+			drops.multimesh.set_instance_transform(index, Transform3D.IDENTITY)
+	var material: ShaderMaterial = drops.material_override
+	material.set_shader_parameter("cloud_size", size)
+	material.set_shader_parameter("rain_lifetime", lifetime)
+	material.set_shader_parameter("rain_seed", data.seed)
+	_update_rain_clock(cloud)
+
+
+func _update_rain_clock(cloud: Node3D) -> void:
+	var drops: MultiMeshInstance3D = cloud.get_node_or_null("Rain")
+	if drops == null:
+		return
+	var water: Node3D = get_parent().ocean.get_node("Water")
+	var material: ShaderMaterial = drops.material_override
+	material.set_shader_parameter("rain_time", rain.clock)
+	material.set_shader_parameter("ocean_enabled", water.is_visible_in_tree())
+	material.set_shader_parameter("ocean_level", water.global_position.y)
 
 
 func move_cloud(index: int, location: Vector3) -> void:

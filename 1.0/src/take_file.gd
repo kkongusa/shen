@@ -128,6 +128,8 @@ func apply_at(time: float, scene: Node) -> String:
 	var error := performance.apply_at(time, scene) if performance != null else ""
 	if not error.is_empty():
 		return error
+	if data.settings.has("cloud_rain"):
+		scene.get_node("Clouds").set_rain_time(float(data.settings.cloud_rain.clock) + time)
 	if data.has("weather_track"):
 		if time < float(data.weather_track[weather_cursor].time):
 			weather_cursor = 0

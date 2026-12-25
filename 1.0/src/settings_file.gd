@@ -91,6 +91,7 @@ func _snapshot(app: Node) -> Dictionary:
 		"flight": app.flight_controls.settings_snapshot(),
 		"ripples": app.ripple_controls.settings_snapshot(),
 		"clouds": app.get_node("Clouds").settings_snapshot(),
+		"cloud_rain": app.get_node("Clouds").rain.duplicate(),
 		"instruments": app.get_node("Instruments").settings_snapshot(),
 		"ocean": ocean_snapshot(app),
 		"camera": {
@@ -151,6 +152,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 		var torch_error := Torches.validate(data.torches)
 		if not torch_error.is_empty():
 			return torch_error
+	if data.has("cloud_rain"):
+		var rain_error := Clouds.validate_rain(data.cloud_rain)
+		if not rain_error.is_empty():
+			return rain_error
 	if not error.is_empty():
 		return "Playback " + error
 	if float(playback.mode) not in [0.0, 1.0]:
@@ -443,6 +448,8 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	if not instrument_error.is_empty():
 		return instrument_error
 	app.cloud_controls.apply_settings(data.get("clouds", []))
+	if data.has("cloud_rain"):
+		app.get_node("Clouds").apply_rain(data.cloud_rain)
 	if data.has("island"):
 		app.island_controls.apply_settings(data.island)
 	else:

@@ -1,0 +1,61 @@
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back, shadows_disabled;
+
+uniform vec3 cloud_size;
+uniform float rain_time;
+uniform float rain_lifetime = 2.0;
+uniform float rain_seed;
+uniform float ocean_level;
+uniform bool ocean_enabled;
+
+varying float world_height;
+
+float random_value(float value) {
+	return fract(sin(value * 127.1 + 311.7) * 43758.5453);
+}
+
+float puff_bottom(vec2 point, vec3 center, vec3 radius) {
+	vec2 offset = (point - center.xz) / radius.xz;
+	float remaining = 1.0 - dot(offset, offset);
+	return remaining >= 0.0 ? center.y - radius.y * sqrt(remaining) : 10.0;
+}
+
+float cloud_bottom(vec2 point) {
+	// Match the broad lobes in cloud.gdshader; wispy erosion is intentionally omitted.
+	float bottom = puff_bottom(point, vec3(0.0, -0.18, 0.0), vec3(0.80, 0.54, 0.68));
+	bottom = min(bottom, puff_bottom(point, vec3(-0.38, 0.02, 0.05), vec3(0.49, 0.55, 0.51)));
+	bottom = min(bottom, puff_bottom(point, vec3(0.22, 0.17, 0.04), vec3(0.53, 0.67, 0.55)));
+	bottom = min(bottom, puff_bottom(point, vec3(0.51, -0.13, -0.13), vec3(0.38, 0.43, 0.44)));
+	return min(bottom, puff_bottom(point, vec3(-0.10, -0.16, -0.43), vec3(0.48, 0.43, 0.40)));
+}
+
+void vertex() {
+	float id = float(INSTANCE_ID) + rain_seed * 13.0;
+	float period = rain_lifetime * mix(0.75, 1.0, random_value(id + 1.0));
+	float cycle_time = rain_time / period + random_value(id + 2.0);
+	float cycle = floor(cycle_time);
+	float age = fract(cycle_time) * period;
+	float radius = sqrt(random_value(id * 1.71 + cycle * 31.3));
+	float angle = random_value(id * 2.39 + cycle * 47.7) * 6.28318530718;
+	vec2 footprint = vec2(0.01, -0.075) + vec2(0.88, 0.755) * radius * vec2(cos(angle), sin(angle));
+	float bottom = cloud_bottom(footprint);
+	if (bottom > 1.0) {
+		footprint *= 0.7;
+		bottom = cloud_bottom(footprint);
+	}
+	vec3 start = vec3(footprint.x, bottom + 0.12, footprint.y) * cloud_size * 0.5;
+	vec3 world = (MODEL_MATRIX * vec4(start, 1.0)).xyz;
+	world.y -= 5.0 * age + 4.9 * age * age;
+	world += VERTEX;
+	world_height = world.y;
+	VERTEX = (inverse(MODEL_MATRIX) * vec4(world, 1.0)).xyz;
+}
+
+void fragment() {
+	if (ocean_enabled && world_height < ocean_level) {
+		discard;
+	}
+	ALBEDO = vec3(0.55, 0.82, 0.92);
+	ROUGHNESS = 0.1;
+	ALPHA = 0.4;
+}

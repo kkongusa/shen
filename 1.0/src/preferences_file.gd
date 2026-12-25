@@ -6,6 +6,7 @@ const DEFAULTS := {
 	"ui_scale": 1.0, "ambient_volume": 0.1, "music_volume": 1.0,
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
 	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
+	"cloud_rain_enabled": false, "cloud_rain_intensity": 50.0,
 }
 const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "flight", "ripples", "instruments", "clouds", "bonfire", "swarm", "torches"]
 const RANGES := {
@@ -13,6 +14,7 @@ const RANGES := {
 	"music_volume": [0.0, 1.0, 0.01],
 	"record_mode": [0, 1, 1], "resolution": [0, 4, 1], "frame_rate": [0, 2, 1],
 	"quiet_threshold_db": [-90.0, -20.0, 1.0], "quiet_hold_seconds": [0.05, 2.0, 0.05],
+	"cloud_rain_intensity": [1.0, 100.0, 1.0],
 }
 
 
