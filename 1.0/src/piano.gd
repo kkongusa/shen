@@ -1,6 +1,7 @@
 extends "res://impact_receiver.gd"
 
 const Action = preload("res://piano_action.gd")
+const Geometry = preload("res://piano_geometry.gd")
 const Samples = preload("res://piano_samples.gd")
 const Mallet = preload("res://xylophone.gd")
 const FIRST_NOTE := 21
@@ -12,6 +13,7 @@ const KEY_Y := 7.1
 const KEY_Z := 2.1
 const DIMENSIONS := Vector3(15.2, 13.1, 6.5)
 const ACTION_TIMEOUT := 2.0
+const WOOD_TEXTURE := "res://bonfire/wood/Wood066_1K-JPG_Color.jpg"
 
 var actions: Array[Node3D] = []
 var pending: Array[Array] = []
@@ -32,6 +34,8 @@ func set_enabled(value: bool) -> String:
 		var error := samples.load_library()
 		if not error.is_empty():
 			return error
+		if not ResourceLoader.exists(WOOD_TEXTURE):
+			return "Piano wood texture is missing. Rebuild Shen with make."
 		_build()
 		place_ahead()
 	enabled = value
@@ -52,33 +56,57 @@ func _box(parent: Node3D, size: Vector3, location: Vector3, material: Material) 
 	return mesh
 
 
+func _panel_vertex(builder: SurfaceTool, vertex: Vector3) -> void:
+	builder.set_uv(Vector2((vertex.z + 3.25) / 6.5, vertex.y / 13.1))
+	builder.add_vertex(vertex)
+
+
 func _side_panel(x: float, material: Material) -> void:
 	var outline := PackedVector2Array([
 		Vector2(-3.25, 0.35), Vector2(3.25, 0.35),
 		Vector2(3.25, 6.85), Vector2(1.65, 6.85),
-		Vector2(1.35, 7.15), Vector2(1.0, 7.8),
+		Vector2(1.50, 6.87), Vector2(1.36, 6.91),
+		Vector2(1.24, 6.98), Vector2(1.14, 7.08),
+		Vector2(1.06, 7.22), Vector2(1.02, 7.38),
+		Vector2(1.0, 7.55),
 		Vector2(1.0, 13.1), Vector2(-3.25, 13.1),
 	])
 	var builder := SurfaceTool.new()
 	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
 	builder.set_smooth_group(-1)
-	var triangles := Geometry2D.triangulate_polygon(outline)
+	var inset := PackedVector2Array()
+	for index in outline.size():
+		var before := outline[(index + outline.size() - 1) % outline.size()]
+		var point := outline[index]
+		var after := outline[(index + 1) % outline.size()]
+		var previous_edge := (point - before).normalized()
+		var next_edge := (after - point).normalized()
+		var previous_normal := Vector2(-previous_edge.y, previous_edge.x)
+		var next_normal := Vector2(-next_edge.y, next_edge.x)
+		inset.append(point + (previous_normal + next_normal) * (0.045 / (1.0 + previous_normal.dot(next_normal))))
+	var triangles := Geometry2D.triangulate_polygon(inset)
 	for index in range(0, triangles.size(), 3):
 		for corner in [2, 1, 0]:
-			var point := outline[triangles[index + corner]]
-			builder.add_vertex(Vector3(-0.15, point.y, point.x))
+			var point := inset[triangles[index + corner]]
+			_panel_vertex(builder, Vector3(-0.15, point.y, point.x))
 		for corner in [0, 1, 2]:
-			var point := outline[triangles[index + corner]]
-			builder.add_vertex(Vector3(0.15, point.y, point.x))
-	for index in outline.size():
-		var a := outline[index]
-		var b := outline[(index + 1) % outline.size()]
-		var vertices := [
-			Vector3(0.15, b.y, b.x), Vector3(0.15, a.y, a.x), Vector3(-0.15, a.y, a.x),
-			Vector3(-0.15, b.y, b.x), Vector3(0.15, b.y, b.x), Vector3(-0.15, a.y, a.x),
-		]
-		for vertex in vertices:
-			builder.add_vertex(vertex)
+			var point := inset[triangles[index + corner]]
+			_panel_vertex(builder, Vector3(0.15, point.y, point.x))
+	var rings := [[-0.15, 1.0], [-0.142, 0.45], [-0.12, 0.0], [0.12, 0.0], [0.142, 0.45], [0.15, 1.0]]
+	for ring in range(rings.size() - 1):
+		for index in outline.size():
+			builder.set_smooth_group(100 if index >= 3 and index <= 9 else index)
+			var next := (index + 1) % outline.size()
+			var a: Vector2 = outline[index].lerp(inset[index], rings[ring][1])
+			var b: Vector2 = outline[next].lerp(inset[next], rings[ring][1])
+			var c: Vector2 = outline[index].lerp(inset[index], rings[ring + 1][1])
+			var d: Vector2 = outline[next].lerp(inset[next], rings[ring + 1][1])
+			var vertices := [
+				Vector3(rings[ring + 1][0], d.y, d.x), Vector3(rings[ring + 1][0], c.y, c.x), Vector3(rings[ring][0], a.y, a.x),
+				Vector3(rings[ring][0], b.y, b.x), Vector3(rings[ring + 1][0], d.y, d.x), Vector3(rings[ring][0], a.y, a.x),
+			]
+			for vertex in vertices:
+				_panel_vertex(builder, vertex)
 	builder.generate_normals()
 	var panel := MeshInstance3D.new()
 	panel.name = "CabinetLeftSide" if x < 0 else "CabinetRightSide"
@@ -91,9 +119,12 @@ func _side_panel(x: float, material: Material) -> void:
 func _build() -> void:
 	build_audio("ShenPiano")
 	var cabinet := StandardMaterial3D.new()
-	cabinet.albedo_color = Color(0.018, 0.019, 0.023)
-	cabinet.roughness = 0.2
-	cabinet.metallic = 0.18
+	cabinet.albedo_texture = load(WOOD_TEXTURE)
+	cabinet.albedo_color = Color(1.0, 0.9, 0.8)
+	cabinet.roughness = 0.17
+	cabinet.clearcoat_enabled = true
+	cabinet.clearcoat = 0.85
+	cabinet.clearcoat_roughness = 0.12
 	var ivory := StandardMaterial3D.new()
 	ivory.albedo_color = Color(0.93, 0.91, 0.85)
 	ivory.roughness = 0.28
@@ -114,13 +145,33 @@ func _build() -> void:
 	_box(self, Vector3(14.6, 12.4, 0.3), Vector3(0, 6.55, -3.1), cabinet)
 	var lower_panel := _box(self, Vector3(14.6, 6.35, 0.3), Vector3(0, 3.525, -0.45), cabinet)
 	lower_panel.name = "CabinetLowerPanel"
-	var keybed := _box(self, Vector3(14.6, 0.75, 3.4), Vector3(0, KEY_Y - 0.05 - 0.375, 1.4), cabinet)
+	var keybed := _box(self, Vector3(14.6, 0.75, 3.25), Vector3(0, KEY_Y - 0.05 - 0.375, 1.325), cabinet)
 	keybed.name = "KeyboardKeybed"
+	_box(self, Vector3(14.6, 0.45, 0.3), Vector3(0, KEY_Y - 0.425, 2.95), cabinet)
+	var keybed_edge := CylinderMesh.new()
+	keybed_edge.top_radius = 0.15
+	keybed_edge.bottom_radius = 0.15
+	keybed_edge.height = 14.6
+	keybed_edge.radial_segments = 24
+	for y in [KEY_Y - 0.2, KEY_Y - 0.65]:
+		var edge := MeshInstance3D.new()
+		edge.mesh = keybed_edge
+		edge.material_override = cabinet
+		edge.rotation.z = PI / 2.0
+		edge.position = Vector3(0, y, 2.95)
+		add_child(edge)
 	_box(self, Vector3(14.2, 0.18, 0.15), Vector3(0, 12.0, 0.75), gold)
+	var pedal_mesh := Geometry.pedal()
 	for index in 3:
-		var pedal := _box(self, Vector3(0.18, 0.08, 1.4), Vector3((index - 1) * 0.38, 0.4, 0.3), gold)
+		var pedal := MeshInstance3D.new()
+		pedal.mesh = pedal_mesh
+		pedal.material_override = gold
+		pedal.position = Vector3((index - 1) * 0.38, 0.4, 0.3)
 		pedal.name = "Pedal%d" % index
+		add_child(pedal)
 	var white_index := 0
+	var black_mesh := Geometry.black_key()
+	var white_meshes := {}
 	for index in NOTE_COUNT:
 		var note := FIRST_NOTE + index
 		var sharp := note % 12 in SHARPS
@@ -133,7 +184,19 @@ func _build() -> void:
 		add_child(action)
 		action.key.set_meta("hail_receiver", self)
 		action.key.set_meta("bar_index", index)
-		_box(action.key, Vector3(0.13 if sharp else 0.20, 0.10, 1.3 if sharp else 2.0), Vector3.ZERO, black if sharp else ivory)
+		var key_surface := MeshInstance3D.new()
+		key_surface.name = "KeySurface"
+		if sharp:
+			key_surface.mesh = black_mesh
+		else:
+			var left_notch := note > FIRST_NOTE and (note - 1) % 12 in SHARPS
+			var right_notch := note < LAST_NOTE and (note + 1) % 12 in SHARPS
+			var profile := int(left_notch) * 2 + int(right_notch)
+			if not white_meshes.has(profile):
+				white_meshes[profile] = Geometry.white_key(left_notch, right_notch)
+			key_surface.mesh = white_meshes[profile]
+		key_surface.material_override = black if sharp else ivory
+		action.key.add_child(key_surface)
 		_box(action.hammer, Vector3(0.08, 1.0, 0.08), Vector3(0, 0.5, 0), cabinet)
 		_box(action.hammer, Vector3(0.08, 0.15, 0.18), Vector3(0, 1.0, 0), felt)
 		_box(self, Vector3(0.025, 3.7, 0.025), Vector3(action.position.x, 10.1, 1.08), gold)

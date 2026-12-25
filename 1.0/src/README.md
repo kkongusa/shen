@@ -438,6 +438,9 @@ The original unbranded cutaway model uses the YUS5's approximate exterior
 proportions of 1.52 x 1.31 x 0.65 m, displayed at 10x scale to match Shen's hail.
 Its shortened top leaves the keys open from above, the side panels step forward
 to support the thickened keybed, and the lower panel and pedals sit back to leave legroom.
+The cabinet uses the CC0 Wood066 texture already staged for the bonfire, with a
+polished clearcoat. The visible keys are shaped around the black keys; their
+simplified collision bodies and the decorative pedals are unchanged in function.
 The cabinet is decorative, not a hail collider.
 The exposed action is a simplified simulation, not a detailed Yamaha mechanism.
 The 88-note sound uses FreePats' CC0 **Upright Piano KW** recordings from a

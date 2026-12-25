@@ -63,33 +63,50 @@ func _run() -> void:
 		var outside_faces := {"left": false, "right": false, "lower_front": false, "upper_front": false, "keybed_top": false}
 		for index in range(0, vertices.size(), 3):
 			var center := (vertices[index] + vertices[index + 1] + vertices[index + 2]) / 3.0
-			var normal := normals[index]
+			var normal := (normals[index] + normals[index + 1] + normals[index + 2]).normalized()
 			if is_equal_approx(center.x, -0.15) and normal.x < -0.99:
 				outside_faces.left = true
 			elif is_equal_approx(center.x, 0.15) and normal.x > 0.99:
 				outside_faces.right = true
-			elif is_equal_approx(center.z, 3.25) and normal.z > 0.99:
+			elif is_equal_approx(center.z, 3.25) and normal.z > 0.8:
 				outside_faces.lower_front = true
-			elif is_equal_approx(center.z, 1.0) and normal.z > 0.99:
+			elif is_equal_approx(center.z, 1.0) and normal.z > 0.8:
 				outside_faces.upper_front = true
-			elif is_equal_approx(center.y, 6.85) and normal.y > 0.99:
+			elif is_equal_approx(center.y, 6.85) and normal.y > 0.8:
 				outside_faces.keybed_top = true
 		check(not outside_faces.values().has(false), name + " has outward-facing sides and visible edges: " + str(outside_faces))
 	var keybed: MeshInstance3D = piano.get_node("KeyboardKeybed")
 	var keybed_bounds := keybed.mesh.get_aabb()
 	check(keybed_bounds.size.y >= 0.7, "the keyboard has a substantial supporting keybed")
 	check(is_equal_approx(keybed.position.y + keybed_bounds.end.y, piano.actions[0].position.y - 0.05), "the keybed remains aligned under the white keys")
+	var rounded_edge := false
+	for child in piano.get_children():
+		if child is MeshInstance3D:
+			check(not mesh_intersects_segment(child, Vector3(0, 7.2, 3.08), Vector3(0, 7.04, 3.08)), "the keybed's upper front corner is rounded")
+			rounded_edge = rounded_edge or mesh_intersects_segment(child, Vector3(0, 7.2, 3.08), Vector3(0, 6.6, 3.08))
+	check(rounded_edge, "the rounded keybed still supports the keyboard front")
 	for x in [-2.0, 0.0, 2.0]:
 		for height in [0.8, 3.0, 6.0]:
 			for child in piano.get_children():
 				if child is MeshInstance3D:
 					check(not mesh_intersects_segment(child, Vector3(x, height, 3.3), Vector3(x, height, 0.3)), "the recessed cabinet leaves leg and foot room")
 	var lower_panel: MeshInstance3D = piano.get_node("CabinetLowerPanel")
+	var wood := lower_panel.material_override as StandardMaterial3D
+	check(wood != null and wood.albedo_texture != null and wood.clearcoat_enabled and wood.roughness < 0.3, "the cabinet uses a polished wood-grain texture")
 	var panel_front: float = lower_panel.position.z + lower_panel.mesh.get_aabb().end.z
 	for index in 3:
 		var pedal: MeshInstance3D = piano.get_node("Pedal%d" % index)
 		var bounds := pedal.mesh.get_aabb()
 		check(pedal.position.z + bounds.position.z <= panel_front and pedal.position.z + bounds.end.z > panel_front + 0.75, "pedal %d projects from the recessed cabinet" % index)
+		check(not mesh_intersects_segment(pedal, pedal.position + Vector3(0.1, 0.2, 0.68), pedal.position + Vector3(0.1, -0.2, 0.68)), "pedal %d has a rounded toe" % index)
+	var c_key: MeshInstance3D = piano.actions[39].key.get_node("KeySurface")
+	var e_key: MeshInstance3D = piano.actions[43].key.get_node("KeySurface")
+	var sharp_key: MeshInstance3D = piano.actions[40].key.get_node("KeySurface")
+	check(c_key.mesh.get_aabb().size.x > 0.22 and c_key.mesh.get_aabb().size.x < piano.KEY_SPACING, "white keys have narrow, visible gaps without overlapping")
+	check(not mesh_intersects_segment(c_key, Vector3(0.08, 0.2, -0.6), Vector3(0.08, -0.2, -0.6)) and mesh_intersects_segment(c_key, Vector3(-0.08, 0.2, -0.6), Vector3(-0.08, -0.2, -0.6)), "C key is notched on the C-sharp side")
+	check(not mesh_intersects_segment(e_key, Vector3(-0.08, 0.2, -0.6), Vector3(-0.08, -0.2, -0.6)) and mesh_intersects_segment(e_key, Vector3(0.08, 0.2, -0.6), Vector3(0.08, -0.2, -0.6)), "E key is notched on the D-sharp side")
+	check(mesh_intersects_segment(c_key, Vector3(0.08, 0.2, 0.8), Vector3(0.08, -0.2, 0.8)), "white keys retain a full-width front")
+	check(mesh_intersects_segment(sharp_key, Vector3(0.06, 0.2, -0.5), Vector3(0.06, -0.2, -0.5)) and not mesh_intersects_segment(sharp_key, Vector3(0.06, 0.2, 0.62), Vector3(0.06, -0.2, 0.62)), "black keys taper toward their rounded fronts")
 	var controls = scene.xylophone_controls
 	controls.select_instance(piano.instrument_id)
 	check(not controls.notes.disabled and not controls.chord_button.disabled and controls.sound.disabled, "piano note and chord controls are enabled without mallet sound selection")
@@ -256,6 +273,14 @@ func _run() -> void:
 		piano.camera.look_at(piano.to_global(Vector3(0, 6.6, 0)), Vector3.UP)
 		await RenderingServer.frame_post_draw
 		check(root.get_texture().get_image().save_png(args[0].path_join("upright-piano-side.png")) == OK, "capture the piano side profile")
+		piano.camera.global_position = piano.to_global(Vector3(7, 10.2, 10))
+		piano.camera.look_at(piano.to_global(Vector3(0, 7.3, 1.8)), Vector3.UP)
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0].path_join("upright-piano-keys.png")) == OK, "capture the piano keyboard")
+		piano.camera.global_position = piano.to_global(Vector3(2.2, 2.4, 5.2))
+		piano.camera.look_at(piano.to_global(Vector3(0, 0.6, 0.3)), Vector3.UP)
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0].path_join("upright-piano-pedals.png")) == OK, "capture the piano pedals")
 	for index in 180:
 		await physics_frame
 		await process_frame
