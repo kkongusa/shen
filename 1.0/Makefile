@@ -19,6 +19,10 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/clouds_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/cloud_rain_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/xylophone_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/piano_action_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/piano_keyboard_physics_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/piano_samples_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/piano_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/instruments_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/emergence_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/concurrent_controls_test.gd

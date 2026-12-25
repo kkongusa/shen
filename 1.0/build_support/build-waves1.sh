@@ -50,6 +50,7 @@ rsync -a "$app/"*.gd "$app/"*.gdshader "$app/"*.glsl "$app/"*.tscn "$app/"*.svg 
 rsync -a "$app/tests/" "$runtime/tests/"
 node "$root/build_support/stage-island-assets.mjs"
 node "$root/build_support/stage-mallet-assets.mjs"
+node "$root/build_support/stage-piano-assets.mjs"
 mkdir -p "$runtime/water_samples"
 cp "$root/../assets/nox-sound/stone-water/stone-water-02-soft.wav" \
     "$root/../assets/nox-sound/stone-water/LICENSE-CC0.txt" "$runtime/water_samples/"

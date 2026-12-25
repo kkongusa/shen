@@ -34,7 +34,7 @@ var replay_rain_clouds: Array = []
 func capture(time: float, scene: Node) -> void:
 	if not frames.is_empty() and time <= float(frames.back().time):
 		return
-	var frame := {"time": time, "hail": [], "flashes": {}}
+	var frame := {"time": time, "hail": [], "flashes": {}, "pianos": {}}
 	var fire: Dictionary = scene.bonfire.settings_snapshot()
 	var configuration := fire.duplicate(true)
 	configuration.erase("clock")
@@ -72,6 +72,17 @@ func capture(time: float, scene: Node) -> void:
 		var position: Vector3 = stone.global_position
 		frame.hail.append([stone.get_meta("launch_id"), position.x, position.y, position.z])
 	for receiver in scene.get_node("Instruments").objects:
+		if receiver.instrument_type == "piano":
+			var poses := []
+			for index in receiver.actions.size():
+				var action: Node3D = receiver.actions[index]
+				var key_angle: float = action.key.rotation.x
+				var hammer_angle: float = action.hammer.rotation.x
+				if absf(key_angle) > 0.0001 or absf(hammer_angle) > 0.0001:
+					poses.append([index, key_angle, hammer_angle])
+			if not poses.is_empty():
+				frame.pianos[receiver.instrument_id] = poses
+			continue
 		if receiver.instrument_type != "mallet":
 			continue
 		var flashes := []
@@ -166,6 +177,17 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 				if not flash is Array or flash.size() != 2 or not _number(flash[0], 0, 87) or float(flash[0]) != floorf(float(flash[0])) or not _number(flash[1], 0, 1) or notes.has(int(flash[0])):
 					return "Invalid performance mallet flash."
 				notes[int(flash[0])] = true
+		if not frame.get("pianos", {}) is Dictionary:
+			return "Invalid performance piano state."
+		for id in frame.get("pianos", {}):
+			var poses: Variant = frame.pianos[id]
+			if instrument_types.get(id) != "piano" or not poses is Array or poses.size() > 88:
+				return "Invalid performance piano reference."
+			var notes := {}
+			for pose in poses:
+				if not pose is Array or pose.size() != 3 or not _number(pose[0], 0, 87) or float(pose[0]) != floorf(float(pose[0])) or notes.has(int(pose[0])) or not _number(pose[1], -PI, PI) or not _number(pose[2], -PI, PI):
+					return "Invalid performance piano action."
+				notes[int(pose[0])] = true
 		previous = float(frame.time)
 	if absf(previous - duration) > 0.001:
 		return "Performance samples do not span the take."
@@ -188,7 +210,7 @@ static func validate_impacts(data: Variant, duration: float, frames_data: Array)
 			return "Invalid or duplicate performance impact identity."
 		if not event.get("receiver") is String or not receivers.has(event.receiver) or event.get("type") != receivers[event.receiver]:
 			return "Invalid performance impact receiver."
-		var limits: Array = {"mallet": [21, 108], "drum": [35, 35], "water": [-1, -1]}[event.type]
+		var limits: Array = {"mallet": [21, 108], "piano": [21, 108], "drum": [35, 35], "water": [-1, -1]}[event.type]
 		if not _number(event.get("note"), limits[0], limits[1]) or float(event.note) != floorf(float(event.note)):
 			return "Invalid performance impact note."
 		if not _number(event.get("velocity"), 1, 127) or float(event.velocity) != floorf(float(event.velocity)) or not _number(event.get("speed"), 0.2, 1000000.0):
@@ -247,6 +269,8 @@ func apply_at(time: float, scene: Node) -> String:
 				return "Cannot replay instruments: " + error
 			for receiver in scene.get_node("Instruments").objects:
 				receiver.set_physics_process(false)
+				if receiver.instrument_type == "piano":
+					receiver.refresh_pause()
 		if frame.has("clouds"):
 			scene.get_node("Clouds").apply_settings(frame.clouds)
 		if frame.has("rain_clouds"):
@@ -312,6 +336,18 @@ func apply_at(time: float, scene: Node) -> String:
 		else:
 			stones[id].global_position = position.lerp(destination, weight)
 	for receiver in scene.get_node("Instruments").objects:
+		if receiver.instrument_type == "piano":
+			var before := {}
+			var after := {}
+			for pose in a.get("pianos", {}).get(receiver.instrument_id, []):
+				before[int(pose[0])] = pose
+			for pose in b.get("pianos", {}).get(receiver.instrument_id, []):
+				after[int(pose[0])] = pose
+			for index in receiver.actions.size():
+				var initial: Array = before.get(index, [index, 0.0, 0.0])
+				var final: Array = after.get(index, [index, 0.0, 0.0])
+				receiver.actions[index].key.rotation.x = lerp_angle(float(initial[1]), float(final[1]), weight)
+				receiver.actions[index].hammer.rotation.x = lerp_angle(float(initial[2]), float(final[2]), weight)
 		if receiver.instrument_type == "mallet":
 			for material in receiver.materials:
 				material.emission_energy_multiplier = 0.0

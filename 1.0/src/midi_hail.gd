@@ -497,7 +497,7 @@ func _launch_due() -> void:
 		# Short custom lead-ins start at the correct point on the same falling trajectory.
 		var elapsed := clampi(floori((clock + flight_time - when) / step + 0.000001), 0, flight_steps) if custom_silence else 0
 		var stone: RigidBody3D = physics.launch(int(event.note), trajectory_plan, elapsed, int(event.velocity), self)
-		pending[stone.get_instance_id()] = event
+		pending[stone.get_meta("launch_id")] = event
 		next_note += 1
 		if next_note == notes.size() and loop_enabled and not custom_silence:
 			next_note = 0
@@ -505,7 +505,10 @@ func _launch_due() -> void:
 
 
 func on_impact(stone: RigidBody3D, note: int, velocity: int) -> void:
-	var id := stone.get_instance_id()
+	on_impact_id(stone.get_meta("launch_id"), note, velocity)
+
+
+func on_impact_id(id: String, note: int, velocity: int) -> void:
 	if not pending.has(id):
 		return
 	var event: Dictionary = pending[id]
@@ -515,8 +518,14 @@ func on_impact(stone: RigidBody3D, note: int, velocity: int) -> void:
 
 
 func on_expired(stone: RigidBody3D) -> void:
-	if pending.has(stone.get_instance_id()):
-		pending.erase(stone.get_instance_id())
+	if stone.has_meta("deferred_impact"):
+		return
+	on_expired_id(stone.get_meta("launch_id"))
+
+
+func on_expired_id(id: String) -> void:
+	if pending.has(id):
+		pending.erase(id)
 		missed += 1
 
 

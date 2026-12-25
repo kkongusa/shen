@@ -1,6 +1,7 @@
 extends Node3D
 
 signal impact_played(note: int, speed: float)
+signal deferred_impact_resolved(emitter: Node, launch_id: String, note: int, velocity: int, played: bool)
 
 const HailSystem = preload("res://hail_system.gd")
 const AudioTail = preload("res://audio_tail.gd")
@@ -58,14 +59,17 @@ func build_audio(prefix: String, count: int = VOICES) -> void:
 
 
 func play_impact(sample: Dictionary, location: Vector3, stone: RigidBody3D, speed: float, velocity: int) -> void:
+	play_impact_event(sample, location, HailSystem.owner_of(stone), stone.has_meta("midi_velocity"), speed, velocity)
+
+
+func play_impact_event(sample: Dictionary, location: Vector3, emitter: Node, midi: bool, speed: float, velocity: int) -> bool:
 	var error := AudioTail.prepare(sample.stream)
 	if not error.is_empty():
 		push_error(error)
 		get_parent().status.text = "Impact audio failed: " + error
-		return
-	var emitter := HailSystem.owner_of(stone)
+		return false
 	var playback_velocity: int = 127 if is_instance_valid(emitter) and emitter.ignore_velocity else velocity
-	var strength := float(playback_velocity) / 127.0 if stone.has_meta("midi_velocity") else clampf(speed / 9.0, 0.15, 1.0)
+	var strength := float(playback_velocity) / 127.0 if midi else clampf(speed / 9.0, 0.15, 1.0)
 	var chosen := next_voice
 	for offset in voices.size():
 		var index := (next_voice + offset) % voices.size()
@@ -83,6 +87,7 @@ func play_impact(sample: Dictionary, location: Vector3, stone: RigidBody3D, spee
 	voice.set_meta("emitter", emitter)
 	voice.stream_paused = paused or (is_instance_valid(emitter) and emitter.paused)
 	voice.play()
+	return true
 
 
 func clear_emitter(emitter: Node) -> void:
@@ -91,6 +96,10 @@ func clear_emitter(emitter: Node) -> void:
 			fades.erase(voice)
 			voice.stop()
 			voice.remove_meta("emitter")
+
+
+func cancel_pending_impacts() -> void:
+	pass
 
 
 func has_ringing(emitter: Node) -> bool:

@@ -401,8 +401,8 @@ Both offline takes and real-time recordings include live cloud edits.
 ### Instrument instances
 
 Open **Instruments...** to select, name, enable or delete an instance. Choose
-**Mallet instrument** or **Drum pad** and click **Add instrument** to create
-another. Up to 16 instances can coexist, including multiple copies of either
+**Mallet instrument**, **Drum pad**, or **Upright piano** and click **Add instrument**
+to create another. Up to 16 instances can coexist, including multiple copies of any
 type. The initial mallet and drum are both disabled and can also be deleted.
 New instances are placed ahead of the camera with a sideways offset to avoid
 stacking new receivers on top of each other; **Place ahead** and X/Y/Z move only
@@ -410,7 +410,8 @@ the selected instance.
 
 Each instance has independent volume, pose, enabled state and manual drop
 clearance. Mallet instances additionally choose **Xylophone** or **Marimba**,
-note-label visibility and a manual note. Drum pads are separate objects, not a
+and mallet and piano instances have note-label visibility and a manual note.
+Drum pads are separate objects, not a
 mode of a mallet instrument. Multiple enabled instruments can physically
 intercept hail at the same time; the actual first collision chooses the sound.
 Deleting an instance stops only its own audio and removes its colliders; it
@@ -422,6 +423,31 @@ including multiple clouds referencing the same one. References are persistent
 IDs, not list indices or a canonical instrument. A deleted reference is shown
 as missing; an existing calibrated drop pattern can still play, but
 recalibration requires choosing an available instance.
+
+### Upright piano
+
+Choose **Upright piano** and **Add instrument** in **Instruments...**. The note
+picker, chord button, click-to-drop, cloud MIDI calibration, volume, placement,
+emergence and take capture use the same controls as the mallet instrument.
+Actual hail contact moves a hinged key; a simplified force-coupled action drives
+its hinged hammer, and the hammer's contact with its string triggers the sound.
+Sound is not triggered merely by a planned MIDI note. Takes record the key and
+hammer poses and live audio; replay does not rerun the action.
+
+The original unbranded cutaway model uses the YUS5's approximate exterior
+proportions of 1.52 x 1.31 x 0.65 m, displayed at 10x scale to match Shen's hail.
+The exposed action is a simplified simulation, not a detailed Yamaha mechanism.
+The 88-note sound uses FreePats' CC0 **Upright Piano KW** recordings from a
+Kawai upright, with two velocity layers and pitch shifting between sampled roots;
+it is not a recording of a YUS5. See the [sample provenance](../../assets/freepats/upright-piano-kw/README.md).
+The physical action adds latency beyond the hail contact; tests at 60 physics
+steps per second exercise repeated notes and velocities with impacts within
+100 ms of the scheduled note, not sample-accurate timing.
+
+MIDI note-off and pedal controller events are not currently interpreted by
+Shen's hail scheduler. The three visible pedals are decorative, and the SFZ's
+loop and filter instructions are not reproduced; samples play their recorded
+tails. Dense repeated notes and moving instruments can alter physical outcomes.
 
 ### Mallet instruments: 88 notes
 
@@ -1173,6 +1199,11 @@ voice ownership, pause and cleanup across concurrent clouds. Emit `impact_played
 for the selected-instance impact display. `launch_points()`
 is needed only to expose a new calibration reference; it is not consulted
 during an existing performance.
+
+The piano defers its sounding impact until a hammer physically reaches a string.
+The hail collision is recorded at the key, while the MIDI scheduler tracks its
+launch ID until the hammer reports the note or the action times out. This also
+allows the hailstone to return to the shared pool before the action finishes.
 
 Hail originates in the cloud volume. Default release points follow the cloud,
 not the receiver or saved world targets; their initial velocity is zero.

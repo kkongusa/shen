@@ -93,6 +93,12 @@ the research/selection tradeoff, actual recorded ranges, pitch extensions,
 provenance, license and reproducible download. The build verifies and stages
 only this mallet subset; it does not download the full VCSL library.
 
+## FreePats upright piano
+
+[`freepats/upright-piano-kw/`](./freepats/upright-piano-kw/) contains CC0
+upright-piano recordings in two velocity layers, with their original mapping,
+license and checksums. Shen 1.0 stages them for the upright piano instrument.
+
 ## Nox_Sound water impacts
 
 [`nox-sound/stone-water/`](./nox-sound/stone-water/) contains two CC0 recordings

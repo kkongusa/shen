@@ -226,9 +226,20 @@ func _contact(body: Node, stone: RigidBody3D) -> void:
 	var velocity: int = stone.get_meta("midi_velocity", clampi(roundi(speed / 12.0 * 127.0), 1, 127))
 	var note: int = receiver.receive_hail(body, stone, speed, velocity)
 	var emitter := owner_of(stone)
-	if is_instance_valid(emitter):
+	if stone.has_meta("deferred_impact") and not receiver.deferred_impact_resolved.is_connected(_resolve_deferred_impact):
+		receiver.deferred_impact_resolved.connect(_resolve_deferred_impact)
+	if is_instance_valid(emitter) and not stone.has_meta("deferred_impact"):
 		emitter.on_impact(stone, note, velocity)
 	collided.emit(stone, receiver, note)
+
+
+func _resolve_deferred_impact(emitter: Node, launch_id: String, note: int, velocity: int, played: bool) -> void:
+	if not is_instance_valid(emitter):
+		return
+	if played:
+		emitter.on_impact_id(launch_id, note, velocity)
+	else:
+		emitter.on_expired_id(launch_id)
 
 
 func _physics_process(delta: float) -> void:
@@ -329,6 +340,7 @@ func clear() -> void:
 	for stone in bodies.duplicate():
 		release(stone)
 	for receiver in receivers():
+		receiver.cancel_pending_impacts()
 		receiver.fades.clear()
 		for voice in receiver.voices:
 			voice.stop()

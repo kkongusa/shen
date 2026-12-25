@@ -1,0 +1,258 @@
+extends SceneTree
+
+var failures := 0
+var notes: Array[int] = []
+var key_contacts: Array[int] = []
+var timing: Array[Vector3] = []
+var impact_order: Array[String] = []
+
+
+func check(condition: bool, message: String) -> void:
+	if not condition:
+		failures += 1
+		printerr("FAIL: " + message)
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
+	root.add_child(scene)
+	await process_frame
+	scene.ocean.get_node("Water").map_size = 128
+	scene.island_controls.enabled.button_pressed = false
+	var manager = scene.get_node("Instruments")
+	var result: Dictionary = manager.create_instrument("piano")
+	check(not result.has("error"), "create the upright piano: " + str(result.get("error", "")))
+	if result.has("error"):
+		scene.queue_free()
+		quit(1)
+		return
+	var piano = result.instrument
+	check(piano.actions.size() == 88 and piano.DIMENSIONS == Vector3(15.2, 13.1, 6.5), "the piano has 88 keys and ten-times YUS5 exterior proportions")
+	var controls = scene.xylophone_controls
+	controls.select_instance(piano.instrument_id)
+	check(not controls.notes.disabled and not controls.chord_button.disabled and controls.sound.disabled, "piano note and chord controls are enabled without mallet sound selection")
+	manager.struck.connect(func(id: String, note: int, _speed: float):
+		if id == piano.instrument_id:
+			notes.append(note)
+			impact_order.append("string:%d" % note)
+	)
+	scene.get_node("Hail").collided.connect(func(_stone: RigidBody3D, receiver: Node3D, note: int):
+		if receiver == piano:
+			key_contacts.append(note)
+			impact_order.append("key:%d" % note)
+	)
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 5.0
+	AudioServer.add_bus_effect(AudioServer.get_bus_index(piano.audio_bus), capture)
+	capture.clear_buffer()
+	var chord: Array[int] = [39, 40, 41]
+	check(piano.drop(chord).is_empty(), "drop a chromatic chord")
+	check(notes.is_empty() and key_contacts.is_empty(), "dropping hail does not play sound before physical contact")
+	var deadline := Time.get_ticks_msec() + 20000
+	while notes.size() < 3 and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	notes.sort()
+	key_contacts.sort()
+	check(key_contacts == [60, 61, 62], "actual hail contacts select all three adjacent keys: " + str(key_contacts))
+	check(notes == [60, 61, 62], "physical hammers strike all three strings: " + str(notes))
+	for note in [60, 61, 62]:
+		check(impact_order.find("key:%d" % note) >= 0 and impact_order.find("key:%d" % note) < impact_order.find("string:%d" % note), "sound follows the actual key and hammer impacts for MIDI %d" % note)
+	var playing := 0
+	for voice in piano.voices:
+		if voice.playing:
+			playing += 1
+	check(playing > 0, "hammer-string impacts play recorded piano audio")
+	for index in 18:
+		await physics_frame
+		await process_frame
+	var peak := 0.0
+	for frame in capture.get_buffer(capture.get_frames_available()):
+		peak = maxf(peak, frame.length())
+	check(peak > 0.00001, "physical hammer impacts produce mixed piano audio")
+	AudioServer.remove_bus_effect(AudioServer.get_bus_index(piano.audio_bus), 1)
+	for index in 180:
+		await physics_frame
+		await process_frame
+	notes.clear()
+	key_contacts.clear()
+	var clouds = scene.get_node("Clouds")
+	var cloud_index: int = clouds.create_cloud()
+	var score = clouds.emitters[cloud_index]
+	score.impact.connect(func(expected: float, actual: float, note: int, velocity: int):
+		timing.append(Vector3(velocity, actual - expected, note))
+	)
+	check(score.set_target(piano.instrument_id).is_empty() and score.place_above_target().is_empty(), "calibrate a cloud for the piano")
+	score.source_notes = [
+		{"time": 0.2, "note": 60, "velocity": 100, "channel": 0},
+		{"time": 0.325, "note": 60, "velocity": 100, "channel": 0},
+		{"time": 0.45, "note": 60, "velocity": 100, "channel": 0},
+	]
+	score.duration = 0.7
+	score._filter_notes()
+	var playback_error: String = score.play()
+	check(playback_error.is_empty(), "play repeated MIDI notes: " + playback_error)
+	deadline = Time.get_ticks_msec() + 20000
+	while notes.size() < 3 and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	check(notes == [60, 60, 60], "repeated MIDI strikes each reach the string: " + str(notes))
+	score.stop()
+	for index in 180:
+		await physics_frame
+		await process_frame
+	notes.clear()
+	key_contacts.clear()
+	score.source_notes = []
+	for index in 5:
+		score.source_notes.append({"time": 0.2 + index * 0.3, "note": 60 + index, "velocity": [1, 20, 40, 80, 127][index], "channel": 0})
+	score.duration = 1.8
+	score._filter_notes()
+	playback_error = score.play()
+	check(playback_error.is_empty(), "play the full MIDI velocity range: " + playback_error)
+	deadline = Time.get_ticks_msec() + 20000
+	while notes.size() < 5 and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	notes.sort()
+	check(notes == [60, 61, 62, 63, 64], "every MIDI velocity reaches its string: " + str(notes))
+	print("Piano MIDI impact delays (velocity, seconds, note): ", timing)
+	for impact in timing:
+		check(impact.y >= -0.0001 and impact.y <= 0.1, "MIDI hammer impact is within 100 ms of its scheduled note: " + str(impact))
+	score.stop()
+	var take_path := ProjectSettings.globalize_path("user://piano-take-%d-%d.json" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var recorder = scene.take_capture
+	piano.focus_camera()
+	var take_error: String = recorder.start(take_path, scene)
+	check(take_error.is_empty(), "start a take containing the piano: " + take_error)
+	var take_note: Array[int] = [39]
+	check(piano.drop(take_note).is_empty(), "play the piano during take capture")
+	for index in 150:
+		await physics_frame
+		await process_frame
+	recorder.stop()
+	var take = preload("res://take_file.gd").new()
+	take_error = take.load_take(take_path, scene)
+	check(take_error.is_empty(), "load the captured piano take: " + take_error)
+	if take_error.is_empty():
+		var found_impact := false
+		var found_pose := false
+		for event in take.data.impact_events:
+			if event.type == "piano" and event.receiver == piano.instrument_id and event.note == 60:
+				found_impact = true
+		for frame in take.data.performance:
+			if not frame.get("pianos", {}).get(piano.instrument_id, []).is_empty():
+				found_pose = true
+		check(found_impact and found_pose, "the take records piano contacts and physical action poses")
+		var invalid_impacts: Array = take.data.impact_events.duplicate(true)
+		for event in invalid_impacts:
+			if event.type == "piano":
+				event.note = 109
+				break
+		check(not preload("res://performance_take.gd").validate_impacts(invalid_impacts, take.data.duration, take.data.performance).is_empty(), "take validation rejects out-of-range piano notes")
+		var audio := FileAccess.get_file_as_bytes(take.audio_path)
+		var take_peak := 0.0
+		for offset in range(44, audio.size(), 4):
+			take_peak = maxf(take_peak, absf(audio.decode_float(offset)))
+		check(take_peak > 0.00001, "the take includes piano audio")
+		var output := take_path.get_basename() + ".mp4"
+		var exporter = scene.offline_export
+		var export_status := [""]
+		exporter.status_changed.connect(func(message: String): export_status[0] = message)
+		var export_error: String = exporter.start(take_path, output, 320, 180, 30, scene)
+		check(export_error.is_empty(), "start offline rendering of the piano take: " + export_error)
+		if export_error.is_empty():
+			deadline = Time.get_ticks_msec() + 180000
+			while exporter.active and Time.get_ticks_msec() < deadline:
+				await process_frame
+			if exporter.active:
+				exporter.cancel()
+				for index in 300:
+					if not exporter.active:
+						break
+					await process_frame
+			check(not exporter.active and export_status[0].begins_with("Saved ") and FileAccess.file_exists(output), "offline piano take renders: " + export_status[0])
+			if FileAccess.file_exists(output):
+				var probe := []
+				var code := OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", output]), probe, true)
+				check(code == 0 and not probe.is_empty() and str(probe[0]).contains("video") and str(probe[0]).contains("audio"), "offline piano video contains video and audio")
+				check(DirAccess.remove_absolute(output) == OK, "remove the piano render fixture")
+		check(DirAccess.remove_absolute(take.audio_path) == OK, "remove the piano take audio fixture")
+	if FileAccess.file_exists(take_path):
+		check(DirAccess.remove_absolute(take_path) == OK, "remove the piano take fixture")
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty():
+		clouds.objects[cloud_index].hide()
+		piano.focus_camera()
+		scene.get_node("Controls").hide()
+		for index in 10:
+			await physics_frame
+			await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0].path_join("upright-piano.png")) == OK, "capture the upright piano")
+	for index in 180:
+		await physics_frame
+		await process_frame
+	notes.clear()
+	piano.move_receiver(Vector3(60, 12, 0))
+	piano.global_rotation.y = PI / 3.0
+	for index in 10:
+		await physics_frame
+		await process_frame
+	check(piano.actions[39].key.global_position.distance_to(piano.actions[39].global_position) < 0.1, "moving and rotating the piano keeps its key at the hinge")
+	var moved_note: Array[int] = [39]
+	check(piano.drop(moved_note).is_empty(), "drop hail on the moved piano")
+	deadline = Time.get_ticks_msec() + 10000
+	while notes.is_empty() and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	check(notes == [60], "the moved and rotated piano remains playable: " + str(notes))
+	piano.emergence.droplet_amount = 0.0
+	check(piano.emergence.prepare_submerged().is_empty(), "prepare the piano below the ocean")
+	check(piano.actions[39].key.collision_layer == 0, "submerged piano keys cannot intercept hail")
+	check(piano.emergence.rise(0.2).is_empty(), "raise the piano")
+	for index in 60:
+		await physics_frame
+		await process_frame
+	check(piano.emergence.state == "surface", "the piano reaches the surface")
+	check(piano.actions[39].key.global_position.distance_to(piano.actions[39].global_position) < 0.1, "emergence keeps the piano key attached to its hinge")
+	notes.clear()
+	check(piano.drop(moved_note).is_empty(), "drop hail on the raised piano")
+	deadline = Time.get_ticks_msec() + 10000
+	while notes.is_empty() and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	check(notes == [60], "the raised piano remains playable: " + str(notes))
+	var performance = preload("res://performance_take.gd").new()
+	var settings: Dictionary = preload("res://settings_file.gd").new()._snapshot(scene)
+	performance.capture(0.0, scene)
+	var one_note: Array[int] = [39]
+	check(piano.drop(one_note).is_empty(), "drop a key during performance capture")
+	var movement_time := -1.0
+	var key_angle := 0.0
+	for index in range(1, 121):
+		await physics_frame
+		await process_frame
+		performance.capture(float(index) / 60.0, scene)
+		for pose in performance.frames.back().pianos.get(piano.instrument_id, []):
+			if int(pose[0]) == 39 and absf(pose[1]) > 0.005:
+				movement_time = float(index) / 60.0
+				key_angle = pose[1]
+	check(movement_time >= 0.0, "performance capture records physical piano key movement")
+	check(performance.validate(performance.frames, 2.0, scene, settings).is_empty(), "captured piano poses validate")
+	var saved: Array = manager.settings_snapshot()
+	check(manager.validate_settings(saved).is_empty(), "piano settings validate")
+	check(manager.apply_settings(saved).is_empty(), "piano settings restore")
+	check(manager.get_instrument(piano.instrument_id) != null, "restored piano keeps its identity")
+	if movement_time >= 0.0:
+		check(performance.apply_at(movement_time, scene).is_empty(), "replay captured piano movement")
+		check(piano.actions[39].key.freeze and is_equal_approx(piano.actions[39].key.rotation.x, key_angle), "replay restores the captured key pose without running live physics")
+	scene.queue_free()
+	await process_frame
+	print("Upright piano: ", "PASS" if failures == 0 else "FAIL")
+	quit(0 if failures == 0 else 1)

@@ -5,10 +5,11 @@ signal struck(id: String, note: int, speed: float)
 
 const Mallet = preload("res://xylophone.gd")
 const Drum = preload("res://drum.gd")
+const Piano = preload("res://piano.gd")
 const Emergence = preload("res://instrument_emergence.gd")
 const PreferencesFile = preload("res://preferences_file.gd")
-const TYPES := {"mallet": Mallet, "drum": Drum}
-const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad"}
+const TYPES := {"mallet": Mallet, "drum": Drum, "piano": Piano}
+const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad", "piano": "Upright piano"}
 const MAX_INSTRUMENTS := 16
 
 var objects: Array[Node3D] = []
@@ -105,11 +106,12 @@ func settings_snapshot() -> Array:
 			"rotation": [receiver.global_rotation.x, receiver.global_rotation.y, receiver.global_rotation.z],
 			"emergence": receiver.emergence.settings_snapshot(),
 		}
-		if receiver.instrument_type == "mallet":
-			data.sound = receiver.sound_bank
+		if receiver.instrument_type in ["mallet", "piano"]:
 			data.note_labels = receiver.note_labels_visible
 			data.manual_note = receiver.manual_note
-		else:
+			if receiver.instrument_type == "mallet":
+				data.sound = receiver.sound_bank
+		elif receiver.instrument_type == "drum":
 			data.size = [receiver.pad_bounds.size.x, receiver.pad_bounds.size.y, receiver.pad_bounds.size.z]
 			data.offset = [receiver.pad_bounds.position.x, receiver.pad_bounds.position.y, receiver.pad_bounds.position.z]
 		result.append(data)
@@ -146,12 +148,14 @@ static func validate_settings(data: Variant) -> String:
 			var value: Variant = item.get(key, PreferencesFile.DEFAULTS[key])
 			if not _number(value, bounds[0], bounds[1]) or not is_equal_approx(float(value), snappedf(float(value), float(bounds[2]))):
 				return "Invalid instrument " + key
-		if item.type == "mallet":
-			if not _number(item.get("sound"), 0, Mallet.MalletSamples.BANK_NAMES.size() - 1) or float(item.sound) != floorf(float(item.sound)) or not item.get("note_labels") is bool:
-				return "Invalid mallet instrument sound or labels."
+		if item.type in ["mallet", "piano"]:
+			if not item.get("note_labels") is bool:
+				return "Invalid instrument note labels."
+			if item.type == "mallet" and (not _number(item.get("sound"), 0, Mallet.MalletSamples.BANK_NAMES.size() - 1) or float(item.sound) != floorf(float(item.sound))):
+				return "Invalid mallet instrument sound."
 			if not _number(item.get("manual_note"), Mallet.FIRST_NOTE, Mallet.LAST_NOTE) or float(item.manual_note) != floorf(float(item.manual_note)):
-				return "Invalid manual mallet note."
-		elif not _vector(item.get("size"), 0.1, 80.0) or not _vector(item.get("offset"), -1000000.0, 1000000.0):
+				return "Invalid manual instrument note."
+		elif item.type == "drum" and (not _vector(item.get("size"), 0.1, 80.0) or not _vector(item.get("offset"), -1000000.0, 1000000.0)):
 			return "Invalid drum dimensions."
 	return ""
 
@@ -179,12 +183,19 @@ func apply_settings(data: Array) -> String:
 	var error := validate_settings(data)
 	if not error.is_empty():
 		return error
+	var checked := {}
 	for item in data:
-		if item.type == "mallet" and item.enabled:
+		if not item.enabled or checked.has(item.type):
+			continue
+		if item.type == "mallet":
 			error = Mallet.MalletSamples.new().load_library()
 			if not error.is_empty():
 				return error
-			break
+		elif item.type == "piano":
+			error = Piano.Samples.new().load_library()
+			if not error.is_empty():
+				return error
+		checked[item.type] = true
 	var keep: Dictionary = {}
 	for item in data:
 		keep[item.id] = true
@@ -206,11 +217,12 @@ func apply_settings(data: Array) -> String:
 		receiver.quiet_tail_override = item.get("quiet_tail_override", false)
 		receiver.quiet_threshold_db = item.get("quiet_threshold_db", PreferencesFile.DEFAULTS.quiet_threshold_db)
 		receiver.quiet_hold_seconds = item.get("quiet_hold_seconds", PreferencesFile.DEFAULTS.quiet_hold_seconds)
-		if item.type == "mallet":
-			receiver.sound_bank = int(item.sound)
+		if item.type in ["mallet", "piano"]:
 			receiver.set_note_labels_visible(item.note_labels)
 			receiver.manual_note = int(item.manual_note)
-		else:
+			if item.type == "mallet":
+				receiver.sound_bank = int(item.sound)
+		elif item.type == "drum":
 			receiver.pad_bounds = AABB(Vector3(item.offset[0], item.offset[1], item.offset[2]), Vector3(item.size[0], item.size[1], item.size[2]))
 			if receiver.body != null:
 				receiver._rebuild()
