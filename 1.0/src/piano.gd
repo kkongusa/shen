@@ -107,16 +107,18 @@ func _build() -> void:
 	gold.albedo_color = Color(0.56, 0.38, 0.12)
 	gold.metallic = 0.8
 	gold.roughness = 0.3
-	_box(self, Vector3(15.2, 0.35, 6.5), Vector3(0, 0.175, 0), cabinet)
+	_box(self, Vector3(15.2, 0.35, 2.95), Vector3(0, 0.175, -1.775), cabinet)
 	_box(self, Vector3(15.2, 0.3, 4.25), Vector3(0, 12.95, -1.125), cabinet)
 	_side_panel(-7.45, cabinet)
 	_side_panel(7.45, cabinet)
 	_box(self, Vector3(14.6, 12.4, 0.3), Vector3(0, 6.55, -3.1), cabinet)
-	_box(self, Vector3(14.6, 6.35, 0.3), Vector3(0, 3.525, 3.1), cabinet)
-	_box(self, Vector3(14.6, 0.18, 2.4), Vector3(0, 6.96, 1.9), cabinet)
+	var lower_panel := _box(self, Vector3(14.6, 6.35, 0.3), Vector3(0, 3.525, -0.45), cabinet)
+	lower_panel.name = "CabinetLowerPanel"
+	_box(self, Vector3(14.6, 0.18, 3.4), Vector3(0, 6.96, 1.4), cabinet)
 	_box(self, Vector3(14.2, 0.18, 0.15), Vector3(0, 12.0, 0.75), gold)
-	for x in [-0.38, 0.0, 0.38]:
-		_box(self, Vector3(0.18, 0.08, 0.8), Vector3(x, 0.4, 3.25), gold)
+	for index in 3:
+		var pedal := _box(self, Vector3(0.18, 0.08, 1.4), Vector3((index - 1) * 0.38, 0.4, 0.3), gold)
+		pedal.name = "Pedal%d" % index
 	var white_index := 0
 	for index in NOTE_COUNT:
 		var note := FIRST_NOTE + index

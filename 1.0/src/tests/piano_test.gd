@@ -75,6 +75,17 @@ func _run() -> void:
 			elif is_equal_approx(center.y, 6.85) and normal.y > 0.99:
 				outside_faces.keybed_top = true
 		check(not outside_faces.values().has(false), name + " has outward-facing sides and visible edges: " + str(outside_faces))
+	for x in [-2.0, 0.0, 2.0]:
+		for height in [0.8, 3.0, 6.4]:
+			for child in piano.get_children():
+				if child is MeshInstance3D:
+					check(not mesh_intersects_segment(child, Vector3(x, height, 3.3), Vector3(x, height, 0.3)), "the recessed cabinet leaves leg and foot room")
+	var lower_panel: MeshInstance3D = piano.get_node("CabinetLowerPanel")
+	var panel_front: float = lower_panel.position.z + lower_panel.mesh.get_aabb().end.z
+	for index in 3:
+		var pedal: MeshInstance3D = piano.get_node("Pedal%d" % index)
+		var bounds := pedal.mesh.get_aabb()
+		check(pedal.position.z + bounds.position.z <= panel_front and pedal.position.z + bounds.end.z > panel_front + 0.75, "pedal %d projects from the recessed cabinet" % index)
 	var controls = scene.xylophone_controls
 	controls.select_instance(piano.instrument_id)
 	check(not controls.notes.disabled and not controls.chord_button.disabled and controls.sound.disabled, "piano note and chord controls are enabled without mallet sound selection")
