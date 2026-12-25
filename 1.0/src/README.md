@@ -1219,6 +1219,31 @@ Controls:
   readable. Increase the rate for a busier sparkle, reduce it for quieter
   blinking, or choose **0** for steady lights. Drones always stay steadily lit.
   Like other panel edits, apply the configuration to use the new value.
+- **Cloud MIDI on arrival** optionally links one existing cloud's MIDI transport.
+  First configure that cloud and its MIDI/reference instrument under **Clouds...**,
+  then select the cloud here. **Start cloud MIDI within (m)** is the distance from
+  the swarm's member centroid to the **word center**, not the distance to the
+  cloud object. The default is **20 m** (range 1–1000 m). Apply the configuration
+  before starting. During the outbound launch, the first entry into this radius
+  starts the selected cloud once; a home already inside the radius triggers
+  immediately. **Already airborne** triggers immediately regardless of distance.
+  If the actual moving centroid never enters the radius by the end of launch,
+  the cue reports that it was missed; increase the distance if necessary.
+
+The cue starts the cloud's existing MIDI/hail transport, not direct MIDI audio.
+Hail flight time, the file's leading silence and the cloud's custom silence
+settings can delay the first audible note. Start/restart arms one cue for the
+new show; phrase loops do not retrigger it. Hold/resume preserves an armed cue,
+while preview scrubbing, Hide, Disperse or Return home cancel it. Once MIDI
+starts, its transport is independent: holding or returning the swarm does not
+pause or stop the music. A successful cloud start stops main WAV playback, as
+when playing that cloud manually, but leaves other cloud transports alone.
+Missing clouds, unplayable MIDI or an already-playing cloud report an error and
+leave the swarm running; the cue does not retry or restart that cloud.
+Scene and swarm defaults save the cloud's stable identity and distance; save the
+cloud setup too. Missing saved clouds remain visibly marked in the selector.
+Takes capture the resulting hail, impacts and mixed audio; seeking or rendering
+a take never re-triggers the live cloud MIDI.
 
 Launches and returns follow a shared curved, leader-style route. Members leave
 and arrive at slightly different times, gather into a loose traveling cluster,

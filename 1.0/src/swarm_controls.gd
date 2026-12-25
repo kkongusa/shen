@@ -10,6 +10,7 @@ const LABELS := {
 	"launch": "Minimum launch time (s)", "formation": "Minimum formation/disperse (s)",
 	"hold": "Word hold time (s)", "wander": "Wandering interval (s)",
 	"return": "Minimum return time (s)", "loops": "Sequence repeats (0 = forever)", "seed": "Variation seed",
+	"midi_trigger_distance": "Start cloud MIDI within (m)",
 }
 
 @onready var app = get_node("../../../../..")
@@ -21,6 +22,7 @@ var colors: Array[ColorPickerButton] = []
 var actions: Dictionary = {}
 var profile: OptionButton
 var start_mode: OptionButton
+var midi_cloud: OptionButton
 var words: TextEdit
 var progress: HSlider
 var message: Label
@@ -76,6 +78,9 @@ func _ready() -> void:
 	start_mode.add_item("Leave home")
 	start_mode.add_item("Already airborne")
 	_row(layout, "Starting arrangement").add_child(start_mode)
+	midi_cloud = OptionButton.new()
+	midi_cloud.custom_minimum_size.x = 280
+	_row(layout, "Cloud MIDI on arrival").add_child(midi_cloud)
 	words = TextEdit.new()
 	words.custom_minimum_size = Vector2(550, 95)
 	layout.add_child(words)
@@ -120,6 +125,37 @@ func _ready() -> void:
 	message.custom_minimum_size.x = 580
 	layout.add_child(message)
 	pressed.connect(func(): _load(); MenuWindow.open(dialog))
+	app.get_node("Clouds").changed.connect(func():
+		if dialog.visible:
+			_cloud_choices(_selected_cloud())
+	)
+	swarm.midi_cue_status.connect(func(text): message.text = text)
+
+
+func _selected_cloud() -> String:
+	return str(midi_cloud.get_selected_metadata()) if midi_cloud.selected >= 0 else ""
+
+
+func _cloud_choices(selected: String) -> void:
+	midi_cloud.clear()
+	midi_cloud.add_item("None (independent playback)")
+	midi_cloud.set_item_metadata(0, "")
+	var clouds = app.get_node("Clouds")
+	var found := selected.is_empty()
+	for index in clouds.configurations.size():
+		var id: String = clouds.configurations[index].id
+		var path: String = clouds.emitters[index].selected_path
+		midi_cloud.add_item("Cloud %d — %s" % [index + 1, path.get_file() if not path.is_empty() else "no MIDI selected"])
+		var item := midi_cloud.item_count - 1
+		midi_cloud.set_item_metadata(item, id)
+		if id == selected:
+			midi_cloud.select(item)
+			found = true
+	if not found:
+		midi_cloud.add_item("Missing cloud: " + selected)
+		var item := midi_cloud.item_count - 1
+		midi_cloud.set_item_metadata(item, selected)
+		midi_cloud.select(item)
 
 
 func _row(parent: Node, title: String) -> HBoxContainer:
@@ -144,6 +180,7 @@ func _load() -> void:
 			vectors[key][axis].value = swarm.state[key][axis]
 	profile.select(Swarm.Profiles.PROFILES.keys().find(swarm.state.profile))
 	start_mode.select(0 if swarm.state.start == "home" else 1)
+	_cloud_choices(swarm.state.midi_cloud_id)
 	words.text = "\n".join(swarm.state.words)
 	for index in 2:
 		var values: Array = swarm.state["color" if index == 0 else "color2"]
@@ -170,6 +207,7 @@ func _refresh() -> void:
 		picker.disabled = locked
 	profile.disabled = locked
 	start_mode.disabled = locked
+	midi_cloud.disabled = locked
 	words.editable = not locked
 	progress.editable = not locked
 	var phase: Dictionary = swarm.phase_at(swarm.state.elapsed)
@@ -203,6 +241,7 @@ func _action(action: String) -> void:
 		data.words = phrases
 		data.profile = Swarm.Profiles.PROFILES.keys()[profile.selected]
 		data.start = "home" if start_mode.selected == 0 else "airborne"
+		data.midi_cloud_id = _selected_cloud()
 		for index in 2:
 			var tint := colors[index].color
 			data["color" if index == 0 else "color2"] = [tint.r, tint.g, tint.b]

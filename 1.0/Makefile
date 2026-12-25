@@ -33,3 +33,4 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/bonfire_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/torches_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/swarm_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/swarm_midi_test.gd

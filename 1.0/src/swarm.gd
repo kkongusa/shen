@@ -1,6 +1,7 @@
 extends Node3D
 
 signal changed
+signal midi_cue_status(message: String)
 
 const Lettering = preload("res://swarm_font.gd")
 const Profiles = preload("res://swarm_profiles.gd")
@@ -14,6 +15,7 @@ const DEFAULTS := {
 	"seed": 7341, "speed": 15.0, "launch": 4.0, "formation": 5.0,
 	"hold": 5.0, "wander": 5.0, "return": 5.0, "loops": 1, "start": "home",
 	"mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "motion_version": 2, "blink_version": 2,
+	"midi_cloud_id": "", "midi_trigger_distance": 20.0,
 }
 const RANGES := {
 	"count": [32.0, 1000.0], "width": [2.0, 500.0], "height": [2.0, 200.0],
@@ -22,6 +24,7 @@ const RANGES := {
 	"seed": [0.0, 999999.0], "speed": [1.0, 100.0], "launch": [0.25, 120.0],
 	"formation": [0.25, 120.0], "hold": [0.25, 120.0], "wander": [0.25, 120.0],
 	"return": [0.25, 120.0], "loops": [0.0, 100.0], "elapsed": [0.0, 1000000000.0],
+	"midi_trigger_distance": [1.0, 1000.0],
 }
 const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor"]
 const APPEARANCE := ["profile", "color", "color2", "brightness", "size", "blink_rate", "blink_version"]
@@ -49,6 +52,9 @@ var rendered_seed := -1
 var paused := false
 var replaying := false
 var last_usec := 0
+var midi_armed := false
+var midi_checked_time := 0.0
+var midi_pending_completion := false
 
 
 func _ready() -> void:
@@ -70,9 +76,12 @@ static func validate(data: Variant) -> String:
 		if not _number(version, 1.0, 2.0) or float(version) != floorf(float(version)):
 			return "Unsupported swarm " + key
 	for key in RANGES:
-		var value: Variant = data.get(key, DEFAULTS.blink_rate if key == "blink_rate" else null)
+		var value: Variant = data.get(key, DEFAULTS[key] if key in ["blink_rate", "midi_trigger_distance"] else null)
 		if not _number(value, RANGES[key][0], RANGES[key][1]):
 			return "Invalid swarm " + key
+	var cloud_id: Variant = data.get("midi_cloud_id", "")
+	if not cloud_id is String or cloud_id.length() > 64 or "\n" in cloud_id or "\r" in cloud_id:
+		return "Invalid swarm MIDI cloud identity."
 	for key in ["count", "seed", "loops"]:
 		if float(data[key]) != floorf(float(data[key])):
 			return "Swarm %s must be an integer." % key
@@ -143,6 +152,8 @@ func set_parameter(key: String, value: Variant) -> String:
 	state = candidate
 	if not state.enabled:
 		state.running = false
+		midi_armed = false
+		midi_pending_completion = false
 	render_frame()
 	changed.emit()
 	return ""
@@ -157,6 +168,9 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 	state.motion_version = int(data.get("motion_version", 1 if replay else 2))
 	state.blink_version = int(data.get("blink_version", 1 if replay else 2))
 	state.blink_rate = data.get("blink_rate", DEFAULTS.blink_rate)
+	state.midi_cloud_id = data.get("midi_cloud_id", "")
+	state.midi_trigger_distance = data.get("midi_trigger_distance", DEFAULTS.midi_trigger_distance)
+	midi_armed = false
 	replaying = replay
 	if not replay:
 		state.running = false
@@ -169,7 +183,7 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 func _configuration() -> Dictionary:
 	var result := {}
 	for key in DEFAULTS:
-		if key not in TRANSPORT and key not in APPEARANCE:
+		if key not in TRANSPORT and key not in APPEARANCE and key not in ["midi_cloud_id", "midi_trigger_distance"]:
 			result[key] = state[key]
 	return result
 
@@ -421,11 +435,16 @@ func command(action: String) -> String:
 	_prepare()
 	if action == "start":
 		state.merge({"mode": "show", "elapsed": 0.0, "anchor": [], "enabled": true, "running": true}, true)
+		midi_armed = not state.midi_cloud_id.is_empty()
+		midi_checked_time = 0.0
+		midi_pending_completion = false
 	elif action in ["resume", "pause"]:
 		state.running = action == "resume"
 		if action == "resume":
 			state.enabled = true
 	else:
+		midi_armed = false
+		midi_pending_completion = false
 		var points := positions_at(state.elapsed)
 		state.anchor = []
 		for point in points:
@@ -447,6 +466,8 @@ func preview(time: float) -> String:
 	if not _number(time, 0.0, preview_span()):
 		return "Choose a swarm preview time within the show."
 	state.merge({"enabled": true, "mode": "show", "elapsed": time, "running": false, "anchor": []}, true)
+	midi_armed = false
+	midi_pending_completion = false
 	last_usec = Time.get_ticks_usec()
 	render_frame()
 	changed.emit()
@@ -458,6 +479,7 @@ func _advance() -> void:
 	if state.enabled and state.running and not paused and not replaying:
 		state.elapsed = minf(1000000000.0, float(state.elapsed) + float(now - last_usec) / 1000000.0)
 		if phase_at(state.elapsed).kind == "complete":
+			midi_pending_completion = midi_armed
 			state.running = false
 	last_usec = now
 
@@ -465,9 +487,64 @@ func _advance() -> void:
 func _process(_delta: float) -> void:
 	if paused or replaying:
 		return
+	var cue_running: bool = midi_armed and state.enabled and (state.running or midi_pending_completion) and state.mode == "show"
 	_advance()
+	if cue_running:
+		_check_midi_cue()
 	if state.enabled:
 		render_frame()
+
+
+func _cue_message(text: String) -> void:
+	get_parent().status.text = "Swarm MIDI: " + text
+	midi_cue_status.emit(text)
+
+
+func _start_cloud_midi() -> void:
+	midi_armed = false
+	midi_pending_completion = false
+	var app := get_parent()
+	var clouds = app.get_node("Clouds")
+	for index in clouds.configurations.size():
+		if clouds.configurations[index].id == state.midi_cloud_id:
+			var error: String = clouds.emitters[index].play()
+			if not error.is_empty():
+				_cue_message(error)
+			else:
+				app._stop_music()
+				_cue_message("Started MIDI for cloud %d." % (index + 1))
+			return
+	_cue_message("The selected cloud no longer exists. Choose another cloud and apply the configuration.")
+
+
+func _check_midi_cue() -> void:
+	if state.start == "airborne":
+		_start_cloud_midi()
+		return
+	_prepare()
+	var end := minf(float(state.elapsed), float(launch_stage.duration))
+	var start := minf(midi_checked_time, end)
+	var destination := _vector("center")
+	var radius := float(state.midi_trigger_distance)
+	var previous := _centroid(positions_at(start))
+	if previous.distance_to(destination) <= radius:
+		_start_cloud_midi()
+		return
+	# Subdivide delayed frames so a fast swarm cannot skip a narrow trigger region.
+	var steps := mini(512, maxi(1, ceili((end - start) / 0.1)))
+	for step in range(1, steps + 1):
+		var time := lerpf(start, end, float(step) / float(steps))
+		var current := _centroid(positions_at(time))
+		var nearest := Geometry3D.get_closest_point_to_segment(destination, previous, current)
+		if nearest.distance_to(destination) <= radius:
+			_start_cloud_midi()
+			return
+		previous = current
+	midi_checked_time = end
+	if float(state.elapsed) >= float(launch_stage.duration):
+		midi_armed = false
+		midi_pending_completion = false
+		_cue_message("The swarm did not reach the MIDI start distance during its launch.")
 
 
 func set_paused(value: bool) -> void:
