@@ -292,6 +292,7 @@ func install_default_buttons() -> void:
 		"island_assets": app.island_controls.asset_gallery,
 		"bonfire": app.bonfire_controls.dialog,
 		"swarm": app.swarm_controls.dialog,
+		"torches": app.torch_controls.dialog,
 	}
 	for scope in windows:
 		var window: AcceptDialog = windows[scope]

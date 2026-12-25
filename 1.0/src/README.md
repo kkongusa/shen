@@ -170,7 +170,7 @@ Use **Save as default** in these locations:
   camera position, viewing direction, FOV and movement speed; applied island
   terrain, population and materials; weather preset and transition progress;
   sun heading, elevation, size and glow; Moon position, phase, motion progress
-  and appearance; bonfire placement, appearance, lighting and audio; swarm
+  and appearance; bonfire and tiki-torch placement, appearance, lighting and audio; swarm
   choreography, profile and playhead; ocean,
   mood, instruments, clouds, ripples, music selection,
   wave response, audio volumes, flight settings and recording configuration.
@@ -195,6 +195,7 @@ Use **Save as default** in these locations:
   MIDI and spatial launch maps belong to clouds, independently of receivers.
 - **Offline recording options:** recording mode, resolution and frame rate.
 - **Bonfire:** the single fire's placement, appearance, lighting and audio.
+- **Torches:** all tiki-torch instances, placements, flames, lights and audio.
 - **Swarm:** the applied show configuration and playhead. Transport restarts
   held; use Resume or Start explicitly.
 
@@ -1322,6 +1323,62 @@ license with the bonfire textures. See the shared
 [CC0 license](../../assets/shen/huts/textures/wood/LICENSE-CC0.txt).
 Geometry, effects and crackle are generated in source; no new asset download is
 required.
+
+### Tiki torches
+
+Open **Torches...** to add up to **16 independent torches**, initially none.
+Each has a textured bamboo-style pole, bound fuel basket, animated flame, warm
+flickering point light, sparse embers and smoke, and optional spatial crackle.
+The existing single beach bonfire remains separate and unchanged.
+
+- **Add on land...:** close the panel, then left-click visible, dry, fairly level
+  island terrain. The base snaps to the actual ground.
+- **Add on water...:** left-click the water within 1.5 km. The base snaps to the
+  mean water level, including when the island is hidden. Dry island ground is
+  rejected in water mode. Aim downward rather than at the horizon.
+- **Esc** cancels placement; right-mouse camera flight still works.
+- Choose a torch in the list to adjust it. **Duplicate and place...** copies its
+  appearance but gives the copy a new identity and independent variation seed.
+  Choose **Placement surface**, then **Move selected...** or **Snap to surface**
+  to relocate/resnap it; changing the surface choice alone does not move it.
+- **Surface to flame** sets the basket height above the base. **Pole below base**
+  extends the pole into soil or underwater; it does not search for the seabed.
+  Water-mounted torches are fixed upright pilings, not floating/bobbing objects.
+  They do not follow individual waves or automatically resnap if sea level changes.
+  Increase height for rough seas. Manual **Base X/Y/Z** remains available.
+- Flame height, brightness, range, flicker, color, embers, smoke, wind response,
+  shadows and sound are independent per torch. **Torch enabled** hides one
+  without deleting it; **Remove** deletes only the selected instance.
+
+For a nighttime xylophone arrangement, start with **six water-mounted torches**,
+three along each long side, outside the playing bars and falling-hail paths.
+Use approximately **2.2 m** surface-to-flame height, **2.5** brightness and
+**9 m** light range (the defaults), then tune spacing/range for your instrument.
+No torches are automatically added or attached to the instrument; moving the
+instrument does not move its surrounding torches.
+
+Every newly created or duplicated torch receives a distinct, saved seed, also
+avoiding the current bonfire seed. Torch seeds vary flicker frequencies and
+phases as well as particle patterns and animation offsets; torches do not pulse
+in unison with each other or the bonfire. Imported torch arrays reject duplicate
+seeds. Animation uses explicit clocks rather than frame-dependent random calls,
+so saved performance seeks and offline renders reproduce the same variation.
+
+Lights illuminate the xylophone, opaque scenery and ocean wave highlights.
+As with the bonfire, this is not recognizable flame-image reflection, indirect
+illumination, combustion simulation or buoyancy. There is no collision or
+obstacle avoidance; poles do not block falling hail.
+Shadows and sound default **off**. Keep light ranges modest and enable shadows
+selectively: many overlapping local lights, flames and smoke increase GPU cost.
+
+The panel's **Save as default** retains the entire torch collection; the main
+**Save as default** includes it in the full startup scene. Scene JSON stores all
+instances and seeds. Older compatible scenes without torches load with none.
+Performance takes capture additions, removals and edits with per-instance
+clocks. Preview pause freezes the visual effects; editing is unavailable during
+pause or offline replay/rendering. Optional crackle follows the bonfire's audio
+recording behavior. The bamboo appearance reuses the bonfire's **ambientCG
+Wood066 (CC0)** texture; basket geometry and bamboo joints are procedural.
 
 ### Procedural island
 

@@ -1,4 +1,4 @@
-[gd_scene load_steps=32 format=3]
+[gd_scene load_steps=34 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -31,6 +31,8 @@
 [ext_resource type="Script" path="res://bonfire_controls.gd" id="29"]
 [ext_resource type="Script" path="res://swarm.gd" id="30"]
 [ext_resource type="Script" path="res://swarm_controls.gd" id="31"]
+[ext_resource type="Script" path="res://torches.gd" id="32"]
+[ext_resource type="Script" path="res://torch_controls.gd" id="33"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -76,6 +78,9 @@ script = ExtResource("27")
 [node name="Bonfire" type="Node3D" parent="."]
 visible = false
 script = ExtResource("28")
+
+[node name="Torches" type="Node3D" parent="."]
+script = ExtResource("32")
 
 [node name="AutoFlight" type="Node" parent="."]
 script = ExtResource("10")
@@ -188,6 +193,11 @@ script = ExtResource("29")
 layout_mode = 2
 text = "Swarm..."
 script = ExtResource("31")
+
+[node name="Torches" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
+layout_mode = 2
+text = "Torches..."
+script = ExtResource("33")
 
 [node name="Layout" type="VBoxContainer" parent="Controls/Panel/Layout/SettingsButtons/Ripples/Options"]
 offset_left = 8.0

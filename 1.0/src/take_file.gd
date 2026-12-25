@@ -137,6 +137,7 @@ func apply_at(time: float, scene: Node) -> String:
 		scene.weather.restore_settings(entry.state, true, maxf(0.0, time - float(entry.time)))
 	scene.bonfire.render_frame()
 	scene.swarm.render_frame()
+	scene.torches.render_frame()
 	return ""
 
 

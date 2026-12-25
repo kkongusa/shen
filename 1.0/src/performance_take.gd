@@ -5,6 +5,7 @@ const Hail = preload("res://hail_system.gd")
 const Settings = preload("res://settings_file.gd")
 const Bonfire = preload("res://bonfire.gd")
 const Swarm = preload("res://swarm.gd")
+const Torches = preload("res://torches.gd")
 
 var frames: Array = []
 var last_instruments: Array = []
@@ -23,6 +24,9 @@ var bonfire_time := 0.0
 var last_swarm: Dictionary = {}
 var swarm_anchor: Dictionary = {}
 var swarm_time := 0.0
+var last_torches: Array = []
+var torches_anchor: Array = []
+var torches_time := 0.0
 
 
 func capture(time: float, scene: Node) -> void:
@@ -35,6 +39,13 @@ func capture(time: float, scene: Node) -> void:
 	if frames.is_empty() or configuration != last_bonfire:
 		frame.bonfire = fire
 		last_bonfire = configuration
+	var torches: Array = scene.torches.settings_snapshot()
+	var torch_configuration := torches.duplicate(true)
+	for torch in torch_configuration:
+		torch.erase("clock")
+	if frames.is_empty() or torch_configuration != last_torches:
+		frame.torches = torches
+		last_torches = torch_configuration
 	var swarm: Dictionary = scene.swarm.settings_snapshot()
 	var swarm_configuration := swarm.duplicate(true)
 	swarm_configuration.erase("elapsed")
@@ -88,6 +99,12 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 			if not data[0].has("swarm"):
 				return "Missing initial swarm performance state."
 			var error := Swarm.validate(frame.swarm)
+			if not error.is_empty():
+				return error
+		if frame.has("torches"):
+			if not data[0].has("torches"):
+				return "Missing initial torch performance state."
+			var error := Torches.validate(frame.torches)
 			if not error.is_empty():
 				return error
 		if frame.has("instruments"):
@@ -197,6 +214,12 @@ func apply_at(time: float, scene: Node) -> String:
 				return error
 			swarm_anchor = frame.swarm
 			swarm_time = frame.time
+		if frame.has("torches"):
+			var error: String = scene.torches.apply_settings(frame.torches, true)
+			if not error.is_empty():
+				return error
+			torches_anchor = frame.torches
+			torches_time = frame.time
 		if frame.has("instruments"):
 			var error: String = scene.get_node("Instruments").apply_settings(frame.instruments)
 			if not error.is_empty():
@@ -210,6 +233,9 @@ func apply_at(time: float, scene: Node) -> String:
 		scene.bonfire.state.clock = minf(1000000000.0, float(bonfire_anchor.clock) + maxf(0.0, time - bonfire_time))
 	if not swarm_anchor.is_empty():
 		scene.swarm.state.elapsed = minf(1000000000.0, float(swarm_anchor.elapsed) + (maxf(0.0, time - swarm_time) if swarm_anchor.running else 0.0))
+	for item in torches_anchor:
+		var torch = scene.torches.get_torch(item.id)
+		torch.state.clock = minf(1000000000.0, float(item.clock) + (maxf(0.0, time - torches_time) if item.enabled else 0.0))
 	var a: Dictionary = frames[target]
 	var b: Dictionary = frames[mini(target + 1, frames.size() - 1)]
 	var weight := 0.0 if a == b else clampf((time - float(a.time)) / (float(b.time) - float(a.time)), 0.0, 1.0)

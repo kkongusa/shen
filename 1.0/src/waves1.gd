@@ -43,6 +43,8 @@ enum Mode { MIDI, AUDIO }
 @onready var weather = $Weather
 @onready var bonfire = $Bonfire
 @onready var bonfire_controls = $Controls/Panel/Layout/SettingsButtons/Bonfire
+@onready var torches = $Torches
+@onready var torch_controls = $Controls/Panel/Layout/SettingsButtons/Torches
 @onready var swarm = $Swarm
 @onready var swarm_controls = $Controls/Panel/Layout/SettingsButtons/Swarm
 var xylophone: Node3D:
@@ -287,6 +289,7 @@ func _toggle_preview_pause() -> void:
 	$Hail.set_paused(preview_paused)
 	weather.set_paused(preview_paused)
 	bonfire.set_paused(preview_paused)
+	torches.set_paused(preview_paused)
 	swarm.set_paused(preview_paused)
 	_update_recording_controls()
 

@@ -133,7 +133,7 @@ func _run() -> void:
 	root.add_child(scene)
 	await process_frame
 	var settings = scene.general_settings
-	check(settings.default_buttons.size() == 12, "key menus each offer a Save as default button")
+	check(settings.default_buttons.size() == 13, "key menus each offer a Save as default button")
 
 	scene.flight_controls.duration.value = 91
 	scene.flight_controls.speed.value = 1.25

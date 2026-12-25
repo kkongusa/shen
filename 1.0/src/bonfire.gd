@@ -32,13 +32,18 @@ func _ready() -> void:
 
 
 func _build() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 49231
+	_build_body(rng)
+	_build_effects(rng)
+
+
+func _build_body(rng: RandomNumberGenerator) -> void:
 	wood = ShaderMaterial.new()
 	wood.shader = load("res://bonfire_wood.gdshader")
 	wood.set_shader_parameter("wood_color", load("res://bonfire/wood/Wood066_1K-JPG_Color.jpg"))
 	wood.set_shader_parameter("wood_normal", load("res://bonfire/wood/Wood066_1K-JPG_NormalGL.jpg"))
 	wood.set_shader_parameter("wood_roughness", load("res://bonfire/wood/Wood066_1K-JPG_Roughness.jpg"))
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 49231
 	for index in 7:
 		var log := MeshInstance3D.new()
 		log.name = "Log%d" % index
@@ -54,6 +59,9 @@ func _build() -> void:
 		var angle := float(index % 3) * TAU / 3.0 + float(index / 3) * 0.35
 		log.position = Vector3(cos(angle) * 0.22, 0.18 + float(index / 3) * 0.16, sin(angle) * 0.22)
 		log.rotation = Vector3(PI / 2.0 + rng.randf_range(-0.15, 0.15), angle, 0.0)
+
+
+func _build_effects(rng: RandomNumberGenerator) -> void:
 	for kind in 3:
 		var particles := MultiMeshInstance3D.new()
 		particles.name = ["Flames", "Embers", "Smoke"][kind]
@@ -87,6 +95,31 @@ func _build() -> void:
 	add_child(audio)
 
 
+func _app() -> Node:
+	return get_parent()
+
+
+func _render_body(pulse: float, tint: Color) -> void:
+	wood.set_shader_parameter("pulse", pulse)
+	wood.set_shader_parameter("fire_color", tint)
+
+
+func _light_height() -> float:
+	return 0.6 + float(state.height) * 0.25
+
+
+func _effect_scale() -> float:
+	return 1.0
+
+
+func _effect_origin() -> Vector3:
+	return Vector3.ZERO
+
+
+func _effect_clock() -> float:
+	return state.clock
+
+
 static func validate(data: Variant) -> String:
 	if not data is Dictionary:
 		return "Invalid bonfire settings."
@@ -111,7 +144,7 @@ static func validate(data: Variant) -> String:
 
 
 func _guard() -> String:
-	var app := get_parent()
+	var app := _app()
 	if replaying or app.get_node("OfflineExport").active:
 		return "Bonfire editing is unavailable during offline replay or rendering."
 	if app.preview_paused:
@@ -190,27 +223,29 @@ func render_frame() -> void:
 		_build()
 	var tint := Color(state.color[0], state.color[1], state.color[2])
 	var pulse := flicker_at(state.clock)
-	light.position.y = 0.6 + float(state.height) * 0.25
+	light.position.y = _light_height()
 	light.light_color = tint
 	light.light_energy = float(state.brightness) * pulse
 	light.omni_range = state.range
 	light.shadow_enabled = state.shadows
-	wood.set_shader_parameter("pulse", pulse)
-	wood.set_shader_parameter("fire_color", tint)
-	var weather = get_node("../Weather")
+	_render_body(pulse, tint)
+	var weather = _app().get_node("Weather")
 	var wind: Array = weather.current_look().wind if weather.enabled else [0.3, 0.1]
 	for kind in effects.size():
 		var effect := effects[kind]
+		effect.position = _effect_origin()
+		effect.scale = Vector3.ONE * _effect_scale()
 		effect.visible = state.enabled and (kind == 0 or float(state[["height", "embers", "smoke"][kind]]) > 0.0)
 		var material: ShaderMaterial = effect.material_override
-		material.set_shader_parameter("clock", state.clock)
+		material.set_shader_parameter("clock", _effect_clock())
 		material.set_shader_parameter("seed", float(state.seed))
-		material.set_shader_parameter("fire_height", state.height)
+		material.set_shader_parameter("fire_height", float(state.height) / _effect_scale())
 		material.set_shader_parameter("fire_color", tint)
 		material.set_shader_parameter("pulse", pulse)
 		material.set_shader_parameter("amount", 1.0 if kind == 0 else state[["height", "embers", "smoke"][kind]])
 		material.set_shader_parameter("wind", Vector2(wind[0], wind[1]) * float(state.wind))
 	audio.volume_db = linear_to_db(maxf(float(state.volume), 0.00001))
+	audio.position.y = _effect_origin().y
 	if state.enabled and state.sound and not replaying:
 		if audio.stream == null:
 			audio.stream = _crackle()
@@ -251,11 +286,16 @@ func place_ray(origin: Vector3, direction: Vector3) -> String:
 	var error := _guard()
 	if not error.is_empty():
 		return error
+	var hit := ground_hit(_app(), origin, direction)
+	return hit.error if hit.has("error") else place_at(hit.position)
+
+
+static func ground_hit(app: Node, origin: Vector3, direction: Vector3) -> Dictionary:
 	if not origin.is_finite() or not direction.is_finite() or direction.length_squared() < 0.00000001:
-		return "Choose a finite, nonzero placement ray."
-	var island = get_node("../Island")
+		return {"error": "Choose a finite, nonzero placement ray."}
+	var island = app.get_node("Island")
 	if not island.is_visible_in_tree():
-		return "Show the island before placing a bonfire."
+		return {"error": "Show the island before placing on land."}
 	var start: Vector3 = island.to_local(origin)
 	var ray: Vector3 = island.global_basis.inverse() * direction.normalized()
 	var previous := INF
@@ -274,9 +314,9 @@ func place_ray(origin: Vector3, direction: Vector3) -> String:
 					low = middle
 				else:
 					high = middle
-			return place_at(island.to_global(start + ray * high))
+			return {"position": island.to_global(start + ray * high)}
 		previous = difference
-	return "No island ground found. Aim at the beach within 1.5 km."
+	return {"error": "No island ground found. Aim at the beach within 1.5 km."}
 
 
 func place_at(location: Vector3) -> String:
@@ -285,18 +325,28 @@ func place_at(location: Vector3) -> String:
 		return error
 	if not location.is_finite():
 		return "Choose finite ground coordinates."
-	var island = get_node("../Island")
-	var local: Vector3 = island.to_local(location)
-	var ground: Vector2 = island.ground_at(Vector2(local.x, local.z))
-	if not island.is_visible_in_tree() or not is_finite(ground.x):
-		return "Choose ground on the visible island."
-	local.y = ground.x
-	var world: Vector3 = island.to_global(local)
-	if world.y <= get_node("../Ocean/Water").global_position.y + 0.02 or ground.y > 0.55:
-		return "Choose dry, fairly level ground above the waterline."
+	var hit := ground_position(_app(), location)
+	if hit.has("error"):
+		return hit.error
+	var world: Vector3 = hit.position
 	_advance()
-	state.position = [world.x, world.y + 0.02, world.z]
+	state.position = [world.x, world.y, world.z]
 	state.enabled = true
 	render_frame()
 	changed.emit()
 	return ""
+
+
+static func ground_position(app: Node, location: Vector3) -> Dictionary:
+	if not location.is_finite():
+		return {"error": "Choose finite ground coordinates."}
+	var island = app.get_node("Island")
+	var local: Vector3 = island.to_local(location)
+	var ground: Vector2 = island.ground_at(Vector2(local.x, local.z))
+	if not island.is_visible_in_tree() or not is_finite(ground.x):
+		return {"error": "Choose ground on the visible island."}
+	local.y = ground.x
+	var world: Vector3 = island.to_global(local)
+	if world.y <= app.get_node("Ocean/Water").global_position.y + 0.02 or ground.y > 0.55:
+		return {"error": "Choose dry, fairly level ground above the waterline."}
+	return {"position": world + Vector3.UP * 0.02}
