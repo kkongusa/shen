@@ -1311,6 +1311,14 @@ cloud setup too. Missing saved clouds remain visibly marked in the selector.
 Takes capture the resulting hail, impacts and mixed audio; seeking or rendering
 a take never re-triggers the live cloud MIDI.
 
+For show integration, the swarm emits `launch_proximity_reached` once per
+started show when it reaches the configured distance (immediately for an
+airborne start), and `launch_proximity_missed` if launch ends outside it.
+These events can be observed without linking a cloud; the scene coordinates
+the optional cloud MIDI action separately. Preview scrubbing and take replay do
+not emit these events. The distance remains the **Start cloud MIDI within (m)**
+setting, including when no cloud is selected.
+
 Launches and returns follow a shared curved, leader-style route. Members leave
 and arrive at slightly different times, gather into a loose traveling cluster,
 and weave individually rather than stretching into a rectangular fan. At the

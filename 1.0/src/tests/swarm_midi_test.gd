@@ -91,6 +91,29 @@ func _run() -> void:
 		var bad: Dictionary = saved.swarm.duplicate(true)
 		bad.merge(change, true)
 		check(not swarm.validate(bad).is_empty(), "reject invalid cue settings: " + str(change))
+	var proximity_events := [0]
+	swarm.launch_proximity_reached.connect(func(): proximity_events[0] += 1)
+	check(swarm.configure({"start": "airborne"}).is_empty() and swarm.command("start").is_empty(), "start a linked swarm with its cue coordinator disconnected")
+	swarm.launch_proximity_reached.disconnect(scene._on_swarm_launch_proximity_reached)
+	advance_to(swarm, 0.0)
+	check(proximity_events[0] == 1 and not score.active, "the swarm emits proximity without directly starting its linked cloud")
+	swarm.launch_proximity_reached.connect(scene._on_swarm_launch_proximity_reached)
+	scene.status.text = "unchanged"
+	check(swarm.configure({"midi_cloud_id": "", "start": "airborne"}).is_empty() and swarm.command("start").is_empty(), "start an unlinked swarm")
+	advance_to(swarm, 0.0)
+	advance_to(swarm, 0.1)
+	check(proximity_events[0] == 2 and not score.active and scene.status.text == "unchanged" and not swarm.launch_proximity_reached.is_connected(scene._on_swarm_launch_proximity_reached), "an unlinked swarm emits one reusable proximity event without a MIDI cue")
+	var missed_events := [0]
+	swarm.launch_proximity_missed.connect(func(): missed_events[0] += 1)
+	check(swarm.configure({"start": "home", "home": [0.0, 10.0, 1000.0], "bounds": [500.0, 500.0, 500.0], "midi_trigger_distance": 1.0}).is_empty() and swarm.command("start").is_empty(), "start an unlinked swarm with a narrow proximity threshold")
+	advance_to(swarm, swarm.launch_stage.duration)
+	advance_to(swarm, swarm.launch_stage.duration + 0.1)
+	check(missed_events[0] == 1 and proximity_events[0] == 2 and scene.status.text == "unchanged", "a missed launch emits once without an unrelated MIDI error")
+	check(swarm.configure({"midi_cloud_id": id}).is_empty() and swarm.command("start").is_empty(), "start a linked swarm with a narrow proximity threshold")
+	advance_to(swarm, swarm.launch_stage.duration)
+	advance_to(swarm, swarm.launch_stage.duration + 0.1)
+	check(missed_events[0] == 2 and not score.active and scene.status.text.contains("did not reach") and panel.message.text.contains("did not reach"), "a missed linked cue reports once to both status displays")
+	check(swarm.apply_settings(saved.swarm).is_empty(), "restore the linked swarm after independent signal tests")
 	swarm._prepare()
 	var duration: float = swarm.launch_stage.duration
 	var before := -1.0
@@ -106,26 +129,26 @@ func _run() -> void:
 	check(before >= 0 and within > before, "find actual launch positions outside and inside the configured 15 m radius")
 	check(swarm.command("start").is_empty(), "arm the cue by starting the show")
 	advance_to(swarm, before)
-	check(not score.active and swarm.midi_armed, "selected MIDI does not start outside the configured distance")
+	check(not score.active and swarm.proximity_armed, "selected MIDI does not start outside the configured distance")
 	check(swarm.command("pause").is_empty(), "hold an armed show")
 	advance_to(swarm, within)
-	check(not score.active and swarm.midi_armed, "a held show cannot start MIDI")
+	check(not score.active and swarm.proximity_armed and proximity_events[0] == 2, "a held show emits no proximity event and cannot start MIDI")
 	check(swarm.command("resume").is_empty(), "resume the held show")
 	advance_to(swarm, within)
-	check(score.active and not swarm.midi_armed, "crossing the threshold starts the real selected MIDI once")
+	check(score.active and not swarm.proximity_armed and proximity_events[0] == 3, "crossing the threshold emits once and starts the real selected MIDI")
 	score.stop()
 	advance_to(swarm, within + 0.01)
-	check(not score.active, "stopping MIDI does not retrigger it during the same show")
+	check(not score.active and proximity_events[0] == 3, "stopping MIDI does not retrigger the event during the same show")
 	check(swarm.command("start").is_empty(), "restart re-arms the show cue")
 	advance_to(swarm, within)
 	check(score.active, "a delayed frame crossing the threshold still triggers the MIDI")
 	score.stop()
 	check(swarm.command("start").is_empty() and swarm.preview(within).is_empty() and swarm.command("resume").is_empty(), "preview and resume a held pose")
 	advance_to(swarm, within + 0.01)
-	check(not score.active and not swarm.midi_armed, "preview scrubbing and resuming cannot unexpectedly play MIDI")
+	check(not score.active and not swarm.proximity_armed, "preview scrubbing and resuming cannot unexpectedly play MIDI")
 	check(swarm.command("start").is_empty() and swarm.command("return").is_empty(), "interrupt an armed launch with Return home")
 	advance_to(swarm, duration)
-	check(not score.active and not swarm.midi_armed, "returning home cancels the arrival cue")
+	check(not score.active and not swarm.proximity_armed, "returning home cancels the arrival cue")
 	var other_index: int = clouds.create_cloud()
 	var other = clouds.emitters[other_index]
 	check(other.load_file(ProjectSettings.globalize_path("res://demo.mid")).is_empty() and other.place_above_target().is_empty() and other.play().is_empty(), "start a second independent cloud")
@@ -143,7 +166,7 @@ func _run() -> void:
 	score.stop()
 	check(swarm.configure({"midi_cloud_id": "missing-cloud", "start": "airborne"}).is_empty() and swarm.command("start").is_empty(), "arm a missing cloud")
 	advance_to(swarm, 0.0)
-	check(not swarm.midi_armed and scene.status.text.contains("no longer exists") and swarm.state.running, "missing cloud reports an error without stopping the swarm")
+	check(not swarm.proximity_armed and scene.status.text.contains("no longer exists") and panel.message.text.contains("no longer exists") and swarm.state.running, "missing cloud reports an error without stopping the swarm")
 	panel.pressed.emit()
 	check(panel._selected_cloud() == "missing-cloud" and panel.midi_cloud.text.contains("Missing cloud"), "native panel preserves and identifies missing saved links")
 	panel.dialog.hide()
@@ -151,7 +174,7 @@ func _run() -> void:
 	check(score.play().is_empty(), "start the selected cloud independently")
 	check(swarm.command("start").is_empty(), "start the airborne swarm while its linked cloud is already playing")
 	advance_to(swarm, 0.0)
-	check(score.active and scene.status.text.contains("already playing") and not swarm.midi_armed, "already-playing cloud is not restarted and reports its error")
+	check(score.active and scene.status.text.contains("already playing") and not swarm.proximity_armed, "already-playing cloud is not restarted and reports its error")
 	score.stop()
 	var blank: int = clouds.create_cloud()
 	var blank_id: String = clouds.configurations[blank].id
@@ -159,7 +182,7 @@ func _run() -> void:
 	scene.music.play()
 	check(swarm.configure({"midi_cloud_id": blank_id}).is_empty() and swarm.command("start").is_empty(), "arm a cloud without a MIDI file")
 	advance_to(swarm, 0.0)
-	check(scene.music.playing and scene.status.text.contains("MIDI") and not swarm.midi_armed, "a failed MIDI cue reports the error without stopping unrelated WAV playback")
+	check(scene.music.playing and scene.status.text.contains("MIDI") and not swarm.proximity_armed, "a failed MIDI cue reports the error without stopping unrelated WAV playback")
 	scene.music.stop()
 	clouds.delete_cloud(blank)
 	check(swarm.configure({
@@ -169,9 +192,9 @@ func _run() -> void:
 	swarm.set_process(true)
 	check(swarm.command("start").is_empty(), "start the real-time outbound launch")
 	await process_frame
-	check(not score.active and swarm.midi_armed, "normal frame processing does not start MIDI before the swarm is close")
+	check(not score.active and swarm.proximity_armed, "normal frame processing does not start MIDI before the swarm is close")
 	var cue_deadline := Time.get_ticks_msec() + 15000
-	while not score.active and swarm.midi_armed and Time.get_ticks_msec() < cue_deadline:
+	while not score.active and swarm.proximity_armed and Time.get_ticks_msec() < cue_deadline:
 		await process_frame
 	var cue_distance: float = swarm._centroid(swarm.positions_at(swarm.state.elapsed)).distance_to(Vector3(0, 40, 0))
 	check(score.active and cue_distance <= 20.5, "normal live launch starts the selected MIDI at the configured actual distance (%.2f m)" % cue_distance)
@@ -202,8 +225,10 @@ func _run() -> void:
 			peak = maxf(peak, absf(bytes.decode_float(offset)))
 		check(peak > 0.001, "take records the triggered MIDI's actual sound")
 		score.stop()
+		var before_replay: int = proximity_events[0]
 		check(take.apply_at(0.0, scene).is_empty() and take.apply_at(float(take.data.duration), scene).is_empty() and take.apply_at(0.0, scene).is_empty(), "seek a linked performance forward and backward")
-		check(not clouds.any_active() and not swarm.midi_armed, "take replay never restarts live cloud MIDI")
+		swarm._process(0.0)
+		check(not clouds.any_active() and not swarm.proximity_armed and proximity_events[0] == before_replay, "take replay emits no live proximity event and never restarts cloud MIDI")
 	scene.queue_free()
 	await process_frame
 	await RenderingServer.frame_post_draw

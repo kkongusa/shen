@@ -1,7 +1,8 @@
 extends Node3D
 
 signal changed
-signal midi_cue_status(message: String)
+signal launch_proximity_reached
+signal launch_proximity_missed
 
 const Lettering = preload("res://swarm_font.gd")
 const Profiles = preload("res://swarm_profiles.gd")
@@ -52,9 +53,9 @@ var rendered_seed := -1
 var paused := false
 var replaying := false
 var last_usec := 0
-var midi_armed := false
-var midi_checked_time := 0.0
-var midi_pending_completion := false
+var proximity_armed := false
+var proximity_checked_time := 0.0
+var proximity_pending_completion := false
 
 
 func _ready() -> void:
@@ -152,8 +153,8 @@ func set_parameter(key: String, value: Variant) -> String:
 	state = candidate
 	if not state.enabled:
 		state.running = false
-		midi_armed = false
-		midi_pending_completion = false
+		proximity_armed = false
+		proximity_pending_completion = false
 	render_frame()
 	changed.emit()
 	return ""
@@ -170,7 +171,8 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 	state.blink_rate = data.get("blink_rate", DEFAULTS.blink_rate)
 	state.midi_cloud_id = data.get("midi_cloud_id", "")
 	state.midi_trigger_distance = data.get("midi_trigger_distance", DEFAULTS.midi_trigger_distance)
-	midi_armed = false
+	proximity_armed = false
+	proximity_pending_completion = false
 	replaying = replay
 	if not replay:
 		state.running = false
@@ -435,16 +437,16 @@ func command(action: String) -> String:
 	_prepare()
 	if action == "start":
 		state.merge({"mode": "show", "elapsed": 0.0, "anchor": [], "enabled": true, "running": true}, true)
-		midi_armed = not state.midi_cloud_id.is_empty()
-		midi_checked_time = 0.0
-		midi_pending_completion = false
+		proximity_armed = true
+		proximity_checked_time = 0.0
+		proximity_pending_completion = false
 	elif action in ["resume", "pause"]:
 		state.running = action == "resume"
 		if action == "resume":
 			state.enabled = true
 	else:
-		midi_armed = false
-		midi_pending_completion = false
+		proximity_armed = false
+		proximity_pending_completion = false
 		var points := positions_at(state.elapsed)
 		state.anchor = []
 		for point in points:
@@ -466,8 +468,8 @@ func preview(time: float) -> String:
 	if not _number(time, 0.0, preview_span()):
 		return "Choose a swarm preview time within the show."
 	state.merge({"enabled": true, "mode": "show", "elapsed": time, "running": false, "anchor": []}, true)
-	midi_armed = false
-	midi_pending_completion = false
+	proximity_armed = false
+	proximity_pending_completion = false
 	last_usec = Time.get_ticks_usec()
 	render_frame()
 	changed.emit()
@@ -479,7 +481,7 @@ func _advance() -> void:
 	if state.enabled and state.running and not paused and not replaying:
 		state.elapsed = minf(1000000000.0, float(state.elapsed) + float(now - last_usec) / 1000000.0)
 		if phase_at(state.elapsed).kind == "complete":
-			midi_pending_completion = midi_armed
+			proximity_pending_completion = proximity_armed
 			state.running = false
 	last_usec = now
 
@@ -487,48 +489,38 @@ func _advance() -> void:
 func _process(_delta: float) -> void:
 	if paused or replaying:
 		return
-	var cue_running: bool = midi_armed and state.enabled and (state.running or midi_pending_completion) and state.mode == "show"
+	var cue_running: bool = proximity_armed and state.enabled and (state.running or proximity_pending_completion) and state.mode == "show"
 	_advance()
 	if cue_running:
-		_check_midi_cue()
+		if not launch_proximity_reached.get_connections().is_empty() or not launch_proximity_missed.get_connections().is_empty():
+			_check_launch_proximity()
+		elif state.start == "airborne" or float(state.elapsed) >= float(launch_stage.duration):
+			proximity_armed = false
+			proximity_pending_completion = false
+		else:
+			proximity_checked_time = float(state.elapsed)
 	if state.enabled:
 		render_frame()
 
 
-func _cue_message(text: String) -> void:
-	get_parent().status.text = "Swarm MIDI: " + text
-	midi_cue_status.emit(text)
+func _reach_launch_proximity() -> void:
+	proximity_armed = false
+	proximity_pending_completion = false
+	launch_proximity_reached.emit()
 
 
-func _start_cloud_midi() -> void:
-	midi_armed = false
-	midi_pending_completion = false
-	var app := get_parent()
-	var clouds = app.get_node("Clouds")
-	for index in clouds.configurations.size():
-		if clouds.configurations[index].id == state.midi_cloud_id:
-			var error: String = clouds.emitters[index].play()
-			if not error.is_empty():
-				_cue_message(error)
-			else:
-				app._stop_music()
-				_cue_message("Started MIDI for cloud %d." % (index + 1))
-			return
-	_cue_message("The selected cloud no longer exists. Choose another cloud and apply the configuration.")
-
-
-func _check_midi_cue() -> void:
+func _check_launch_proximity() -> void:
 	if state.start == "airborne":
-		_start_cloud_midi()
+		_reach_launch_proximity()
 		return
 	_prepare()
 	var end := minf(float(state.elapsed), float(launch_stage.duration))
-	var start := minf(midi_checked_time, end)
+	var start := minf(proximity_checked_time, end)
 	var destination := _vector("center")
 	var radius := float(state.midi_trigger_distance)
 	var previous := _centroid(positions_at(start))
 	if previous.distance_to(destination) <= radius:
-		_start_cloud_midi()
+		_reach_launch_proximity()
 		return
 	# Subdivide delayed frames so a fast swarm cannot skip a narrow trigger region.
 	var steps := mini(512, maxi(1, ceili((end - start) / 0.1)))
@@ -537,14 +529,14 @@ func _check_midi_cue() -> void:
 		var current := _centroid(positions_at(time))
 		var nearest := Geometry3D.get_closest_point_to_segment(destination, previous, current)
 		if nearest.distance_to(destination) <= radius:
-			_start_cloud_midi()
+			_reach_launch_proximity()
 			return
 		previous = current
-	midi_checked_time = end
+	proximity_checked_time = end
 	if float(state.elapsed) >= float(launch_stage.duration):
-		midi_armed = false
-		midi_pending_completion = false
-		_cue_message("The swarm did not reach the MIDI start distance during its launch.")
+		proximity_armed = false
+		proximity_pending_completion = false
+		launch_proximity_missed.emit()
 
 
 func set_paused(value: bool) -> void:

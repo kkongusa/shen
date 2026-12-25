@@ -129,7 +129,7 @@ func _ready() -> void:
 		if dialog.visible:
 			_cloud_choices(_selected_cloud())
 	)
-	swarm.midi_cue_status.connect(func(text): message.text = text)
+	app.swarm_midi_cue_status.connect(func(text): message.text = text)
 
 
 func _selected_cloud() -> String:
