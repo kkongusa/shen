@@ -10,8 +10,17 @@ uniform bool ocean_enabled;
 
 varying float world_height;
 
-float random_value(float value) {
-	return fract(sin(value * 127.1 + 311.7) * 43758.5453);
+// Integer hashing avoids the angular bands produced by a quantized sine hash.
+uint hash_value(uint value) {
+	value ^= value >> 16u;
+	value *= 0x7feb352du;
+	value ^= value >> 15u;
+	value *= 0x846ca68bu;
+	return value ^ (value >> 16u);
+}
+
+float random_value(uint value) {
+	return float(hash_value(value) >> 8u) * (1.0 / 16777216.0);
 }
 
 float puff_bottom(vec2 point, vec3 center, vec3 radius) {
@@ -30,17 +39,27 @@ float cloud_bottom(vec2 point) {
 }
 
 void vertex() {
-	float id = float(INSTANCE_ID) + rain_seed * 13.0;
-	float period = rain_lifetime * mix(0.75, 1.0, random_value(id + 1.0));
-	float cycle_time = rain_time / period + random_value(id + 2.0);
-	float cycle = floor(cycle_time);
+	uint id = uint(INSTANCE_ID) ^ hash_value(floatBitsToUint(rain_seed));
+	float period = rain_lifetime * mix(0.75, 1.0, random_value(id ^ 0x9e3779b9u));
+	float cycle_time = rain_time / period + random_value(id ^ 0x85ebca6bu);
+	uint cycle = uint(floor(cycle_time));
 	float age = fract(cycle_time) * period;
-	float radius = sqrt(random_value(id * 1.71 + cycle * 31.3));
-	float angle = random_value(id * 2.39 + cycle * 47.7) * 6.28318530718;
-	vec2 footprint = vec2(0.01, -0.075) + vec2(0.88, 0.755) * radius * vec2(cos(angle), sin(angle));
-	float bottom = cloud_bottom(footprint);
+	uint sample_seed = id ^ hash_value(cycle);
+	vec2 footprint = vec2(0.0);
+	float bottom = 10.0;
+	// Reject points outside the lobes rather than folding them into a dense band.
+	for (int attempt = 0; attempt < 8; attempt++) {
+		float radius = sqrt(random_value(sample_seed ^ 0xc2b2ae35u));
+		float angle = random_value(sample_seed ^ 0x27d4eb2fu) * 6.28318530718;
+		footprint = vec2(0.01, -0.075) + vec2(0.88, 0.755) * radius * vec2(cos(angle), sin(angle));
+		bottom = cloud_bottom(footprint);
+		if (bottom <= 1.0) {
+			break;
+		}
+		sample_seed = hash_value(sample_seed ^ 0x9e3779b9u);
+	}
 	if (bottom > 1.0) {
-		footprint *= 0.7;
+		footprint *= 0.3;
 		bottom = cloud_bottom(footprint);
 	}
 	vec3 start = vec3(footprint.x, bottom + 0.12, footprint.y) * cloud_size * 0.5;

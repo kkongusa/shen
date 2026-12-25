@@ -55,6 +55,29 @@ func oval_coverage(empty: Image, rendered: Image, camera: Camera3D, cloud: Node3
 	return counts
 
 
+func angular_counts(empty: Image, rendered: Image, camera: Camera3D, cloud: Node3D) -> Array:
+	var cloud_size: Vector3 = cloud.get_node("Volume").mesh.size
+	var center := camera.unproject_position(cloud.to_global(Vector3(0.005 * cloud_size.x, 0, -0.0375 * cloud_size.z)))
+	var edge_x := camera.unproject_position(cloud.to_global(Vector3(0.445 * cloud_size.x, 0, -0.0375 * cloud_size.z))) - center
+	var edge_z := camera.unproject_position(cloud.to_global(Vector3(0.005 * cloud_size.x, 0, 0.34 * cloud_size.z))) - center
+	var counts := []
+	counts.resize(72)
+	counts.fill(0)
+	for y in range(rendered.get_height()):
+		for x in range(rendered.get_width()):
+			var before := empty.get_pixel(x, y)
+			var after := rendered.get_pixel(x, y)
+			if absf(before.r - after.r) + absf(before.g - after.g) + absf(before.b - after.b) < 0.03:
+				continue
+			var offset := Vector2(x + 0.5, y + 0.5) - center
+			var point := Vector2(offset.dot(edge_x) / edge_x.length_squared(), offset.dot(edge_z) / edge_z.length_squared())
+			if point.length_squared() < 0.09 or point.length_squared() > 0.95:
+				continue
+			var angle := fposmod(point.angle(), TAU)
+			counts[mini(int(angle * 72.0 / TAU), 71)] += 1
+	return counts
+
+
 func start_hail(scene: Node, index: int) -> String:
 	var score = scene.get_node("Clouds").emitters[index]
 	var error: String = score.set_target(scene.xylophone.instrument_id)
@@ -297,6 +320,9 @@ func _run() -> void:
 	clouds.set_rain_time(0.7)
 	var later := await image()
 	check(difference(rendered, later) > 1.0, "droplets move and renew over time")
+	clouds.set_rain_time(0.2)
+	check(difference(rendered, await image()) < 1.0, "the same rain time reproduces the same droplets")
+	clouds.set_rain_time(0.7)
 	var saved_camera := camera.global_transform
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 26.0
@@ -308,12 +334,28 @@ func _run() -> void:
 	for angle in [0.0, 0.7]:
 		clouds.configurations[0].rotation = [0.0, angle, 0.0]
 		clouds.update_cloud(0)
-		var counts := oval_coverage(empty_top, await image(), camera, first)
+		var top := await image()
+		var counts := oval_coverage(empty_top, top, camera, first)
 		print("Rain footprint pixels at rotation ", angle, ": ", counts)
 		check(counts.x > 20 and counts.y < counts.x * 0.02, "rain stays within the cloud's rotated oval footprint")
 		check(counts.z > counts.x * 0.1, "rain covers the outer portion of the cloud footprint")
+		var sectors := angular_counts(empty_top, top, camera, first)
+		var seam: int = sectors[0] + sectors[71]
+		var neighbors: int = sectors[1] + sectors[2] + sectors[69] + sectors[70]
+		check(seam * 2 < neighbors * 3, "rain has no concentrated zero-angle seam at rotation %.1f" % angle)
 	clouds.configurations[0].rotation = [0.0, 0.0, 0.0]
 	clouds.update_cloud(0)
+	for rain_sample in [[8.0, 12.5], [999999.0, 86399.0]]:
+		clouds.configurations[0].seed = rain_sample[0]
+		clouds.update_cloud(0)
+		clouds.set_rain_time(rain_sample[1])
+		var sectors := angular_counts(empty_top, await image(), camera, first)
+		var seam: int = sectors[0] + sectors[71]
+		var neighbors: int = sectors[1] + sectors[2] + sectors[69] + sectors[70]
+		check(seam * 2 < neighbors * 3, "rain has no concentrated zero-angle seam at seed %s and time %s" % rain_sample)
+	clouds.configurations[0].seed = 1
+	clouds.update_cloud(0)
+	clouds.set_rain_time(0.7)
 	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	camera.global_transform = saved_camera
 	clouds.move_cloud(0, Vector3(200, 15, 20))
