@@ -71,6 +71,15 @@ func _run() -> void:
 		var profile: Dictionary = receiver.cloud_fit_profile(reference)
 		var launch_points: Dictionary = receiver.launch_points()
 		check(not profile.has("error") and profile.targets.size() == launch_points.size(), "profile exposes each note's surface and safe point for " + kind)
+		var footprint: AABB = profile.bounds
+		check(is_equal_approx(size.x, footprint.size.x * 1.2) and is_equal_approx(size.z, footprint.size.z * 1.2), "cloud dimensions are exactly 120% of the full " + kind + " footprint")
+		var original_origin: Vector3 = score.launch_origin
+		check(score.calibrate().is_empty() and score.launch_origin.is_equal_approx(original_origin), "recalibration preserves the fitted footprint center for " + kind)
+		var full_plan: Dictionary = hail.plan(score.launch_map, cloud, 1.0 / Engine.physics_ticks_per_second, 9.8, score.launch_origin, false, score.launch_basis)
+		check(not full_plan.has("error"), "every " + kind + " launch point fits in its smaller cloud: " + str(full_plan.get("error", "")))
+		if not full_plan.has("error"):
+			for trajectory in full_plan.paths.values():
+				check(Vector2(trajectory.position.x, trajectory.position.z).is_equal_approx(Vector2(trajectory.target.x, trajectory.target.z)), "fitted launch points remain vertically aligned for " + kind)
 		if not profile.has("error"):
 			for note_id in profile.targets:
 				var target: Dictionary = profile.targets[note_id]
@@ -88,16 +97,13 @@ func _run() -> void:
 					check(absf(local.x) <= half.x and absf(local.z) <= half.z, "drop point is over its mapped rectangular surface")
 				elif shape.shape is CylinderShape3D:
 					check(Vector2(local.x, local.z).length() <= shape.shape.radius, "drop point is over its mapped circular surface")
-		if kind == "mallet":
-			check(size.x > 80.0 and size.z > 80.0, "the full mallet footprint exceeds the former cloud limit")
-			check(controls.size_inputs[0].value > 80.0 and controls.size_inputs[2].value > 80.0, "the editor retains fitted large dimensions")
-		check(size.y == 12.0 and cloud.global_basis.is_equal_approx(receiver.global_basis.orthonormalized()), "fit preserves height and aligns orientation for " + kind)
+		check((size.y > 12.0 if kind == "drum_kit" else size.y == 12.0) and cloud.global_basis.is_equal_approx(receiver.global_basis.orthonormalized()), "fit adjusts height only when needed and aligns orientation for " + kind)
 		var top := -INF
 		for mesh in receiver.find_children("*", "MeshInstance3D", true, false):
 			var part: AABB = (cloud.global_transform.affine_inverse() * mesh.global_transform) * mesh.get_aabb()
-			var x := 2.0 * (maxf(absf(part.position.x), absf(part.end.x)) + 1.0) / size.x
-			var z := 2.0 * (maxf(absf(part.position.z), absf(part.end.z)) + 1.0) / size.z
-			check(Vector2(x / 0.4, z / 0.34).length() <= 1.001, "padded geometry fits inside the central puff for " + kind)
+			var margin_x := footprint.size.x * 0.1 - 0.001
+			var margin_z := footprint.size.z * 0.1 - 0.001
+			check(part.position.x >= -size.x * 0.5 + margin_x and part.end.x <= size.x * 0.5 - margin_x and part.position.z >= -size.z * 0.5 + margin_z and part.end.z <= size.z * 0.5 - margin_z, "full " + kind + " geometry has 10% margin per side")
 			top = maxf(top, (mesh.global_transform * mesh.get_aabb()).end.y)
 		var emission_y: float = cloud.to_global(Vector3(0, -size.y * 0.12, 0)).y
 		check(emission_y >= top + score.drop_height, "emission region clears the whole " + kind)
@@ -111,6 +117,7 @@ func _run() -> void:
 		if error.is_empty():
 			var trajectory: Dictionary = score.trajectory_plan.paths[note]
 			check(Vector2(trajectory.position.x, trajectory.position.z).is_equal_approx(Vector2(trajectory.target.x, trajectory.target.z)), "fitted hail falls directly above " + kind)
+			check(trajectory.position.y >= top + score.drop_height, "hail starts above the full fitted " + kind)
 			var before: Dictionary = score.geometry()
 			check(not score.fit_above_instrument().is_empty() and score.geometry() == before, "active cloud cannot be refitted")
 			var deadline := Time.get_ticks_msec() + 20000
@@ -120,6 +127,14 @@ func _run() -> void:
 			check(hits.has([receiver.instrument_id, expected]), "actual hail hits fitted " + kind)
 		score.stop()
 		hail.clear()
+		receiver.global_position += Vector3(3, 0, -1)
+		receiver.global_rotation.y += 0.4
+		check(score.place_above_target().is_empty() and cloud.global_basis.is_equal_approx(receiver.global_basis.orthonormalized()), "placing a fitted cloud follows the moved and rotated " + kind)
+		var placed_plan: Dictionary = hail.plan(score.launch_map, cloud, 1.0 / Engine.physics_ticks_per_second, 9.8, score.launch_origin, false, score.launch_basis)
+		check(not placed_plan.has("error"), "placed fitted cloud retains all launch points for " + kind)
+		if not placed_plan.has("error"):
+			for trajectory in placed_plan.paths.values():
+				check(Vector2(trajectory.position.x, trajectory.position.z).is_equal_approx(Vector2(trajectory.target.x, trajectory.target.z)), "placed fitted cloud retains vertical alignment for " + kind)
 		if kind != "drum_kit":
 			check(receiver.set_enabled(false).is_empty(), "disable " + kind)
 		check(clouds.settings_snapshot()[other] == other_state, "fitting does not change other clouds")
@@ -132,8 +147,11 @@ func _run() -> void:
 	var large: Vector3 = clouds.objects[index].get_node("Volume").mesh.size
 	check(large.x > 80.0 and large.z > 80.0 and large.x <= clouds.MAX_FOOTPRINT_SIZE and large.z <= clouds.MAX_FOOTPRINT_SIZE, "maximum pad fits within the expanded cloud limit")
 	var before: Dictionary = score.geometry()
-	check(not score.fit_above_instrument(1000.0).is_empty() and score.geometry() == before, "oversize fits fail without altering the cloud")
-	check(not score.fit_above_instrument(NAN).is_empty() and score.geometry() == before, "nonfinite margin is rejected")
+	pad.scale = Vector3.ONE * 4.0
+	check(not score.fit_above_instrument().is_empty() and score.geometry() == before, "oversize fits fail without altering the cloud")
+	pad.scale = Vector3.ONE * 0.01
+	check(score.fit_above_instrument().contains("minimum") and score.geometry() == before, "undersize fits fail without altering the cloud")
+	pad.scale = Vector3.ONE
 	var settings = preload("res://settings_file.gd").new()
 	var snapshot: Dictionary = settings._snapshot(scene)
 	check(settings._validate(snapshot, scene).is_empty(), "fitted cloud sizes are valid scene settings")
@@ -143,10 +161,23 @@ func _run() -> void:
 	invalid = snapshot.duplicate(true)
 	invalid.clouds[index].size[1] = clouds.MAX_HEIGHT + 1.0
 	check(not settings._validate(invalid, scene).is_empty(), "the cloud height limit remains unchanged")
+	invalid = snapshot.duplicate(true)
+	invalid.clouds[index].midi.fit_centered = 1
+	check(not settings._validate(invalid, scene).is_empty(), "invalid fitted alignment settings are rejected")
+	var legacy := snapshot.duplicate(true)
+	legacy.clouds[index].midi.erase("fit_centered")
+	check(settings._validate(legacy, scene).is_empty(), "older cloud settings without fitted alignment remain valid")
+	var fitted_midi: Dictionary = score.settings_snapshot()
+	check(score.apply_settings(legacy.clouds[index].midi).is_empty() and not score.fit_centered, "legacy settings retain the original anchor behavior")
+	check(score.apply_settings(fitted_midi).is_empty() and score.fit_centered, "fitted alignment can be restored")
 	var path := "user://cloud-fit-%d.json" % OS.get_process_id()
 	var expected_clouds: Array = clouds.settings_snapshot()
 	check(settings.export_settings(scene, path).is_empty(), "export fitted cloud settings")
 	check(settings.import_settings(scene, path).is_empty() and JSON.stringify(clouds.settings_snapshot()) == JSON.stringify(expected_clouds), "fitted cloud settings and maps round trip")
+	score = clouds.emitters[index]
+	var restored_origin: Vector3 = score.launch_origin
+	check(score.fit_centered and score.calibrate().is_empty() and score.launch_origin.is_equal_approx(restored_origin), "restored fitted clouds retain centered recalibration")
+	check(score.set_target("water").is_empty() and not score.fit_centered, "changing references clears fitted alignment")
 	check(DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK, "remove cloud fit fixture")
 	scene.queue_free()
 	await process_frame

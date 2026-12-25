@@ -425,13 +425,15 @@ IDs, not list indices or a canonical instrument. A deleted reference is shown
 as missing; an existing calibrated drop pattern can still play, but
 recalibration requires choosing an available instance.
 
-For any enabled instrument, **Fit instrument + 1 m** resizes and positions
-the selected cloud above the complete instrument, with at least one metre of
-horizontal margin, and calibrates its note map. Width and depth follow the
-instrument's proportions; the cloud retains its existing height and appearance.
+For any enabled instrument, **Fit instrument 120%** centers the selected cloud
+above the full instrument footprint and sets its width and depth to 1.2 times
+the instrument's dimensions, then calibrates its note map. The cloud volume
+has a 10% margin on each side; its wispy visible edges may not cover every
+corner. Its existing height is retained unless the range of playing-surface
+heights requires a taller cloud. Its appearance is unchanged.
 Refit after moving or rotating the instrument. This is an explicit action and
 does not move other clouds. Fitting is unavailable for water, whose surface is
-unbounded, and fails if the instrument and margin exceed the cloud size limit.
+unbounded, and fails if the fitted dimensions exceed the cloud size limits.
 Each instrument's fitting profile supplies its bounds and a collider and safe
 drop point for each mapped note; multiple notes may share a surface. Actual
 collisions, not the map alone, determine the sound. Large clouds can be more
@@ -440,10 +442,10 @@ expensive to render.
 ### Acoustic drum kit
 
 Add an **Acoustic drum kit**, create a cloud, and select the kit under
-**Clouds... > MIDI - hail > Launch-map reference**. **Fit instrument + 1 m**
-resizes and positions that cloud around the kit's complete geometry, adds at
-least one metre of margin on each side, and calibrates the launch map. It does
-not resize other clouds. Refit after moving or rotating the kit. Enable
+**Clouds... > MIDI - hail > Launch-map reference**. **Fit instrument 120%**
+resizes and positions that cloud around the kit's complete footprint and
+calibrates the launch map. It does not resize other clouds. Refit after moving
+or rotating the kit. Enable
 **Include percussion channel (10)** before playing a conventional drum MIDI.
 
 The kit has five drums (kick, snare, two rack toms and floor tom), closed
@@ -456,6 +458,11 @@ the hi-hat does not open or close, and the kit's stands and shells are visual
 only. Cymbals and drum heads do not animate. Simultaneous hits produce
 independent recorded sounds; the one recording per piece is volume-scaled by
 velocity rather than switching velocity layers.
+
+The whole kit is displayed at 3.3 times its original model size, approximately
+33 m wide, comparable to the xylophone. Existing saved kits also use the new
+size: refit their clouds after loading. Older takes retain their recorded hail
+and audio, but show the enlarged kit rather than its original smaller model.
 
 The recorded kit hits are derived from Lars Muldjord's MuldjordKit,
 assembled by FreePats, under CC BY 4.0; see

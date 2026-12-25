@@ -9,6 +9,7 @@ const MidiFile = preload("res://midi_file.gd")
 const HailSystem = preload("res://hail_system.gd")
 const HIT_LINGER := HailSystem.HIT_LINGER
 const MAX_SILENCE := 3600.0
+const FIT_FOOTPRINT_SCALE := 1.2
 const DEFAULTS := {
 	"target": "", "file": "", "include_percussion": false,
 	"loop": false, "custom_silence": false, "silence_before": 0.0, "silence_after": 0.0,
@@ -58,6 +59,7 @@ var launch_map: Dictionary = {}
 var launch_origin := Vector3.ZERO
 var launch_basis := Basis.IDENTITY
 var aimed_trajectories := false
+var fit_centered := false
 var missed := 0
 var physics: Node3D:
 	get:
@@ -105,6 +107,8 @@ static func validate_settings(data: Variant) -> String:
 		return "Invalid launch-map rotation."
 	if data.has("aimed_trajectories") and not data.aimed_trajectories is bool:
 		return "Invalid aimed trajectories checkbox."
+	if data.has("fit_centered") and not data.fit_centered is bool:
+		return "Invalid fitted cloud alignment."
 	return ""
 
 
@@ -127,7 +131,8 @@ func settings_snapshot() -> Dictionary:
 		"loop": loop_enabled, "custom_silence": custom_silence, "silence_before": silence_before,
 		"silence_after": silence_after, 		"ignore_velocity": ignore_velocity, "drop_height": drop_height, "launch_map": points,
 		"launch_origin": [launch_origin.x, launch_origin.y, launch_origin.z],
-		"launch_rotation": [angles.x, angles.y, angles.z], "aimed_trajectories": aimed_trajectories}
+		"launch_rotation": [angles.x, angles.y, angles.z], "aimed_trajectories": aimed_trajectories,
+		"fit_centered": fit_centered}
 
 
 func apply_settings(data: Dictionary) -> String:
@@ -145,6 +150,7 @@ func apply_settings(data: Dictionary) -> String:
 	silence_before = data.silence_before
 	silence_after = data.silence_after
 	aimed_trajectories = data.get("aimed_trajectories", false)
+	fit_centered = data.get("fit_centered", false)
 	launch_map.clear()
 	for note in data.get("launch_map", {}):
 		var point: Array = data.launch_map[note]
@@ -181,6 +187,7 @@ func set_target(id: String) -> String:
 		return ""
 	stop()
 	target_id = id
+	fit_centered = false
 	launch_map.clear()
 	launch_origin = Vector3.ZERO
 	launch_basis = Basis.IDENTITY
@@ -193,6 +200,20 @@ func geometry() -> Dictionary:
 	return {"transform": cloud.global_transform, "size": cloud.get_node("Volume").mesh.size}
 
 
+func _reference_origin() -> Dictionary:
+	var origin: Vector3 = instrument.hail_placement(0.0)
+	if not fit_centered:
+		return {"origin": origin}
+	if not manager.get_node("../Instruments").objects.has(instrument):
+		return {"error": "Choose an instrument to calibrate a fitted cloud."}
+	var orientation := instrument.global_basis.orthonormalized()
+	var profile: Dictionary = instrument.cloud_fit_profile(Transform3D(orientation, origin))
+	if profile.has("error"):
+		return profile
+	var center: Vector3 = profile.bounds.get_center()
+	return {"origin": origin + orientation * Vector3(center.x, 0.0, center.z)}
+
+
 func calibrate() -> String:
 	if active:
 		return "Stop this cloud before recalibrating its launch map."
@@ -200,8 +221,11 @@ func calibrate() -> String:
 		return "Enable the reference instrument to calibrate a launch map."
 	if instrument.emergence != null and not instrument.emergence.is_playable():
 		return "Finish raising the reference instrument before calibrating its launch map."
+	var reference := _reference_origin()
+	if reference.has("error"):
+		return reference.error
 	launch_map = instrument.launch_points()
-	launch_origin = instrument.hail_placement(0.0)
+	launch_origin = reference.origin
 	launch_basis = cloud.global_basis.orthonormalized()
 	_filter_notes()
 	status_changed.emit()
@@ -247,25 +271,26 @@ func place_above_target(minimum_surface_y: float = -INF) -> String:
 		return "Enable and choose the launch-map reference first."
 	if instrument.emergence != null and not instrument.emergence.is_playable():
 		return "Finish raising the reference instrument before placing the cloud."
+	var reference := _reference_origin()
+	if reference.has("error"):
+		return reference.error
 	stop()
 	var size: Vector3 = cloud.get_node("Volume").mesh.size
 	var orientation := instrument.global_basis.orthonormalized()
-	var origin: Vector3 = instrument.hail_placement(0.0)
+	var origin: Vector3 = reference.origin
 	origin.y = maxf(origin.y, minimum_surface_y + HailSystem.RADIUS)
 	var location: Vector3 = origin + Vector3.UP * drop_height + orientation.y * size.y * 0.12
 	manager.place_cloud(manager.objects.find(cloud), location, orientation)
 	return calibrate()
 
 
-func fit_above_instrument(margin: float = 1.0) -> String:
+func fit_above_instrument() -> String:
 	if active:
 		return "Stop this cloud before fitting it."
 	if not is_instance_valid(instrument) or not manager.get_node("../Instruments").objects.has(instrument) or not instrument.enabled:
 		return "Choose an enabled instrument as the reference."
 	if instrument.emergence != null and not instrument.emergence.is_playable():
 		return "Finish raising the instrument before fitting the cloud."
-	if not is_finite(margin) or margin < 0.0:
-		return "Invalid instrument cloud margin."
 	var orientation := instrument.global_basis.orthonormalized()
 	var origin: Vector3 = instrument.hail_placement(0.0)
 	var reference := Transform3D(orientation, origin)
@@ -273,16 +298,34 @@ func fit_above_instrument(margin: float = 1.0) -> String:
 	if geometry.has("error"):
 		return geometry.error
 	var bounds: AABB = geometry.bounds
-	# Keep the padded footprint inside the central visible puff, not just its box.
-	var width := 2.0 * (maxf(absf(bounds.position.x), absf(bounds.end.x)) + margin) * sqrt(2.0) / 0.4
-	var depth := 2.0 * (maxf(absf(bounds.position.z), absf(bounds.end.z)) + margin) * sqrt(2.0) / 0.34
+	var width := bounds.size.x * FIT_FOOTPRINT_SCALE
+	var depth := bounds.size.z * FIT_FOOTPRINT_SCALE
+	if width < 2.0 or depth < 2.0:
+		return "The fitted instrument footprint is smaller than the minimum cloud size."
 	if width > manager.MAX_FOOTPRINT_SIZE or depth > manager.MAX_FOOTPRINT_SIZE:
-		return "The instrument and margin exceed the maximum cloud footprint."
+		return "The fitted instrument exceeds the maximum cloud footprint."
+	var center := bounds.get_center()
+	origin += orientation * Vector3(center.x, 0.0, center.z)
+	var current_height: float = cloud.get_node("Volume").mesh.size.y
+	var required_height := current_height
+	var lowest_world_offset := 0.0
+	for target in geometry.targets.values():
+		var point: Vector3 = target.point
+		var local_y := (orientation.inverse() * (point - origin)).y
+		# HailSystem offsets the pattern by -0.12 of the cloud height.
+		required_height = maxf(required_height, maxf(-local_y / 0.38, local_y / 0.62))
+		lowest_world_offset = minf(lowest_world_offset, point.y - origin.y)
+	if required_height > current_height:
+		required_height = ceilf(required_height * 2.0) / 2.0
+	if required_height > manager.MAX_HEIGHT:
+		return "The instrument's playing surfaces exceed the maximum cloud height."
 	var index: int = manager.objects.find(cloud)
-	manager.configurations[index].size[0] = maxf(2.0, width)
-	manager.configurations[index].size[2] = maxf(2.0, depth)
+	fit_centered = true
+	manager.configurations[index].size[0] = width
+	manager.configurations[index].size[1] = required_height
+	manager.configurations[index].size[2] = depth
 	manager.update_cloud(index)
-	return place_above_target((reference * bounds).end.y)
+	return place_above_target((reference * bounds).end.y - lowest_world_offset)
 
 
 func _status(message: String) -> void:

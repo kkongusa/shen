@@ -2,6 +2,7 @@ extends "res://impact_receiver.gd"
 
 const FIRST_NOTE := 36
 const LAST_NOTE := 51
+const DISPLAY_SCALE := 3.3
 const PIECES := {
 	36: {"name": "kick", "position": Vector3(0, 0.35, 1.9), "radius": 0.42},
 	38: {"name": "snare", "position": Vector3(-2.2, 2.2, 1.45), "radius": 0.75},
@@ -15,6 +16,10 @@ const PIECES := {
 
 var samples := {}
 var targets := {}
+
+
+func _init() -> void:
+	scale = Vector3.ONE * DISPLAY_SCALE
 
 
 func load_samples() -> String:
@@ -121,8 +126,8 @@ func launch_points() -> Dictionary:
 	var points := {}
 	for note in PIECES:
 		var point: Vector3 = PIECES[note].position
-		point.y += 0.06 + HailSystem.RADIUS - 0.01
-		points[note] = to_global(point)
+		point.y += 0.05
+		points[note] = to_global(point) + Vector3.UP * (HailSystem.RADIUS - 0.01)
 	return points
 
 
@@ -131,7 +136,7 @@ func playable_surfaces() -> Dictionary:
 
 
 func hail_placement(clearance: float) -> Vector3:
-	return to_global(Vector3(0, 3.85 + HailSystem.RADIUS + clearance, 0))
+	return to_global(Vector3(0, 3.85, 0)) + Vector3.UP * (HailSystem.RADIUS + clearance)
 
 
 func drop(indices: Array[int] = []) -> String:

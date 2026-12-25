@@ -131,8 +131,8 @@ func _build_midi_tab() -> void:
 	layout.add_child(placement)
 	place_target = _button(placement, "Place above reference", _place_target)
 	place_target.tooltip_text = "Match the reference's position and orientation, then capture its drop pattern. Hail still falls vertically."
-	fit_instrument = _button(placement, "Fit instrument + 1 m", _fit_instrument)
-	fit_instrument.tooltip_text = "Resize and place this cloud around the complete instrument with at least 1 m margin on each side."
+	fit_instrument = _button(placement, "Fit instrument 120%", _fit_instrument)
+	fit_instrument.tooltip_text = "Center and resize the cloud to 120% of the instrument's width and depth."
 	calibrate_button = _button(placement, "Calibrate map", func(): _report(emitter().calibrate()))
 	calibrate_button.tooltip_text = "Capture the reference layout. Default drops follow the cloud, not the receiver. Optional aimed trajectories use the captured world positions."
 	view_target = _button(placement, "View launch map", _view_target)
@@ -244,7 +244,7 @@ func _fit_instrument() -> void:
 	var error: String = emitter().fit_above_instrument()
 	_report(error)
 	if error.is_empty():
-		app.status.text = "Cloud fitted above the complete instrument with a 1 m margin and calibrated."
+		app.status.text = "Cloud fitted to 120% of the instrument footprint and calibrated."
 
 
 func _view_target() -> void:
