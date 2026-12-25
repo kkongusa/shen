@@ -368,7 +368,8 @@ settings leave the current gear setting unchanged.
   altitude adjustments. Right mouse still controls free flight. Press **Esc**
   to finish, or reopen **Clouds...**. The pick area is the cloud's approximate
   ellipsoid, including its soft, wispy edges.
-- **Size X/Y/Z** independently controls width, height and depth (2-80 m).
+- **Size X/Y/Z** independently controls width and depth (2-360 m) and height
+  (2-80 m).
   **Cloud density** adjusts opacity (0.05-3).
 - Each cloud has a point light fixed at its center. **Core light brightness**
   (0-16), **Core light color**, and **Core light range** (1-120 m) apply
@@ -424,10 +425,22 @@ IDs, not list indices or a canonical instrument. A deleted reference is shown
 as missing; an existing calibrated drop pattern can still play, but
 recalibration requires choosing an available instance.
 
+For any enabled instrument, **Fit instrument + 1 m** resizes and positions
+the selected cloud above the complete instrument, with at least one metre of
+horizontal margin, and calibrates its note map. Width and depth follow the
+instrument's proportions; the cloud retains its existing height and appearance.
+Refit after moving or rotating the instrument. This is an explicit action and
+does not move other clouds. Fitting is unavailable for water, whose surface is
+unbounded, and fails if the instrument and margin exceed the cloud size limit.
+Each instrument's fitting profile supplies its bounds and a collider and safe
+drop point for each mapped note; multiple notes may share a surface. Actual
+collisions, not the map alone, determine the sound. Large clouds can be more
+expensive to render.
+
 ### Acoustic drum kit
 
 Add an **Acoustic drum kit**, create a cloud, and select the kit under
-**Clouds... > MIDI - hail > Launch-map reference**. **Fit drum kit + 1 m**
+**Clouds... > MIDI - hail > Launch-map reference**. **Fit instrument + 1 m**
 resizes and positions that cloud around the kit's complete geometry, adds at
 least one metre of margin on each side, and calibrates the launch map. It does
 not resize other clouds. Refit after moving or rotating the kit. Enable

@@ -240,6 +240,13 @@ func launch_points() -> Dictionary:
 	return points
 
 
+func playable_surfaces() -> Dictionary:
+	var surfaces := {}
+	for index in actions.size():
+		surfaces[FIRST_NOTE + index] = actions[index].key
+	return surfaces
+
+
 func hail_placement(clearance: float) -> Vector3:
 	return to_global(Vector3(0, KEY_Y + 0.12 + 0.05 + HailSystem.RADIUS - 0.01 + clearance, KEY_Z + 0.4))
 

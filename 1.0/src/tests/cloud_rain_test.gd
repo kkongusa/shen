@@ -161,12 +161,12 @@ func _run() -> void:
 	check(is_equal_approx(drops.multimesh.mesh.radius, 0.018) and is_equal_approx(drops.multimesh.mesh.height, 0.1), "rain matches emergence droplet geometry")
 	var data: Dictionary = clouds.configurations[0]
 	clouds.emitters[0].stop()
-	data.size = [80.0, 12.0, 80.0]
+	data.size = [clouds.MAX_FOOTPRINT_SIZE, 12.0, clouds.MAX_FOOTPRINT_SIZE]
 	clouds.update_cloud(0)
 	start_error = start_hail(scene, 0)
 	drops = first.get_node("Rain")
 	material = drops.material_override
-	check(start_error.is_empty() and material.get_shader_parameter("cloud_size") == Vector3(80, 12, 80) and drops.multimesh.instance_count <= clouds.MAX_RAIN_DROPS, "resizing updates coverage without exceeding the budget")
+	check(start_error.is_empty() and material.get_shader_parameter("cloud_size") == Vector3(clouds.MAX_FOOTPRINT_SIZE, 12, clouds.MAX_FOOTPRINT_SIZE) and drops.multimesh.instance_count <= clouds.MAX_RAIN_DROPS, "maximum footprint updates coverage without exceeding the rain budget")
 	clouds.emitters[0].stop()
 	var snapshot: Dictionary = settings._snapshot(scene)
 	check(settings._validate(snapshot, scene).is_empty() and snapshot.cloud_rain.enabled and snapshot.cloud_rain.intensity == 100.0, "scene snapshot validates and includes rain")

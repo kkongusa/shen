@@ -1,5 +1,7 @@
 extends "res://impact_receiver.gd"
 
+const FIRST_NOTE := 36
+const LAST_NOTE := 51
 const PIECES := {
 	36: {"name": "kick", "position": Vector3(0, 0.35, 1.9), "radius": 0.42},
 	38: {"name": "snare", "position": Vector3(-2.2, 2.2, 1.45), "radius": 0.75},
@@ -122,6 +124,10 @@ func launch_points() -> Dictionary:
 		point.y += 0.06 + HailSystem.RADIUS - 0.01
 		points[note] = to_global(point)
 	return points
+
+
+func playable_surfaces() -> Dictionary:
+	return targets.duplicate()
 
 
 func hail_placement(clearance: float) -> Vector3:

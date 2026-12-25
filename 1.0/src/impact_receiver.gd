@@ -161,6 +161,42 @@ func move_receiver(location: Vector3) -> void:
 	global_position = location
 
 
+func launch_points() -> Dictionary:
+	push_error("Instrument does not implement launch points: " + instrument_label)
+	return {}
+
+
+func playable_surfaces() -> Dictionary:
+	push_error("Instrument does not implement playable surfaces: " + instrument_label)
+	return {}
+
+
+func cloud_fit_profile(reference: Transform3D) -> Dictionary:
+	var inverse := reference.affine_inverse()
+	var bounds := AABB()
+	var first := true
+	for mesh in find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == null:
+			return {"error": "Instrument geometry is missing a mesh."}
+		var part: AABB = (inverse * mesh.global_transform) * mesh.get_aabb()
+		bounds = part if first else bounds.merge(part)
+		first = false
+	if first:
+		return {"error": "The instrument has no geometry to fit."}
+	var points := launch_points()
+	var surfaces := playable_surfaces()
+	if points.is_empty() or points.size() != surfaces.size():
+		return {"error": "The instrument's playable surfaces do not match its note map."}
+	var targets := {}
+	for note in points:
+		if not surfaces.has(note) or not is_instance_valid(surfaces[note]) or not surfaces[note] is PhysicsBody3D:
+			return {"error": "The instrument has no playable surface for note %s." % note}
+		var point: Vector3 = points[note]
+		bounds = bounds.expand(inverse * point)
+		targets[note] = {"surface": surfaces[note], "point": point}
+	return {"bounds": bounds, "targets": targets}
+
+
 func refresh_hail_collisions() -> void:
 	var collidable: bool = enabled and (emergence == null or emergence.accepts_hail())
 	for body in find_children("*", "StaticBody3D", true, false):

@@ -324,9 +324,11 @@ func _validate(data: Dictionary, app: Node) -> String:
 			if cloud.has("rotation") and not _number_array(cloud.rotation, 3, -1000000.0, 1000000.0):
 				return "Invalid cloud rotation."
 			for field in ["position", "size", "light_color"]:
-				var limits: Array = {"position": [-1000000.0, 1000000.0], "size": [2.0, 80.0], "light_color": [0.0, 1.0]}[field]
+				var limits: Array = {"position": [-1000000.0, 1000000.0], "size": [2.0, Clouds.MAX_FOOTPRINT_SIZE], "light_color": [0.0, 1.0]}[field]
 				if not cloud.has(field) or not _number_array(cloud[field], 3, limits[0], limits[1]):
 					return "Missing or invalid cloud " + field
+				if field == "size" and float(cloud.size[1]) > Clouds.MAX_HEIGHT:
+					return "Missing or invalid cloud size"
 	error = Instruments.validate_settings(data.get("instruments"))
 	if not error.is_empty():
 		return error

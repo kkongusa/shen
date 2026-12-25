@@ -213,6 +213,13 @@ func launch_points() -> Dictionary:
 	return points
 
 
+func playable_surfaces() -> Dictionary:
+	var surfaces := {}
+	for index in bars.size():
+		surfaces[FIRST_NOTE + index] = bars[index]
+	return surfaces
+
+
 func _spawn_hail(index: int, height: float, midi_velocity: int = 0) -> RigidBody3D:
 	return hail_system.spawn(bars[index].global_position + Vector3(0, height + HAIL_RADIUS + 0.09, 0), Vector3.ZERO, midi_velocity)
 

@@ -51,15 +51,15 @@ func _run() -> void:
 	var index: int = clouds.create_cloud()
 	var score = clouds.emitters[index]
 	check(score.set_target(kit.instrument_id).is_empty(), "select the kit as cloud reference")
-	check(score.fit_above_drum_kit().is_empty(), "fit the cloud to the complete rotated kit")
+	check(score.fit_above_instrument().is_empty(), "fit the cloud to the complete rotated kit")
 	var cloud: Node3D = clouds.objects[index]
 	var original_size: Vector3 = cloud.get_node("Volume").mesh.size
 	kit.scale = Vector3(1.15, 1.0, 1.15)
 	kit.global_position += Vector3(3, 0, 2)
-	check(score.fit_above_drum_kit().is_empty(), "refit the moved and scaled kit")
+	check(score.fit_above_instrument().is_empty(), "refit the moved and scaled kit")
 	check(cloud.get_node("Volume").mesh.size.x > original_size.x and cloud.get_node("Volume").mesh.size.z > original_size.z, "cloud size follows the actual kit scale")
 	kit.scale = Vector3.ONE
-	check(score.fit_above_drum_kit().is_empty(), "refit after restoring scale")
+	check(score.fit_above_instrument().is_empty(), "refit after restoring scale")
 	var size: Vector3 = cloud.get_node("Volume").mesh.size
 	for mesh in kit.find_children("*", "MeshInstance3D", true, false):
 		var bounds: AABB = (cloud.global_transform.affine_inverse() * mesh.global_transform) * mesh.get_aabb()

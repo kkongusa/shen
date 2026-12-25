@@ -40,7 +40,7 @@ var midi_after: SpinBox
 var ignore_velocity: CheckBox
 var drop_height: SpinBox
 var place_target: Button
-var fit_kit: Button
+var fit_instrument: Button
 var view_target: Button
 var calibrate_button: Button
 var midi_status: Label
@@ -77,6 +77,7 @@ func _ready() -> void:
 	position_inputs = _vector_row(layout, "Position (m)", -1000000.0, 1000000.0, 0.1, "position")
 	size_inputs = _vector_row(layout, "Size (m)", 2.0, 80.0, 0.5, "size")
 	for axis in [0, 2]:
+		size_inputs[axis].max_value = clouds.MAX_FOOTPRINT_SIZE
 		size_inputs[axis].step = 0.001
 		size_inputs[axis].custom_arrow_step = 0.5
 	density = _number_row(layout, "Cloud density", 0.05, 3.0, 0.05, "density")
@@ -130,8 +131,8 @@ func _build_midi_tab() -> void:
 	layout.add_child(placement)
 	place_target = _button(placement, "Place above reference", _place_target)
 	place_target.tooltip_text = "Match the reference's position and orientation, then capture its drop pattern. Hail still falls vertically."
-	fit_kit = _button(placement, "Fit drum kit + 1 m", _fit_kit)
-	fit_kit.tooltip_text = "Resize and place this cloud around the complete drum kit with at least 1 m margin on each side."
+	fit_instrument = _button(placement, "Fit instrument + 1 m", _fit_instrument)
+	fit_instrument.tooltip_text = "Resize and place this cloud around the complete instrument with at least 1 m margin on each side."
 	calibrate_button = _button(placement, "Calibrate map", func(): _report(emitter().calibrate()))
 	calibrate_button.tooltip_text = "Capture the reference layout. Default drops follow the cloud, not the receiver. Optional aimed trajectories use the captured world positions."
 	view_target = _button(placement, "View launch map", _view_target)
@@ -238,12 +239,12 @@ func _place_target() -> void:
 		app.status.text = "Cloud placed, rotation aligned and pattern calibrated. Default drops follow the cloud, not the receiver."
 
 
-func _fit_kit() -> void:
+func _fit_instrument() -> void:
 	_stop_moving()
-	var error: String = emitter().fit_above_drum_kit()
+	var error: String = emitter().fit_above_instrument()
 	_report(error)
 	if error.is_empty():
-		app.status.text = "Cloud fitted above the complete drum kit with a 1 m margin and calibrated."
+		app.status.text = "Cloud fitted above the complete instrument with a 1 m margin and calibrated."
 
 
 func _view_target() -> void:
@@ -423,7 +424,7 @@ func update_controls() -> void:
 	ignore_velocity.disabled = score == null
 	drop_height.editable = score != null and not locked
 	place_target.disabled = not reference_available or locked
-	fit_kit.disabled = not reference_available or locked or score.instrument.instrument_type != "drum_kit"
+	fit_instrument.disabled = not reference_available or locked or not instruments.objects.has(score.instrument)
 	calibrate_button.disabled = not reference_available or locked
 	view_target.disabled = not available or app.preview_paused
 	midi_play.disabled = not available or locked or app.preview_paused or score.notes.is_empty()

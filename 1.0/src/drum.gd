@@ -57,6 +57,13 @@ func launch_points() -> Dictionary:
 	return points
 
 
+func playable_surfaces() -> Dictionary:
+	var surfaces := {}
+	for note in 128:
+		surfaces[note] = body
+	return surfaces
+
+
 func hail_placement(clearance: float) -> Vector3:
 	return to_global(Vector3(pad_bounds.get_center().x, pad_bounds.end.y + HailSystem.RADIUS + clearance, pad_bounds.get_center().z))
 
