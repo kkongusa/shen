@@ -64,18 +64,18 @@ func _side_panel(x: float, material: Material) -> void:
 	builder.set_smooth_group(-1)
 	var triangles := Geometry2D.triangulate_polygon(outline)
 	for index in range(0, triangles.size(), 3):
-		for corner in [0, 1, 2]:
+		for corner in [2, 1, 0]:
 			var point := outline[triangles[index + corner]]
 			builder.add_vertex(Vector3(-0.15, point.y, point.x))
-		for corner in [2, 1, 0]:
+		for corner in [0, 1, 2]:
 			var point := outline[triangles[index + corner]]
 			builder.add_vertex(Vector3(0.15, point.y, point.x))
 	for index in outline.size():
 		var a := outline[index]
 		var b := outline[(index + 1) % outline.size()]
 		var vertices := [
-			Vector3(-0.15, a.y, a.x), Vector3(0.15, a.y, a.x), Vector3(0.15, b.y, b.x),
-			Vector3(-0.15, a.y, a.x), Vector3(0.15, b.y, b.x), Vector3(-0.15, b.y, b.x),
+			Vector3(0.15, b.y, b.x), Vector3(0.15, a.y, a.x), Vector3(-0.15, a.y, a.x),
+			Vector3(-0.15, b.y, b.x), Vector3(0.15, b.y, b.x), Vector3(-0.15, a.y, a.x),
 		]
 		for vertex in vertices:
 			builder.add_vertex(vertex)

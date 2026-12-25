@@ -56,6 +56,25 @@ func _run() -> void:
 		var side := signf(panel.position.x)
 		check(mesh_intersects_segment(panel, Vector3(side * 7.0, 5.0, 2.5), Vector3(side * 8.0, 5.0, 2.5)), name + " supports the projecting keybed")
 		check(not mesh_intersects_segment(panel, Vector3(side * 7.0, 10.0, 2.5), Vector3(side * 8.0, 10.0, 2.5)), name + " recedes above the keyboard")
+		check(is_equal_approx(panel.mesh.get_aabb().size.x, 0.3), name + " has 0.3 m thickness")
+		var arrays := panel.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var outside_faces := {"left": false, "right": false, "lower_front": false, "upper_front": false, "keybed_top": false}
+		for index in range(0, vertices.size(), 3):
+			var center := (vertices[index] + vertices[index + 1] + vertices[index + 2]) / 3.0
+			var normal := normals[index]
+			if is_equal_approx(center.x, -0.15) and normal.x < -0.99:
+				outside_faces.left = true
+			elif is_equal_approx(center.x, 0.15) and normal.x > 0.99:
+				outside_faces.right = true
+			elif is_equal_approx(center.z, 3.25) and normal.z > 0.99:
+				outside_faces.lower_front = true
+			elif is_equal_approx(center.z, 1.0) and normal.z > 0.99:
+				outside_faces.upper_front = true
+			elif is_equal_approx(center.y, 6.85) and normal.y > 0.99:
+				outside_faces.keybed_top = true
+		check(not outside_faces.values().has(false), name + " has outward-facing sides and visible edges: " + str(outside_faces))
 	var controls = scene.xylophone_controls
 	controls.select_instance(piano.instrument_id)
 	check(not controls.notes.disabled and not controls.chord_button.disabled and controls.sound.disabled, "piano note and chord controls are enabled without mallet sound selection")
