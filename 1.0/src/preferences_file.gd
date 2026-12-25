@@ -7,6 +7,7 @@ const DEFAULTS := {
 	"scene_file": "", "load_scene_on_start": false,
 	"ui_scale": 1.0, "ambient_volume": 0.1, "music_volume": 1.0,
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
+	"pause_audio": true, "pause_capture": true, "pause_export": true,
 	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
 	"cloud_rain_enabled": false, "cloud_rain_intensity": 50.0,
 	"stars_enabled": false, "stars_mode": 0, "stars_latitude": 0.0, "stars_longitude": 0.0,

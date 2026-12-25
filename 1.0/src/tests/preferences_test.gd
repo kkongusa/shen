@@ -54,6 +54,7 @@ func _run() -> void:
 		"output_directory": folder, "scene_file": json_path, "ui_scale": 1.1,
 		"ambient_volume": 0.23, "music_volume": 0.45,
 		"record_mode": 1, "resolution": 0, "frame_rate": 1,
+		"pause_audio": false, "pause_capture": false, "pause_export": false,
 		"full_ring_out": true, "quiet_threshold_db": -54.0, "quiet_hold_seconds": 0.25,
 	}, true)
 	settings._fill(data)
@@ -71,6 +72,7 @@ func _run() -> void:
 	check(is_equal_approx(root.content_scale_factor, 1.1) and is_equal_approx(scene.ambient_volume_slider.value, 0.23), "UI and audio defaults apply immediately")
 	check(not scene.xylophone.enabled and scene.xylophone.sound_bank == 0 and scene.xylophone.drop_height == 4, "general settings do not rewrite independent instrument instances")
 	check(scene.record_mode.selected == 1 and scene.resolution_choice.selected == 0 and scene.fps_choice.selected == 1, "recording defaults update the actual export controls")
+	check(not settings.values.pause_audio and not settings.values.pause_capture and not settings.values.pause_export, "pause options apply and persist")
 	var hail = scene.get_node("Hail")
 	check(hail.full_ring_out and hail.quiet_threshold_db == -54.0 and hail.quiet_hold_seconds == 0.25, "saved MIDI controls update the real cloud boundary policy")
 	settings.pressed.emit()
@@ -122,6 +124,7 @@ func _run() -> void:
 	await process_frame
 	check(is_equal_approx(restarted.smoothing_slider.value, 4.2), "a new session imports the configured scene JSON only when requested")
 	check(is_equal_approx(root.content_scale_factor, 1.1) and restarted.resolution_choice.selected == 0, "personal defaults survive a new session and scene import")
+	check(not restarted.general_settings.values.pause_audio and not restarted.general_settings.values.pause_capture and not restarted.general_settings.values.pause_export, "pause options survive restart")
 	check(is_equal_approx(restarted.ambient_volume_slider.value, 0.1), "scene-specific volumes intentionally override startup volume defaults")
 	var restarted_hail = restarted.get_node("Hail")
 	check(restarted_hail.full_ring_out and restarted_hail.quiet_threshold_db == -54.0 and restarted_hail.quiet_hold_seconds == 0.25, "all MIDI boundary preferences survive restart and scene import")

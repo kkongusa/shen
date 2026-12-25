@@ -10,6 +10,7 @@ var trace_file: FileAccess
 var trace_failed := false
 var trace_start_usec := 0
 var stage_start_usec := 0
+var render_viewport: SubViewport
 
 
 func _initialize() -> void:
@@ -51,6 +52,9 @@ func _run() -> void:
 		}):
 			_finish()
 			return
+	if not await _wait_while_paused():
+		_finish()
+		return
 	if not _begin("load_scene"):
 		_finish()
 		return
@@ -103,6 +107,7 @@ func _run() -> void:
 	source.set_process(false)
 	source.set_process_input(false)
 	var viewport := SubViewport.new()
+	render_viewport = viewport
 	viewport.size = Vector2i(job.width, job.height)
 	viewport.world_3d = root.world_3d
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -157,6 +162,8 @@ func _run() -> void:
 	for index in water.parameters.size():
 		water.parameters[index].time = take.data.wave_phase[index]
 	for index in frames:
+		if not await _wait_while_paused():
+			break
 		if FileAccess.file_exists(job.cancel):
 			failure = "Export cancelled."
 			break
@@ -261,12 +268,16 @@ func _run() -> void:
 		await process_frame
 		if not _end("wait_process_frame", index):
 			break
+	if failure.is_empty():
+		await _wait_while_paused()
 	_begin("close_ffmpeg_pipe")
 	process.stdio.close()
 	_end("close_ffmpeg_pipe")
 	_begin("wait_ffmpeg")
 	var last_wait_report := Time.get_ticks_usec()
 	while OS.is_process_running(process.pid):
+		if failure.is_empty():
+			await _wait_while_paused()
 		if trace_file != null and Time.get_ticks_usec() - last_wait_report >= 5000000:
 			_trace("heartbeat", "wait_ffmpeg", -1)
 			last_wait_report = Time.get_ticks_usec()
@@ -279,6 +290,8 @@ func _run() -> void:
 	elif not diagnostic.is_empty() and not failure.is_empty():
 		failure += " " + diagnostic
 	process.clear()
+	if failure.is_empty():
+		await _wait_while_paused()
 	if failure.is_empty() and _begin("probe_output"):
 		var probe := []
 		var probe_args := PackedStringArray()
@@ -292,12 +305,42 @@ func _run() -> void:
 		if probe_code != 0 or "\n".join(probe).strip_edges() != expected:
 			failure = "Rendered video has an unexpected frame count or resolution: " + "\n".join(probe).strip_edges()
 		_end("probe_output", -1, {"exit_code": probe_code, "result": "\n".join(probe).strip_edges()})
+	if failure.is_empty():
+		await _wait_while_paused()
 	if failure.is_empty() and _begin("save_output"):
 		var result := DirAccess.rename_absolute(job.temporary_output, job.output)
 		if result != OK:
 			failure = "Cannot save MP4: " + error_string(result)
 		_end("save_output", -1, {"error_code": result})
 	_finish()
+
+func _wait_while_paused() -> bool:
+	if FileAccess.file_exists(job.cancel):
+		failure = "Export cancelled."
+		return false
+	if FileAccess.file_exists(job.pause):
+		if not _write_text(job.progress, "Offline export paused."):
+			failure = "Could not update export progress."
+			return false
+		var previous_mode := SubViewport.UPDATE_DISABLED
+		if is_instance_valid(render_viewport):
+			previous_mode = render_viewport.render_target_update_mode
+			render_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if not _trace("paused", "", -1, {"viewport_paused": is_instance_valid(render_viewport)}):
+			return false
+		while FileAccess.file_exists(job.pause):
+			if FileAccess.file_exists(job.cancel):
+				failure = "Export cancelled."
+				return false
+			await create_timer(0.1, true, false, true).timeout
+		if is_instance_valid(render_viewport):
+			render_viewport.render_target_update_mode = previous_mode
+		if not _write_text(job.progress, "Resuming offline export..."):
+			failure = "Could not update export progress."
+			return false
+		if not _trace("resumed", "", -1):
+			return false
+	return true
 
 
 func _trace(event: String, phase: String, frame: int, details: Dictionary = {}) -> bool:

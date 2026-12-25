@@ -6,6 +6,7 @@ const TakeFile = preload("res://take_file.gd")
 
 var active := false
 var cancelling := false
+var paused := false
 var pid := -1
 var job: Dictionary
 var job_path := ""
@@ -68,10 +69,11 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 		"progress": prefix + ".progress",
 		"result": prefix + ".result",
 		"cancel": prefix + ".cancel",
+		"pause": prefix + ".pause",
 		"debug_log": output.get_base_dir().path_join("%s.debug-%s.jsonl" % [output.get_file(), token]) if debug_enabled else "",
 		"watchdog_log": output.get_base_dir().path_join("%s.debug-%s.watchdog.jsonl" % [output.get_file(), token]) if debug_enabled else "",
 	}
-	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.debug_log, job.watchdog_log]:
+	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.pause, job.debug_log, job.watchdog_log]:
 		if not path.is_empty() and FileAccess.file_exists(path):
 			return "Temporary export file already exists; try again."
 	var probe := FileAccess.open(job.temporary_output, FileAccess.WRITE)
@@ -110,6 +112,12 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 		file.close()
 		return "Could not write export job." + _cleanup() + _debug_suffix()
 	file.close()
+	paused = false
+	if scene.preview_paused and scene.general_settings.values.pause_export:
+		error = _write_pause_request()
+		if not error.is_empty():
+			return error + _cleanup() + _debug_suffix()
+		paused = true
 	var worker_arguments := PackedStringArray([
 		"--path", ProjectSettings.globalize_path("res://"),
 		"--fixed-fps", str(fps), "--disable-vsync",
@@ -135,7 +143,7 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 	cancelling = false
 	last_progress = ""
 	last_check_usec = 0
-	_emit_status("Starting offline export..." + (" " + watchdog_error if not watchdog_error.is_empty() else ""))
+	_emit_status(("Starting paused offline export..." if paused else "Starting offline export...") + (" " + watchdog_error if not watchdog_error.is_empty() else ""))
 	return ""
 
 
@@ -177,6 +185,38 @@ func cancel() -> void:
 	cancelling = true
 	_emit_status("Cancelling export...")
 
+func _write_pause_request() -> String:
+	var file := FileAccess.open(job.pause, FileAccess.WRITE)
+	if file == null:
+		return "Cannot pause offline export: " + error_string(FileAccess.get_open_error())
+	file.store_string("pause")
+	file.flush()
+	if file.get_error() != OK or file.get_length() != 5:
+		file.close()
+		var result := DirAccess.remove_absolute(job.pause)
+		return "Cannot write offline export pause request." + (" Cannot remove the incomplete request: " + error_string(result) if result != OK else "")
+	file.close()
+	return ""
+
+
+func set_paused(value: bool) -> String:
+	if not active or paused == value:
+		return ""
+	if cancelling and value:
+		return "Cannot change pause while export cancellation is in progress."
+	var error := ""
+	if value:
+		error = _write_pause_request()
+	else:
+		var result := DirAccess.remove_absolute(job.pause)
+		if result != OK:
+			error = "Cannot resume offline export: " + error_string(result)
+	if not error.is_empty():
+		return error
+	paused = value
+	_emit_status("Pausing offline export..." if value else "Resuming offline export...")
+	return ""
+
 
 func _complete() -> void:
 	var code := OS.get_process_exit_code(pid)
@@ -196,6 +236,7 @@ func _complete() -> void:
 	error += _cleanup()
 	active = false
 	cancelling = false
+	paused = false
 	pid = -1
 	if error.is_empty():
 		_emit_status("Saved %s%s" % [job.output.get_file(), " " + watchdog_error if not watchdog_error.is_empty() else ""])
@@ -215,7 +256,7 @@ func _emit_status(message: String) -> void:
 
 func _cleanup() -> String:
 	var errors := ""
-	for path in [job_path, job.get("temporary_output", ""), job.get("progress", ""), job.get("result", ""), job.get("cancel", "")]:
+	for path in [job_path, job.get("temporary_output", ""), job.get("progress", ""), job.get("result", ""), job.get("cancel", ""), job.get("pause", "")]:
 		if not path.is_empty() and FileAccess.file_exists(path):
 			var result := DirAccess.remove_absolute(path)
 			if result != OK:

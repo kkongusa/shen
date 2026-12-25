@@ -114,12 +114,18 @@ func _run() -> void:
 		var bad: Dictionary = fire.settings_snapshot()
 		bad.merge(change, true)
 		check(not fire.validate(bad).is_empty(), "reject invalid bonfire data: " + str(change))
+	scene.ocean.get_node("Camera").global_position = fire.global_position + Vector3(0, 2, 4)
+	check(fire.set_parameter("sound", true).is_empty(), "enable fire audio for global pause")
+	await create_timer(0.1).timeout
 	scene._toggle_preview_pause()
 	var held: float = fire.state.clock
 	await create_timer(0.08).timeout
 	panel._refresh()
 	check(fire.state.clock == held and panel.place_button.disabled and not panel.fields.height.editable and not fire.set_parameter("height", 2.0).is_empty(), "preview pause freezes fire and rejects editing")
+	check(fire.audio.stream_paused, "global pause pauses fire audio")
 	scene._toggle_preview_pause()
+	check(not fire.audio.stream_paused, "global resume restores fire audio")
+	fire.set_parameter("sound", false)
 	panel.fields.height.value = 2.6
 	panel.fields.embers.value = 0.8
 	check(is_equal_approx(fire.state.height, 2.6) and is_equal_approx(fire.state.embers, 0.8), "native controls update the actual bonfire")

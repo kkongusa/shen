@@ -136,6 +136,9 @@ application restarts.
   independently from **Instruments...**.
 - **Recording:** real-time/offline mode and offline export resolution/frame
   rate. These do not change the live recorder's viewport-based capture quality.
+- **Pause:** choose whether **Pause** also pauses WAV and ambient/fire audio,
+  active recordings and take capture, and offline exports. All three are on by
+  default. Changes take effect on the next pause.
 - **MIDI:** custom-boundary quiet-tail threshold (**-60 dBFS** by default,
   adjustable from -90 to -20) and hold (**0.15 s** by default, adjustable from
   0.05 to 2 s). Enable **Wait for full sample ring-out** to preserve complete
@@ -1388,7 +1391,7 @@ illumination. Wind response is an artistic approximation.
 
 The optional looping crackle is synthesized originally in source, not a downloaded
 recording. It is positional and distance-attenuated. Preview pause freezes the
-visual fire while audio continues, consistent with the rest of the preview.
+visual fire; its audio also pauses unless disabled in **Settings > Pause**.
 Turn sound off in the panel to silence it.
 
 The main **Save as default** includes the fire in the complete startup scene.
@@ -1465,7 +1468,7 @@ instances and seeds. Older compatible scenes without torches load with none.
 Performance takes capture additions, removals and edits with per-instance
 clocks. Preview pause freezes the visual effects; editing is unavailable during
 pause or offline replay/rendering. Optional crackle follows the bonfire's audio
-recording behavior. The bamboo appearance reuses the bonfire's **ambientCG
+pause and recording behavior. The bamboo appearance reuses the bonfire's **ambientCG
 Wood066 (CC0)** texture; basket geometry and bamboo joints are procedural.
 
 ### Procedural island
@@ -1650,11 +1653,21 @@ resize native Wayland windows, so there these shortcuts instead enlarge or shrin
 the application UI. On Wayland, drag the window borders to resize the window, or
 launch with `GODOT_DISPLAY_DRIVER=x11 make run` for keyboard window resizing.
 
-Use **Pause preview** to stop drawing the 3D scene and updating its waves, and
-limit the preview's frame rate to 15 fps. Audio continues. Click **Resume preview**
-to restore it. You can pause while an offline export runs; progress and cancellation
-remain available, and the separate renderer is unaffected. Resume before starting
-real-time recording or capturing a take.
+Use **Pause** beside Play, or press **Ctrl+P**, to pause the scene, MIDI hail
+and camera flight; click **Resume** or press **Ctrl+P** again to continue. The
+3D preview stops drawing and its frame rate is limited to 15 fps. An individually
+paused cloud remains paused after the global resume.
+
+By default this also pauses WAV, ocean/wind and fire audio, active recordings,
+take capture and offline exports. **Settings > Pause** can exclude each of
+those three groups. Paused recording and take capture omit the paused interval;
+if capture is excluded, it continues recording the paused scene and any audio
+that remains enabled. Export pause takes effect at the next worker checkpoint;
+FFmpeg may finish processing already submitted data, but the result is not
+published until resume. Cancellation remains available while paused.
+
+Pause is temporarily unavailable while a real-time recording is preparing or
+finalizing. Resume before starting a recording or capturing a new take.
 
 ### Recording and rendering an MP4
 

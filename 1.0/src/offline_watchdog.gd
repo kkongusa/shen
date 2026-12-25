@@ -55,6 +55,11 @@ func _run() -> void:
 func _sample() -> bool:
 	var now := Time.get_ticks_usec()
 	var entry := {"event": "heartbeat", "worker_pid": worker_pid}
+	var job: Variant = JSON.parse_string(FileAccess.get_file_as_string(job_path))
+	var paused: bool = job is Dictionary and FileAccess.file_exists(job.get("pause", ""))
+	entry["paused"] = paused
+	if paused:
+		last_change_usec = now
 	var trace := FileAccess.open(trace_path, FileAccess.READ)
 	if trace == null:
 		entry["trace_error"] = error_string(FileAccess.get_open_error())

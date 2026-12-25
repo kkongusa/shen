@@ -198,6 +198,38 @@ func _run() -> void:
 
 	var capture = scene.take_capture
 	var token := "%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var held_path := ProjectSettings.globalize_path("user://flight-held-" + token + ".json")
+	scene.general_settings.values.pause_capture = false
+	check(capture.start(held_path, scene).is_empty(), "start a take that continues while paused")
+	check(flight.start("orbit", 30, 1, 3).is_empty(), "start flight for the continuing take")
+	await create_timer(0.15).timeout
+	scene._toggle_preview_pause()
+	var held_position: Vector3 = camera.global_position
+	await create_timer(0.25).timeout
+	var held_sample: Dictionary = capture.samples.back()
+	check(Vector3(held_sample.position[0], held_sample.position[1], held_sample.position[2]).distance_to(held_position) < 0.1, "continuing take records the held flight position during pause")
+	scene._toggle_preview_pause()
+	flight.stop()
+	capture.stop()
+	var held_take = load("res://take_file.gd").new()
+	check(held_take.load_take(held_path, scene).is_empty(), "continuing take remains valid")
+	if not held_take.audio_path.is_empty():
+		DirAccess.remove_absolute(held_take.audio_path)
+	DirAccess.remove_absolute(held_path)
+	scene.general_settings.values.pause_capture = true
+	var stopped_path := ProjectSettings.globalize_path("user://flight-stopped-" + token + ".json")
+	check(capture.start(stopped_path, scene).is_empty(), "start a take for stop-while-paused test")
+	await create_timer(0.2).timeout
+	scene._toggle_preview_pause()
+	check(capture.paused, "take capture pauses")
+	capture.stop()
+	check(scene.preview_paused and FileAccess.file_exists(stopped_path), "a take can be saved while paused")
+	scene._toggle_preview_pause()
+	var stopped_take = load("res://take_file.gd").new()
+	check(stopped_take.load_take(stopped_path, scene).is_empty(), "take stopped while paused remains valid")
+	if not stopped_take.audio_path.is_empty():
+		DirAccess.remove_absolute(stopped_take.audio_path)
+	DirAccess.remove_absolute(stopped_path)
 	var take_path := ProjectSettings.globalize_path("user://flight-test-" + token + ".json")
 	check(capture.start(take_path, scene).is_empty(), "take starts")
 	capture.set_process(false)

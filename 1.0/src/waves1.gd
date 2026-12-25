@@ -61,7 +61,7 @@ var xylophone: Node3D:
 @onready var record_dialog: FileDialog = $Controls/RecordDialog
 @onready var take_save_dialog: FileDialog = $Controls/TakeSaveDialog
 @onready var take_open_dialog: FileDialog = $Controls/TakeOpenDialog
-@onready var preview_pause: Button = $Controls/Panel/Layout/SettingsButtons/PreviewPause
+@onready var preview_pause: Button = $Controls/Panel/Layout/Buttons/PreviewPause
 @onready var offline_options: ConfirmationDialog = $Controls/OfflineOptions
 @onready var offline_output_dialog: FileDialog = $Controls/OfflineOutputDialog
 @onready var resolution_choice: OptionButton = $Controls/OfflineOptions/Layout/Resolution/Choice
@@ -94,6 +94,7 @@ var preview_camera_process_mode: Node.ProcessMode
 var preview_ripple_process_mode: Node.ProcessMode
 var preview_disable_3d := false
 var preview_max_fps := 0
+var paused_audio: Array[Node] = []
 var use_preferences := true
 var preferences_path := "user://preferences.cfg"
 
@@ -120,6 +121,7 @@ func _ready() -> void:
 	$Controls/Panel/Layout/SettingsButtons/Import.pressed.connect(func(): import_settings_dialog.popup_centered_ratio(0.8))
 	$Controls/Panel/Layout/SettingsButtons/Export.pressed.connect(func(): export_settings_dialog.popup_centered_ratio(0.8))
 	preview_pause.pressed.connect(_toggle_preview_pause)
+	$Controls/Panel/Layout/Buttons.move_child(preview_pause, 1)
 	import_settings_dialog.file_selected.connect(_import_settings)
 	export_settings_dialog.file_selected.connect(_export_settings)
 	record_mode.add_item("Real time")
@@ -167,6 +169,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event.keycode == KEY_U and not event.shift_pressed:
 		$Controls/Panel.visible = not $Controls/Panel.visible
+		get_viewport().set_input_as_handled()
+	elif event.keycode == KEY_P and not event.shift_pressed:
+		if not preview_pause.disabled:
+			_toggle_preview_pause()
 		get_viewport().set_input_as_handled()
 	elif event.keycode in [KEY_PLUS, KEY_EQUAL, KEY_KP_ADD]:
 		_resize_window(1)
@@ -252,16 +258,42 @@ func _stop_recording() -> void:
 
 func _recording_status_changed(message: String) -> void:
 	record_status.text = message
+	if preview_paused and recorder.state == recorder.State.FINALIZING:
+		preview_disable_3d = recorder.previous_disable_3d
+		get_viewport().disable_3d = true
 	_update_recording_controls()
 
 func _toggle_preview_pause() -> void:
-	if not preview_paused and (take_capture.active or recorder.state != recorder.State.IDLE):
-		_recording_status_changed("Stop recording or capturing before pausing the preview.")
+	if not preview_paused and (recorder.state == recorder.State.PREPARING or recorder.state == recorder.State.FINALIZING):
+		_recording_status_changed("Wait for recording preparation or finalization before changing pause.")
 		return
+	var pausing := not preview_paused
+	var pause_export: bool = general_settings.values.pause_export
+	if offline_export.active and ((pausing and pause_export) or (not pausing and offline_export.paused)):
+		var error: String = offline_export.set_paused(pausing)
+		if not error.is_empty():
+			_recording_status_changed(error)
+			return
+	if pausing and general_settings.values.pause_capture:
+		var error: String = take_capture.set_paused(true) if take_capture.active else recorder.set_paused(true)
+		if not error.is_empty():
+			if offline_export.active and offline_export.paused:
+				var rollback: String = offline_export.set_paused(false)
+				if not rollback.is_empty():
+					error += " " + rollback
+			_recording_status_changed("Cannot pause capture: " + error)
+			return
+	elif not pausing:
+		if take_capture.paused:
+			take_capture.set_paused(false)
+		if recorder.paused:
+			recorder.set_paused(false)
 	var water: Node = ocean.get_node("Water")
 	var camera: Node = ocean.get_node("Camera")
 	var viewport := get_viewport()
 	if not preview_paused:
+		if general_settings.values.pause_audio:
+			_pause_audio(self)
 		auto_flight.pause()
 		preview_water_process_mode = water.process_mode
 		preview_camera_process_mode = camera.process_mode
@@ -283,18 +315,38 @@ func _toggle_preview_pause() -> void:
 		Engine.max_fps = preview_max_fps
 		preview_paused = false
 		auto_flight.resume()
-	preview_pause.text = "Resume preview" if preview_paused else "Pause preview"
+		for player in paused_audio:
+			if is_instance_valid(player):
+				player.stream_paused = false
+		paused_audio.clear()
+	preview_pause.text = "Resume" if preview_paused else "Pause"
 	$Hail.set_paused(preview_paused)
 	weather.set_paused(preview_paused)
 	bonfire.set_paused(preview_paused)
 	torches.set_paused(preview_paused)
 	swarm.set_paused(preview_paused)
+	play_button.disabled = preview_paused
 	_update_recording_controls()
+
+func _pause_audio(node: Node) -> void:
+	if node is AudioStreamPlayer or node is AudioStreamPlayer2D or node is AudioStreamPlayer3D:
+		if node.playing and not node.stream_paused:
+			node.stream_paused = true
+			paused_audio.append(node)
+			if not node.stream_paused:
+				_pause_pending_audio(node)
+	for child in node.get_children():
+		_pause_audio(child)
+
+func _pause_pending_audio(player: Node) -> void:
+	await get_tree().process_frame
+	if preview_paused and is_instance_valid(player) and paused_audio.has(player):
+		player.stream_paused = true
 
 func _update_recording_controls() -> void:
 	var busy: bool = recorder.state != recorder.State.IDLE or take_capture.active or offline_export.active
 	var offline := record_mode.selected == 1
-	preview_pause.disabled = take_capture.active or recorder.state != recorder.State.IDLE
+	preview_pause.disabled = not preview_paused and (recorder.state == recorder.State.PREPARING or recorder.state == recorder.State.FINALIZING)
 	record_mode.disabled = busy
 	record_start.disabled = busy or preview_paused
 	record_start.text = "Capture take" if offline else "Start recording"
@@ -326,7 +378,9 @@ func _set_volume(bus_name: String, value: float, label: Label) -> void:
 
 func _exit_tree() -> void:
 	if preview_paused:
-		_toggle_preview_pause()
+		get_viewport().disable_3d = preview_disable_3d
+		Engine.max_fps = preview_max_fps
+		preview_paused = false
 	for bus_name in [ambient_bus, music_bus]:
 		var index := AudioServer.get_bus_index(bus_name)
 		if index > 0:
@@ -374,6 +428,9 @@ func _set_mode(selected: int) -> void:
 	_show_files()
 
 func _play() -> void:
+	if preview_paused:
+		status.text = "Resume before playing music."
+		return
 	if audio_path.is_empty():
 		status.text = "Choose a WAV audio file."
 		return
@@ -412,7 +469,7 @@ func _reset() -> void:
 		_apply_energy()
 
 func _process(_delta: float) -> void:
-	if not music.playing:
+	if preview_paused or not music.playing:
 		return
 	var current_time := maxf(0.0, music.get_playback_position() + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency())
 	current_time = maxf(last_time, current_time)

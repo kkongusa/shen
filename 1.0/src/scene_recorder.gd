@@ -30,6 +30,8 @@ var last_frame_index := -1
 var last_status_second := -1
 var sample_rate := 0
 var audio_frames := 0
+var paused := false
+var paused_usec := 0
 var capture_error := ""
 var writer := Thread.new()
 var mutex := Mutex.new()
@@ -87,6 +89,8 @@ func start(path: String, source: Camera3D) -> String:
 	queue.clear()
 	capture_error = ""
 	audio_frames = 0
+	paused = false
+	paused_usec = 0
 	last_frame_index = -1
 	last_status_second = -1
 	sample_rate = int(AudioServer.get_mix_rate())
@@ -142,6 +146,8 @@ func _begin_recording() -> void:
 func _process(_delta: float) -> void:
 	if state != State.PREPARING and state != State.RECORDING:
 		return
+	if paused:
+		return
 	if not is_instance_valid(source_camera):
 		_finish_with_error("The scene camera was removed.")
 		return
@@ -181,9 +187,11 @@ func stop() -> void:
 		return
 	var count := 0
 	if state == State.RECORDING:
-		count = maxi(1, ceili(float(Time.get_ticks_usec() - start_usec) * FPS / 1000000.0))
-		_capture_audio()
-		_remove_audio_capture()
+		var now := paused_usec if paused else Time.get_ticks_usec()
+		count = maxi(1, ceili(float(now - start_usec) * FPS / 1000000.0))
+		if not paused:
+			_capture_audio()
+			_remove_audio_capture()
 		if audio_frames == 0 and capture_error.is_empty():
 			capture_error = "No audio was captured."
 	else:
@@ -205,11 +213,39 @@ func stop() -> void:
 	viewport = null
 	camera = null
 	state = State.FINALIZING
+	paused = false
+	paused_usec = 0
 	status_changed.emit("Finalizing recording...")
 	mutex.lock()
 	queue.append({"end": count, "error": capture_error})
 	mutex.unlock()
 	available.post()
+
+func set_paused(value: bool) -> String:
+	if state != State.RECORDING or paused == value:
+		return ""
+	if value:
+		_capture_audio()
+		if not capture_error.is_empty():
+			var error := capture_error
+			stop()
+			return error
+		paused_usec = Time.get_ticks_usec()
+		_remove_audio_capture()
+		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		paused = true
+		status_changed.emit("Recording paused.")
+	else:
+		start_usec += Time.get_ticks_usec() - paused_usec
+		paused_usec = 0
+		audio_capture = AudioEffectCapture.new()
+		audio_capture.buffer_length = 5.0
+		AudioServer.add_bus_effect(0, audio_capture)
+		audio_capture.clear_buffer()
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		paused = false
+		status_changed.emit("Recording resumed.")
+	return ""
 
 func _finish_with_error(message: String) -> void:
 	capture_error = message

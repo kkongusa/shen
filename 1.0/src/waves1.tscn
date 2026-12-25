@@ -141,10 +141,10 @@ layout_mode = 2
 [node name="SettingsButtons" type="HFlowContainer" parent="Controls/Panel/Layout"]
 layout_mode = 2
 
-[node name="PreviewPause" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
+[node name="PreviewPause" type="Button" parent="Controls/Panel/Layout/Buttons"]
 layout_mode = 2
-tooltip_text = "Pause the 3D preview and wave simulation to reduce resource use. Audio continues."
-text = "Pause preview"
+tooltip_text = "Pause or resume the scene (Ctrl+P). Choose additional activity in Settings > Pause."
+text = "Pause"
 
 [node name="Ocean" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
 layout_mode = 2

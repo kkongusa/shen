@@ -110,12 +110,20 @@ func _run() -> void:
 	var captured_clouds: Array = scene.get_node("Clouds").settings_snapshot()
 	scene._play()
 	scene._start_take(take_path)
-	check(capture.active and scene.record_start.disabled and not scene.record_stop.disabled and scene.preview_pause.disabled, "take starts through application controls and prevents pausing")
+	check(capture.active and scene.record_start.disabled and not scene.record_stop.disabled and not scene.preview_pause.disabled, "take starts through application controls and can be paused")
 	check(scene.island_controls.get_node("Parameters/Generate").disabled and scene.island_controls.get_node("Parameters/Randomize").disabled, "capturing a take prevents population regeneration")
 	check(not scene.cloud_controls.create_button.disabled and scene.cloud_controls.brightness.editable, "capturing a take leaves live cloud controls available")
 	if not capture.active:
 		quit(1)
 		return
+	await create_timer(0.25).timeout
+	scene.preview_pause.pressed.emit()
+	var paused_audio_frames: int = capture.audio_frames
+	var paused_sample_count: int = capture.samples.size()
+	await create_timer(1.0).timeout
+	check(capture.paused and capture.audio_frames == paused_audio_frames and capture.samples.size() == paused_sample_count, "pause freezes take audio and samples")
+	scene.preview_pause.pressed.emit()
+	check(not capture.paused, "take capture resumes")
 	var origin := camera.global_position
 	var start := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - start < 1300:
@@ -133,6 +141,7 @@ func _run() -> void:
 		quit(1)
 		return
 	check(take.data.samples.size() > 2, "take captures multiple camera samples")
+	check(float(take.data.duration) < 2.5, "paused time is excluded from the take")
 	check(JSON.stringify(take.data.settings.clouds) == JSON.stringify(captured_clouds), "offline take captures cloud position, volume and central light")
 	scene.cloud_controls._delete()
 	check(take.data.settings.clouds.size() == 1, "later cloud deletion does not change the captured take")
@@ -158,6 +167,9 @@ func _run() -> void:
 	var wav_info := []
 	var code := OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,channels", "-of", "csv=p=0", take.audio_path]), wav_info, true)
 	check(code == 0 and "\n".join(wav_info).strip_edges() == "pcm_f32le,2", "take audio is float WAV")
+	var wav_duration := []
+	code = OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", take.audio_path]), wav_duration, true)
+	check(code == 0 and absf(float("\n".join(wav_duration).strip_edges()) - float(take.data.duration)) < 0.15, "take audio and timeline stay synchronized across pause")
 	var invalid: Dictionary = take.data.duplicate(true)
 	invalid.audio_file = "missing.wav"
 	var invalid_file := FileAccess.open(invalid_path, FileAccess.WRITE)
@@ -179,6 +191,24 @@ func _run() -> void:
 	var actual_watchdog_pid: int = exporter.watchdog_pid
 	if exporter.active:
 		var deadline := Time.get_ticks_msec() + 180000
+		while not FileAccess.file_exists(exporter.job.progress) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(exporter.paused and FileAccess.get_file_as_string(exporter.job.progress).contains("paused"), "new export waits while globally paused")
+		await create_timer(0.4).timeout
+		check(exporter.active and not FileAccess.file_exists(output), "paused export does not finish")
+		scene.preview_pause.pressed.emit()
+		check(not exporter.paused and not scene.preview_paused, "global resume restarts the export")
+		while exporter.active and not FileAccess.get_file_as_string(exporter.job.progress).begins_with("Rendering") and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(exporter.active, "export is active before a mid-render pause")
+		if exporter.active:
+			scene.preview_pause.pressed.emit()
+			while exporter.active and not FileAccess.get_file_as_string(exporter.job.progress).contains("paused") and Time.get_ticks_msec() < deadline:
+				await process_frame
+			check(exporter.active and exporter.paused, "an active export reaches the pause boundary")
+			await create_timer(0.4).timeout
+			check(exporter.active and not FileAccess.file_exists(output), "mid-render pause holds the output")
+			scene.preview_pause.pressed.emit()
 		while exporter.active and Time.get_ticks_msec() < deadline:
 			await process_frame
 		check(not exporter.active, "offline export finishes")
@@ -197,6 +227,7 @@ func _run() -> void:
 		var entries_valid := true
 		var worker_display := ""
 		var draw_details := false
+		var viewport_paused := false
 		for line in FileAccess.get_file_as_string(debug_path).split("\n", false):
 			var entry: Variant = JSON.parse_string(line)
 			if typeof(entry) != TYPE_DICTIONARY:
@@ -208,6 +239,8 @@ func _run() -> void:
 				worker_display = str(entry.get("display_driver", "")).to_lower()
 			if entry.get("event") == "worker_finish":
 				finish_seen = entry.get("error") == ""
+			if entry.get("event") == "paused" and entry.get("viewport_paused", false):
+				viewport_paused = true
 			if entry.get("frame") == 0 and entry.get("event") in ["begin", "end"]:
 				var phase: String = entry.get("phase", "")
 				var key: String = phase + ":" + entry.event
@@ -217,6 +250,7 @@ func _run() -> void:
 				if entry.event == "begin" and phase == "wait_frame_draw":
 					draw_details = entry.has("frames_drawn") and entry.has("window_mode") and entry.has("window_can_draw") and entry.has("viewport_update_mode") and entry.has("gpu_buffer_bytes") and entry.has("encoder_pid")
 		check(entries_valid and start_seen and finish_seen, "debug log is valid JSONL with export metadata and outcome")
+		check(viewport_paused, "mid-render pause disables the export viewport")
 		check(draw_details, "draw wait includes window, viewport and GPU memory diagnostics")
 		if DisplayServer.get_name().to_lower() == "wayland":
 			check(worker_display == "wayland", "offline worker uses the preview's Wayland display driver")
@@ -297,6 +331,8 @@ func _run() -> void:
 		if error.is_empty():
 			cancelled_debug_path = exporter.job.debug_log
 			cancelled_watchdog_path = exporter.job.watchdog_log
+			scene.preview_pause.pressed.emit()
+			check(exporter.paused, "cancellation test pauses the export")
 			exporter.cancel()
 			deadline = Time.get_ticks_msec() + 180000
 			while exporter.active and Time.get_ticks_msec() < deadline:
@@ -304,6 +340,7 @@ func _run() -> void:
 			check(not exporter.active and last_status[0].contains("cancelled"), "offline export cancellation is reported")
 			check(FileAccess.get_file_as_string(cancelled_output) == "existing output", "cancellation preserves existing output")
 			check(FileAccess.file_exists(cancelled_debug_path) and FileAccess.get_file_as_string(cancelled_debug_path).contains("worker_finish"), "cancelled export retains its debug log")
+			scene.preview_pause.pressed.emit()
 		var short_take: Dictionary = take.data.duplicate(true)
 		var last_sample: Dictionary = short_take.samples.back().duplicate(true)
 		last_sample.time = 0.1
@@ -315,15 +352,19 @@ func _run() -> void:
 		var short_file := FileAccess.open(short_take_path, FileAccess.WRITE)
 		short_file.store_string(JSON.stringify(short_take))
 		short_file.close()
+		scene.general_settings.values.pause_export = false
+		scene.preview_pause.pressed.emit()
 		error = exporter.start(short_take_path, normal_output, 320, 180, 10, scene)
 		check(error.is_empty(), "non-debug export starts: " + error)
 		if error.is_empty():
+			check(not exporter.paused, "export preference can leave an export running while the scene is paused")
 			check(exporter.job.debug_log.is_empty() and exporter.job.watchdog_log.is_empty(), "non-debug export does not create debug logs")
 			deadline = Time.get_ticks_msec() + 180000
 			while exporter.active and Time.get_ticks_msec() < deadline:
 				await process_frame
 			check(not exporter.active and last_status[0].begins_with("Saved ") and FileAccess.file_exists(normal_output), "non-debug export completes")
-	scene.preview_pause.pressed.emit()
+		scene.preview_pause.pressed.emit()
+		scene.general_settings.values.pause_export = true
 	check(not scene.preview_paused and not root.disable_3d, "preview can resume after offline exports")
 	if failures == 0:
 		for path in [take_path, take.audio_path, output, first_path, last_path, decoded_audio_path, invalid_path, cancelled_output, debug_path, watchdog_path, cancelled_debug_path, cancelled_watchdog_path, fake_trace_path, fake_job_path, fake_watchdog_path, short_take_path, normal_output]:

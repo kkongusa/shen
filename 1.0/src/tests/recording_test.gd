@@ -27,6 +27,7 @@ func _run() -> void:
 	var last_frame_path := ProjectSettings.globalize_path("user://waves1-recording-test-%s-last.png" % token)
 	var audio_path := ProjectSettings.globalize_path("user://waves1-recording-test-%s.f32" % token)
 	var exit_output := ProjectSettings.globalize_path("user://waves1-recording-test-%s-exit.mp4" % token)
+	var paused_output := ProjectSettings.globalize_path("user://waves1-recording-test-%s-paused.mp4" % token)
 	var exit_audio_path := ProjectSettings.globalize_path("user://waves1-recording-test-%s-exit.f32" % token)
 	var existing := FileAccess.open(output, FileAccess.WRITE)
 	existing.store_string("existing output")
@@ -68,9 +69,24 @@ func _run() -> void:
 		await process_frame
 		quit(1)
 		return
-	check(scene.record_start.disabled and not scene.record_stop.disabled and scene.preview_pause.disabled, "recording controls reflect active state and prevent pausing")
+	var recording_start := Time.get_ticks_usec()
+	check(scene.record_start.disabled and not scene.record_stop.disabled and not scene.preview_pause.disabled, "recording can be paused")
 	scene.ripples.drop()
 	await create_timer(0.5).timeout
+	scene.preview_pause.pressed.emit()
+	var paused_audio_frames: int = recorder.audio_frames
+	var paused_frame_index: int = recorder.last_frame_index
+	await create_timer(1.0).timeout
+	check(recorder.paused and recorder.audio_frames == paused_audio_frames and recorder.last_frame_index == paused_frame_index, "pause freezes recording audio and video")
+	scene.preview_pause.pressed.emit()
+	check(not recorder.paused and not scene.music.stream_paused, "recording and music resume together")
+	scene.general_settings.values.pause_capture = false
+	scene.preview_pause.pressed.emit()
+	var continued_audio_frames: int = recorder.audio_frames
+	await create_timer(0.25).timeout
+	check(not recorder.paused and recorder.audio_frames > continued_audio_frames, "capture preference can leave a recording running")
+	scene.preview_pause.pressed.emit()
+	scene.general_settings.values.pause_capture = true
 	await RenderingServer.frame_post_draw
 	if recorder.state != recorder.State.RECORDING:
 		check(false, "recording remains active while capturing preview: " + scene.record_status.text)
@@ -89,6 +105,7 @@ func _run() -> void:
 	scene.ambient_volume_slider.value = 0.0
 	await create_timer(1.2).timeout
 	scene.record_stop.pressed.emit()
+	var recording_wall_duration := float(Time.get_ticks_usec() - recording_start) / 1000000.0
 	check(recorder.state == recorder.State.FINALIZING and scene.record_start.disabled, "stop begins finalization")
 	deadline = Time.get_ticks_msec() + 120000
 	while recorder.state != recorder.State.IDLE and Time.get_ticks_msec() < deadline:
@@ -115,6 +132,7 @@ func _run() -> void:
 			check(not audio.is_empty() and audio.codec_name == "aac", "MP4 contains AAC audio")
 			if not video.is_empty() and not audio.is_empty():
 				check(float(video.duration) >= 3.0 and absf(float(video.duration) - float(audio.duration)) < 0.1, "audio and video durations match")
+				check(float(video.duration) < recording_wall_duration - 0.65, "recording excludes the paused interval")
 				print("RECORDING DURATION ", video.duration, " STATUS ", scene.record_status.text)
 		var decode := []
 		code = OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffmpeg", "-v", "error", "-n", "-i", output, "-frames:v", "1", frame_path]), decode, true)
@@ -151,6 +169,19 @@ func _run() -> void:
 			var muted_rms := _rms(bytes, 2.9, 3.3)
 			print("AUDIO RMS music=", music_rms, " ambient=", ambient_rms, " muted=", muted_rms)
 			check(music_rms > 0.001 and ambient_rms > 0.001 and muted_rms < 0.001, "recording captures independently controlled music and ocean sound")
+	check(recorder.start(paused_output, scene.ocean.get_node("Camera")).is_empty(), "start recording for stop-while-paused test")
+	while recorder.state == recorder.State.PREPARING:
+		await process_frame
+	await create_timer(0.3).timeout
+	scene._toggle_preview_pause()
+	scene.record_stop.pressed.emit()
+	check(scene.preview_paused and root.disable_3d and recorder.state == recorder.State.FINALIZING, "stopping a paused recording keeps the preview paused")
+	scene._toggle_preview_pause()
+	check(not scene.preview_paused and not root.disable_3d, "preview can resume while the stopped recording finalizes")
+	deadline = Time.get_ticks_msec() + 15000
+	while recorder.state != recorder.State.IDLE and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(FileAccess.file_exists(paused_output) and recorder.state == recorder.State.IDLE, "stopping while paused saves the recording")
 	scene.xylophone_controls.enabled.button_pressed = true
 	scene.xylophone.drop_height = 4.0
 	scene.cloud_controls._create()
@@ -167,6 +198,8 @@ func _run() -> void:
 	var finish := Time.get_ticks_msec() + 2000
 	while Time.get_ticks_msec() < finish:
 		await process_frame
+	scene._toggle_preview_pause()
+	check(recorder.paused, "active recording pauses before closing")
 	scene.queue_free()
 	deadline = Time.get_ticks_msec() + 15000
 	while is_instance_valid(scene) and Time.get_ticks_msec() < deadline:
@@ -182,7 +215,7 @@ func _run() -> void:
 			var hail_rms := _rms(bytes, 0.8, 1.8)
 			print("RECORDED HAIL RMS ", hail_rms)
 			check(hail_rms > 0.001, "real-time video captures cloud-launched MIDI collision audio with music and ocean muted")
-	for path in [output, frame_path, last_frame_path, audio_path, exit_output, exit_audio_path]:
+	for path in [output, frame_path, last_frame_path, audio_path, exit_output, exit_audio_path, paused_output]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	print("Recording integration: ", "PASS" if failures == 0 else "FAIL")

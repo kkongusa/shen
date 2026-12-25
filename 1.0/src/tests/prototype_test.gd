@@ -84,6 +84,7 @@ func run() -> void:
 		check(window_size == Vector2i(1440, 900), "startup window is 1440x900: %s" % window_size)
 	var panel_bounds: Rect2 = scene.get_node("Controls/Panel").get_global_rect()
 	check(panel_bounds.end.y <= root.get_visible_rect().end.y, "full control panel fits the startup viewport")
+	check(scene.get_node("Controls/Panel/Layout/Buttons/Audio").get_global_rect().end.x <= panel_bounds.end.x, "playback controls including pause fit the main panel")
 	var resize_key := InputEventKey.new()
 	resize_key.pressed = true
 	resize_key.ctrl_pressed = true
@@ -111,6 +112,12 @@ func run() -> void:
 	root.push_input(resize_key)
 	await create_timer(0.2).timeout
 	check(is_equal_approx(root.content_scale_factor, 1.0) and DisplayServer.window_get_size() == window_size, "resize shortcut does not interfere with text editing")
+	var focused_pause := InputEventKey.new()
+	focused_pause.pressed = true
+	focused_pause.ctrl_pressed = true
+	focused_pause.keycode = KEY_P
+	root.push_input(focused_pause)
+	check(not scene.preview_paused, "pause shortcut does not interfere with text editing")
 	text_input.queue_free()
 	await process_frame
 	if DisplayServer.get_name() == "Wayland":
@@ -128,18 +135,38 @@ func run() -> void:
 	var camera_mode: Node.ProcessMode = camera.process_mode
 	var old_disable_3d := root.disable_3d
 	var old_max_fps := Engine.max_fps
+	var ocean_audio: AudioStreamPlayer = scene.ocean.get_node("OceanAudioPlayer")
+	var wind_audio: AudioStreamPlayer = scene.ocean.get_node("WindAudioPlayer")
+	wind_audio.stream_paused = true
+	scene._play()
+	await create_timer(0.2).timeout
 	scene.preview_pause.pressed.emit()
-	check(scene.preview_paused and root.disable_3d and scene.preview_pause.text == "Resume preview", "pause disables 3D while keeping its resume control")
+	check(scene.preview_paused and root.disable_3d and scene.preview_pause.text == "Resume", "pause disables 3D while keeping its resume control")
 	check(not water.can_process() and not water.wave_generator.can_process() and not camera.can_process(), "pause stops wave simulation and camera processing")
 	check(Engine.max_fps > 0 and Engine.max_fps <= 15 and scene.record_start.disabled, "pause reduces preview frame rate and prevents recording")
+	check(scene.music.stream_paused and ocean_audio.stream_paused and wind_audio.stream_paused, "global pause pauses music and ambient audio")
+	var paused_music: float = scene.music.get_playback_position()
 	var paused_time: float = water.time
 	await create_timer(0.3).timeout
 	check(is_equal_approx(water.time, paused_time), "wave simulation stays paused over time")
-	scene.preview_pause.pressed.emit()
+	check(absf(scene.music.get_playback_position() - paused_music) < 0.05, "music playhead stays paused")
+	var pause_key := InputEventKey.new()
+	pause_key.pressed = true
+	pause_key.ctrl_pressed = true
+	pause_key.keycode = KEY_P
+	root.push_input(pause_key)
 	check(not scene.preview_paused and root.disable_3d == old_disable_3d and Engine.max_fps == old_max_fps, "resume restores 3D and previous frame limit")
 	check(water.process_mode == water_mode and camera.process_mode == camera_mode and not scene.record_start.disabled, "resume restores processing and recording")
+	check(not scene.music.stream_paused and not ocean_audio.stream_paused and wind_audio.stream_paused, "resume preserves audio that was independently paused")
 	await create_timer(0.15).timeout
 	check(water.time > paused_time, "wave simulation advances again after resuming")
+	wind_audio.stream_paused = false
+	scene.general_settings.values.pause_audio = false
+	scene.preview_pause.pressed.emit()
+	check(not scene.music.stream_paused and not ocean_audio.stream_paused, "audio preference can leave music and ambience playing")
+	scene.preview_pause.pressed.emit()
+	scene.general_settings.values.pause_audio = true
+	scene._stop()
 	var island = scene.get_node("Island")
 	var island_controls = scene.island_controls
 	for resolution in [2048, 4096, 8192]:
@@ -244,8 +271,6 @@ func run() -> void:
 	scene.get_node("Controls/Panel").visible = panel_visible
 	var ambient_index := AudioServer.get_bus_index(scene.ambient_bus)
 	var music_index := AudioServer.get_bus_index(scene.music_bus)
-	var ocean_audio: AudioStreamPlayer = scene.ocean.get_node("OceanAudioPlayer")
-	var wind_audio: AudioStreamPlayer = scene.ocean.get_node("WindAudioPlayer")
 	check(ambient_index > 0 and music_index > 0 and ambient_index != music_index, "ambient and music use separate buses")
 	check(ocean_audio.bus == scene.ambient_bus and wind_audio.bus == scene.ambient_bus and scene.music.bus == scene.music_bus, "sources are routed to their respective buses")
 	check(ocean_audio.playing and wind_audio.playing, "original ocean and wind sounds play")
@@ -291,7 +316,7 @@ func run() -> void:
 	check(scene.ocean.get_node("Water").parameters[0].foam_amount > foam_baseline, "playing a bass note increases foam")
 	scene.preview_pause.pressed.emit()
 	await create_timer(0.1).timeout
-	check(scene.music.playing and ocean_audio.playing and wind_audio.playing, "pausing the preview leaves audio playing")
+	check(scene.music.stream_paused and ocean_audio.stream_paused and wind_audio.stream_paused, "pausing the preview also pauses audio")
 	scene.preview_pause.pressed.emit()
 	var mood = scene.get_node("Controls/Panel/Layout/Mood")
 	check(mood.blend_material.shader != null, "mood blend shader is available in the runtime")

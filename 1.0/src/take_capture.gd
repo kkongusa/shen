@@ -9,6 +9,8 @@ const MAX_AUDIO_BYTES := 4294967259
 const FLIGHT_SAMPLE_INTERVAL := 1.0 / 60.0
 
 var active := false
+var paused := false
+var paused_usec := 0
 var app: Node
 var camera: Camera3D
 var flight: Node
@@ -77,6 +79,8 @@ func start(path: String, scene: Node) -> String:
 	effect.clear_buffer()
 	start_usec = Time.get_ticks_usec()
 	active = true
+	paused = false
+	paused_usec = 0
 	scene.ripples.event_occurred.connect(_ripple_event)
 	scene.get_node("Hail").collided.connect(_impact_event)
 	scene.weather.changed.connect(_weather_event)
@@ -90,7 +94,7 @@ func start(path: String, scene: Node) -> String:
 
 
 func _process(_delta: float) -> void:
-	if not active:
+	if not active or paused:
 		return
 	var error := _capture_audio()
 	if not error.is_empty():
@@ -106,17 +110,19 @@ func _process(_delta: float) -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if active:
+	if active and not paused:
 		performance.capture(float(Time.get_ticks_usec() - start_usec) / 1000000.0, app)
 
 
 func stop() -> void:
 	if not active:
 		return
-	var now := Time.get_ticks_usec()
+	var now := paused_usec if paused else Time.get_ticks_usec()
 	var duration := float(now - start_usec) / 1000000.0
-	var error := _capture_audio()
-	_remove_effect()
+	var error := ""
+	if not paused:
+		error = _capture_audio()
+		_remove_effect()
 	if error.is_empty() and audio_frames == 0:
 		error = "No audio was captured."
 	if error.is_empty():
@@ -129,6 +135,8 @@ func stop() -> void:
 	audio.close()
 	audio = null
 	active = false
+	paused = false
+	paused_usec = 0
 	_disconnect_flight()
 	_disconnect_ripples()
 	if error.is_empty():
@@ -174,6 +182,34 @@ func stop() -> void:
 	else:
 		status_changed.emit("Saved take %s" % destination.get_file())
 
+func set_paused(value: bool) -> String:
+	if not active or paused == value:
+		return ""
+	if value:
+		var error := _capture_audio()
+		if not error.is_empty():
+			_abort(error)
+			return error
+		paused_usec = Time.get_ticks_usec()
+		_capture_until(paused_usec)
+		performance.capture(float(paused_usec - start_usec) / 1000000.0, app)
+		_remove_effect()
+		paused = true
+		status_changed.emit("Take capture paused.")
+	else:
+		start_usec += Time.get_ticks_usec() - paused_usec
+		paused_usec = 0
+		effect = AudioEffectCapture.new()
+		effect.buffer_length = 5.0
+		AudioServer.add_bus_effect(0, effect)
+		effect.clear_buffer()
+		paused = false
+		status_changed.emit("Take capture resumed.")
+	return ""
+
+func _now_usec() -> int:
+	return paused_usec if paused else Time.get_ticks_usec()
+
 
 func _capture_audio() -> String:
 	if effect.get_discarded_frames() > 0:
@@ -215,8 +251,9 @@ func _capture_until(timestamp: int) -> void:
 	var waves := []
 	for cascade in app.ocean.get_node("Water").parameters:
 		waves.append([cascade.displacement_scale, cascade.foam_amount])
-	var transform: Transform3D = flight.pose_at_usec(timestamp) if flight.active else camera.global_transform
-	if flight.active and not samples.is_empty():
+	var flight_moving: bool = flight.active and flight.paused_usec == 0
+	var transform: Transform3D = flight.pose_at_usec(timestamp) if flight_moving else camera.global_transform
+	if flight_moving and not samples.is_empty():
 		var previous: Dictionary = samples.back()
 		var sample_time: float = previous.time + FLIGHT_SAMPLE_INTERVAL
 		while sample_time < time:
@@ -235,12 +272,12 @@ func _capture_until(timestamp: int) -> void:
 
 func _flight_transition() -> void:
 	if active:
-		_capture_until(Time.get_ticks_usec())
+		_capture_until(_now_usec())
 
 func _ripple_event(kind: String, position: Vector2, strength: float, radius: float) -> void:
 	if active:
 		ripple_events.append({
-			"time": float(Time.get_ticks_usec() - start_usec) / 1000000.0,
+			"time": float(_now_usec() - start_usec) / 1000000.0,
 			"kind": kind, "position": [position.x, position.y], "strength": strength, "radius": radius,
 		})
 
@@ -248,7 +285,7 @@ func _ripple_event(kind: String, position: Vector2, strength: float, radius: flo
 func _impact_event(stone: RigidBody3D, receiver: Node3D, note: int) -> void:
 	var position := stone.global_position
 	performance.impacts.append({
-		"time": float(Time.get_ticks_usec() - start_usec) / 1000000.0,
+		"time": float(_now_usec() - start_usec) / 1000000.0,
 		"hail": stone.get_meta("launch_id"),
 		"receiver": "water" if receiver.instrument_id.is_empty() else receiver.instrument_id,
 		"type": "water" if receiver.instrument_type.is_empty() else receiver.instrument_type,
@@ -269,7 +306,7 @@ func _disconnect_ripples() -> void:
 func _weather_event(at_time: float = -1.0) -> void:
 	if not active:
 		return
-	var time := float(Time.get_ticks_usec() - start_usec) / 1000000.0 if at_time < 0.0 else at_time
+	var time := float(_now_usec() - start_usec) / 1000000.0 if at_time < 0.0 else at_time
 	if not weather_track.is_empty() and time == float(weather_track.back().time):
 		weather_track.pop_back()
 	weather_track.append({"time": time, "state": app.weather.settings_snapshot()})
