@@ -3,6 +3,7 @@ extends Node3D
 signal changed
 signal launch_proximity_reached
 signal launch_proximity_missed
+signal show_action_result(action: String, request_id: String, error: String)
 
 const Lettering = preload("res://swarm_font.gd")
 const Profiles = preload("res://swarm_profiles.gd")
@@ -425,6 +426,10 @@ func _legacy_positions(time: float, stage: Dictionary) -> PackedVector3Array:
 		point += Vector3(sin(time * 0.7 + phases[index].x), sin(time * 0.9 + phases[index].y), 0.0) * drift * pow(sin(float(stage.progress) * PI), 2.0)
 		result.append(point)
 	return result
+
+
+func request_show_action(action: String, request_id: String = "") -> void:
+	show_action_result.emit(action, request_id, command(action))
 
 
 func command(action: String) -> String:

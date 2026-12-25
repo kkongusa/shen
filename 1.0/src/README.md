@@ -1319,6 +1319,17 @@ the optional cloud MIDI action separately. Preview scrubbing and take replay do
 not emit these events. The distance remains the **Start cloud MIDI within (m)**
 setting, including when no cloud is selected.
 
+The swarm and each cloud's MIDI emitter expose an initial shared show-action
+contract: `request_show_action(action, request_id)` emits
+`show_action_result(action, request_id, error)`. An empty error means the
+request was accepted, not that playback or movement has finished; unknown or
+failed actions report an error. Results are emitted synchronously, so connect
+before requesting an action. The swarm supports `start`, `resume`, `pause`,
+`disperse` and `return`; the cloud MIDI emitter currently supports `play`.
+The swarm MIDI cue coordinator connects the proximity signal directly to the
+selected emitter's `play` show action, and updates the binding if clouds change.
+This is a starting point for show composition, not yet a full show DSL.
+
 Launches and returns follow a shared curved, leader-style route. Members leave
 and arrive at slightly different times, gather into a loose traveling cluster,
 and weave individually rather than stretching into a rectangular fan. At the

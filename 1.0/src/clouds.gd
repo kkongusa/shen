@@ -34,6 +34,13 @@ func target(id: String) -> Node3D:
 	return get_parent().get_node("WaterReceiver") if id == "water" else get_node("../Instruments").get_instrument(id)
 
 
+func find_cloud_index(id: String) -> int:
+	for index in configurations.size():
+		if configurations[index].id == id:
+			return index
+	return -1
+
+
 func any_active() -> bool:
 	for emitter in emitters:
 		if emitter.active:

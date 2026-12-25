@@ -6,6 +6,7 @@ const MidiFile = preload("res://midi_file.gd")
 const WavFile = preload("res://wav_file.gd")
 const AudioLevel = preload("res://audio_level.gd")
 const SettingsFile = preload("res://settings_file.gd")
+const SwarmMidiCue = preload("res://swarm_midi_cue.gd")
 const MAX_BASS_NOTE := 60
 const DECAY_SECONDS := 0.75
 const ANALYSIS_INTERVAL := 1.0 / 30.0
@@ -99,6 +100,7 @@ var preview_max_fps := 0
 var paused_audio: Array[Node] = []
 var use_preferences := true
 var preferences_path := "user://preferences.cfg"
+var swarm_midi_cue: RefCounted
 
 func _ready() -> void:
 	_set_default_window_size()
@@ -148,8 +150,8 @@ func _ready() -> void:
 	fps_choice.select(2)
 	_update_recording_controls()
 	$Clouds.playback_changed.connect(xylophone_controls.update_controls)
-	swarm.changed.connect(_sync_swarm_midi_cue)
-	_sync_swarm_midi_cue()
+	swarm_midi_cue = SwarmMidiCue.new()
+	swarm_midi_cue.initialize(swarm, $Clouds, _on_swarm_midi_action_result, _on_swarm_midi_cloud_missing, _on_swarm_launch_proximity_missed)
 	music.finished.connect(_stop)
 	mode_selector.add_item("MIDI notes + matching WAV", Mode.MIDI)
 	mode_selector.add_item("Audio reactive (WAV only)", Mode.AUDIO)
@@ -166,34 +168,24 @@ func _swarm_midi_message(text: String) -> void:
 	status.text = "Swarm MIDI: " + text
 	swarm_midi_cue_status.emit(text)
 
-func _sync_swarm_midi_cue() -> void:
-	var enabled: bool = not swarm.state.midi_cloud_id.is_empty()
-	if enabled and not swarm.launch_proximity_reached.is_connected(_on_swarm_launch_proximity_reached):
-		swarm.launch_proximity_reached.connect(_on_swarm_launch_proximity_reached)
-		swarm.launch_proximity_missed.connect(_on_swarm_launch_proximity_missed)
-	elif not enabled and swarm.launch_proximity_reached.is_connected(_on_swarm_launch_proximity_reached):
-		swarm.launch_proximity_reached.disconnect(_on_swarm_launch_proximity_reached)
-		swarm.launch_proximity_missed.disconnect(_on_swarm_launch_proximity_missed)
-
-func _on_swarm_launch_proximity_reached() -> void:
-	var cloud_id: String = swarm.state.midi_cloud_id
-	if cloud_id.is_empty():
+func _on_swarm_midi_action_result(action: String, request_id: String, error: String, cloud_id: String) -> void:
+	if action != "play" or request_id != SwarmMidiCue.REQUEST_ID:
 		return
-	var clouds = $Clouds
-	for index in clouds.configurations.size():
-		if clouds.configurations[index].id == cloud_id:
-			var error: String = clouds.emitters[index].play()
-			if not error.is_empty():
-				_swarm_midi_message(error)
-			else:
-				_stop_music()
-				_swarm_midi_message("Started MIDI for cloud %d." % (index + 1))
-			return
+	if not error.is_empty():
+		_swarm_midi_message(error)
+		return
+	_stop_music()
+	var index: int = $Clouds.find_cloud_index(cloud_id)
+	if index >= 0:
+		_swarm_midi_message("Started MIDI for cloud %d." % (index + 1))
+	else:
+		_swarm_midi_message("MIDI started, but the selected cloud no longer exists.")
+
+func _on_swarm_midi_cloud_missing() -> void:
 	_swarm_midi_message("The selected cloud no longer exists. Choose another cloud and apply the configuration.")
 
 func _on_swarm_launch_proximity_missed() -> void:
-	if not swarm.state.midi_cloud_id.is_empty():
-		_swarm_midi_message("The swarm did not reach the MIDI start distance during its launch.")
+	_swarm_midi_message("The swarm did not reach the MIDI start distance during its launch.")
 
 func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed):

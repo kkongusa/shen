@@ -3,6 +3,7 @@ extends Node
 signal status_changed
 signal impact(expected_time: float, actual_time: float, note: int, velocity: int)
 signal finished
+signal show_action_result(action: String, request_id: String, error: String)
 
 const MidiFile = preload("res://midi_file.gd")
 const HailSystem = preload("res://hail_system.gd")
@@ -316,6 +317,11 @@ func _filter_notes() -> void:
 			notes.append(note)
 	if not path.is_empty():
 		_status("%d playable notes; %d drums and %d out-of-range notes skipped." % [notes.size(), skipped_drums, skipped_range])
+
+
+func request_show_action(action: String, request_id: String = "") -> void:
+	var error := play() if action == "play" else "Unknown cloud MIDI show action: " + action
+	show_action_result.emit(action, request_id, error)
 
 
 func play() -> String:
