@@ -75,8 +75,12 @@ func _run() -> void:
 			elif is_equal_approx(center.y, 6.85) and normal.y > 0.99:
 				outside_faces.keybed_top = true
 		check(not outside_faces.values().has(false), name + " has outward-facing sides and visible edges: " + str(outside_faces))
+	var keybed: MeshInstance3D = piano.get_node("KeyboardKeybed")
+	var keybed_bounds := keybed.mesh.get_aabb()
+	check(keybed_bounds.size.y >= 0.7, "the keyboard has a substantial supporting keybed")
+	check(is_equal_approx(keybed.position.y + keybed_bounds.end.y, piano.actions[0].position.y - 0.05), "the keybed remains aligned under the white keys")
 	for x in [-2.0, 0.0, 2.0]:
-		for height in [0.8, 3.0, 6.4]:
+		for height in [0.8, 3.0, 6.0]:
 			for child in piano.get_children():
 				if child is MeshInstance3D:
 					check(not mesh_intersects_segment(child, Vector3(x, height, 3.3), Vector3(x, height, 0.3)), "the recessed cabinet leaves leg and foot room")

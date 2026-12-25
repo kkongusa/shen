@@ -114,7 +114,8 @@ func _build() -> void:
 	_box(self, Vector3(14.6, 12.4, 0.3), Vector3(0, 6.55, -3.1), cabinet)
 	var lower_panel := _box(self, Vector3(14.6, 6.35, 0.3), Vector3(0, 3.525, -0.45), cabinet)
 	lower_panel.name = "CabinetLowerPanel"
-	_box(self, Vector3(14.6, 0.18, 3.4), Vector3(0, 6.96, 1.4), cabinet)
+	var keybed := _box(self, Vector3(14.6, 0.75, 3.4), Vector3(0, KEY_Y - 0.05 - 0.375, 1.4), cabinet)
+	keybed.name = "KeyboardKeybed"
 	_box(self, Vector3(14.2, 0.18, 0.15), Vector3(0, 12.0, 0.75), gold)
 	for index in 3:
 		var pedal := _box(self, Vector3(0.18, 0.08, 1.4), Vector3((index - 1) * 0.38, 0.4, 0.3), gold)
