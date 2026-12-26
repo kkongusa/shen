@@ -1867,6 +1867,8 @@ The renderer re-simulates one complete score pass at 60 physics steps per second
 It generates sound from actual simulated instrument impacts and honors musician
 timing offsets. Missing, unplayable or incorrectly struck notes and interrupted
 playback are reported as errors.
+Fire, embers, torch flicker, weather and swarm motion use fixed simulation time
+in this mode, so slow rendering does not speed up their animation in the MP4.
 For unambiguous camera timing, don't restart the conductor or move the camera
 while the conductor alone is paused. Stop the take before a second loop begins.
 Configure the conductor before capture; changes made after capture begins are

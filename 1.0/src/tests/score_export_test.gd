@@ -40,6 +40,11 @@ func _run() -> void:
 	scene.use_preferences = false
 	root.add_child(scene)
 	await process_frame
+	var fire_settings: Dictionary = scene.bonfire.settings_snapshot()
+	fire_settings.enabled = true
+	check(scene.bonfire.apply_settings(fire_settings).is_empty(), "enable fire for fixed-time export")
+	check(scene.weather.set_preset("clear_day", 0.0).is_empty(), "enable weather for fixed-time export")
+	scene.get_node("Clouds").apply_rain({"enabled": true, "intensity": 20.0, "clock": 0.0})
 	scene.ocean.get_node("Water").map_size = 128
 	scene.island_controls.enabled.button_pressed = false
 	var instruments = scene.get_node("Instruments")
@@ -209,6 +214,12 @@ func _run() -> void:
 		var events: Array = report.get("impacts", [])
 		var rendered_camera: Array = report.get("camera", [])
 		check(rendered_camera.size() > 2 and absf(float(rendered_camera[0].position[0]) - float(rendered_camera[-1].position[0])) > 1.0, "deterministic render actually moves the camera")
+		if rendered_camera.size() > 2:
+			var first_clock: Dictionary = rendered_camera[0]
+			var last_clock: Dictionary = rendered_camera[-1]
+			var simulated := float(last_clock.time) - float(first_clock.time)
+			for key in ["fire_clock", "weather_clock", "rain_clock"]:
+				check(absf(float(last_clock[key]) - float(first_clock[key]) - simulated) <= 2.0 / 60.0, key + " advances at video speed despite render load and pause")
 		if not rendered_camera.is_empty() and not events.is_empty():
 			check(absf(float(report.score_start_frame - report.start_frame) / 60.0 - float(captured_track.start)) <= 1.0 / 60.0 + 0.0001, "render preserves the captured camera lead-in")
 			check(absf(float(rendered_camera[0].fov) - float(rendered_camera[-1].fov)) > 1.0 and rendered_camera[0].rotation != rendered_camera[-1].rotation, "render follows captured camera rotation and field of view")

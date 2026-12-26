@@ -33,6 +33,7 @@ var enabled := false
 var preset := "clear_day"
 var seed_value := 7341
 var clock := 0.0
+var fixed_step := false
 var wind_offset := Vector2.ZERO
 var elapsed := 0.0
 var duration := 0.0
@@ -601,6 +602,11 @@ func _restore_base() -> void:
 func _advance(now: int) -> void:
 	var delta := maxf(0.0, float(now - last_usec) / 1000000.0)
 	last_usec = now
+	if not fixed_step:
+		_advance_time(delta)
+
+
+func _advance_time(delta: float) -> void:
 	if not enabled or paused or replaying:
 		return
 	clock = fmod(clock + delta, 86400.0)
@@ -618,10 +624,13 @@ func _advance(now: int) -> void:
 		finished.emit(preset, true, "")
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if replaying:
 		return
-	_advance(Time.get_ticks_usec())
+	if fixed_step:
+		_advance_time(delta)
+	else:
+		_advance(Time.get_ticks_usec())
 	_apply()
 
 

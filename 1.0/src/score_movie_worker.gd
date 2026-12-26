@@ -60,6 +60,11 @@ func _run() -> void:
 		_finish()
 		return
 	scene.get_node("Controls").visible = false
+	scene.bonfire.fixed_step = true
+	scene.weather.fixed_step = true
+	scene.swarm.fixed_step = true
+	for torch in scene.torches.objects:
+		torch.fixed_step = true
 	var camera: Camera3D = scene.ocean.get_node("Camera")
 	camera.set_process(false)
 	camera.set_physics_process(false)
@@ -185,7 +190,9 @@ func _apply_camera() -> void:
 	if not str(job.get("debug_log", "")).is_empty():
 		var position: Vector3 = capture_camera.global_position
 		var rotation := capture_camera.global_basis.get_rotation_quaternion()
-		camera_trace.append({"time": time, "position": [position.x, position.y, position.z], "rotation": [rotation.x, rotation.y, rotation.z, rotation.w], "fov": capture_camera.fov})
+		camera_trace.append({"time": time, "position": [position.x, position.y, position.z], "rotation": [rotation.x, rotation.y, rotation.z, rotation.w], "fov": capture_camera.fov,
+			"fire_clock": scene.bonfire.state.clock, "weather_clock": scene.weather.clock,
+			"rain_clock": scene.get_node("Clouds").rain.clock})
 
 
 func _ringing(hail: Node, members: Array) -> bool:

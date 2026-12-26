@@ -53,6 +53,7 @@ var rendered_count := 0
 var rendered_seed := -1
 var paused := false
 var replaying := false
+var fixed_step := false
 var last_usec := 0
 var proximity_armed := false
 var proximity_checked_time := 0.0
@@ -483,19 +484,27 @@ func preview(time: float) -> String:
 
 func _advance() -> void:
 	var now := Time.get_ticks_usec()
-	if state.enabled and state.running and not paused and not replaying:
-		state.elapsed = minf(1000000000.0, float(state.elapsed) + float(now - last_usec) / 1000000.0)
-		if phase_at(state.elapsed).kind == "complete":
-			proximity_pending_completion = proximity_armed
-			state.running = false
+	if not fixed_step:
+		_advance_time(float(now - last_usec) / 1000000.0)
 	last_usec = now
 
 
-func _process(_delta: float) -> void:
+func _advance_time(delta: float) -> void:
+	if state.enabled and state.running and not paused and not replaying:
+		state.elapsed = minf(1000000000.0, float(state.elapsed) + delta)
+		if phase_at(state.elapsed).kind == "complete":
+			proximity_pending_completion = proximity_armed
+			state.running = false
+
+
+func _process(delta: float) -> void:
 	if paused or replaying:
 		return
 	var cue_running: bool = proximity_armed and state.enabled and (state.running or proximity_pending_completion) and state.mode == "show"
-	_advance()
+	if fixed_step:
+		_advance_time(delta)
+	else:
+		_advance()
 	if cue_running:
 		if not launch_proximity_reached.get_connections().is_empty() or not launch_proximity_missed.get_connections().is_empty():
 			_check_launch_proximity()

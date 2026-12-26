@@ -23,6 +23,7 @@ var wood: ShaderMaterial
 var effects: Array[MultiMeshInstance3D] = []
 var paused := false
 var replaying := false
+var fixed_step := false
 var last_usec := 0
 
 
@@ -172,15 +173,23 @@ func set_parameter(key: String, value: Variant) -> String:
 
 func _advance() -> void:
 	var now := Time.get_ticks_usec()
-	if not paused and not replaying and state.enabled:
-		state.clock = minf(1000000000.0, float(state.clock) + float(now - last_usec) / 1000000.0)
+	if not fixed_step:
+		_advance_time(float(now - last_usec) / 1000000.0)
 	last_usec = now
 
 
-func _process(_delta: float) -> void:
+func _advance_time(delta: float) -> void:
+	if not paused and not replaying and state.enabled:
+		state.clock = minf(1000000000.0, float(state.clock) + delta)
+
+
+func _process(delta: float) -> void:
 	if paused or replaying:
 		return
-	_advance()
+	if fixed_step:
+		_advance_time(delta)
+	else:
+		_advance()
 	if state.enabled:
 		render_frame()
 
