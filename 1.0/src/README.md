@@ -1760,6 +1760,70 @@ preview pauses the flight; resuming continues it. Hiding or regenerating the isl
 or importing settings, stops the flight. Flight configuration is saved in settings,
 but importing settings never starts a flight.
 
+### Ensemble cinematic flight
+
+Choose **Ensemble cinematic** in the flight preset list, then **Flight settings... >
+Ensemble cinematic settings...**. This preset uses the selected conductor's
+participating instruments and conductor cloud, not the island's center. It combines
+an opening reveal, close flybys and hovering views of each instrument, a complete
+wide orbit of the cluster, and a closing pullback.
+
+1. Configure a conductor and its musician routes. Enable the instruments, finish
+   raising them, and fit/calibrate their musician clouds.
+2. Select the conductor in ensemble settings and use **Choose MIDI...** to set
+   its score. This disables conductor looping for one complete score pass.
+   Configure the MIDI before capturing a take.
+3. Set **Flight duration (% of MIDI)**, **Maximum camera speed**, and the minimum
+   clearance in the main flight settings. The island flight's base duration,
+   speed multiplier and smooth-dome switch do not apply to this preset.
+4. Choose **Auto**, **Current camera**, or **Custom position and view** independently
+   for the start and end. Custom positions use world coordinates; custom viewing
+   rotations use X/Y/Z Euler angles in degrees. Auto chooses wide opening and closing
+   viewpoints. Current camera uses its position and view when preparing the flight.
+5. Click **Prepare flight / review summary...** (or **Fly**). Review the timing and
+   selected instruments, then click **Start flight**. While preparing, the button
+   shows **Preparing flight...** and is disabled. Progress and validation errors
+   appear inside the ensemble settings window, even if it covers the main status.
+   Starting moves the camera to
+   the approved opening viewpoint. If a position violates clearance or the path
+   would exceed its camera speed/turn limit, starting is blocked. **Apply recommendation**
+   updates the proposed endpoint modes and/or duration and shows a new summary
+   for approval. **Cancel** leaves the flight and conductor stopped.
+
+**100%** means the camera flight lasts exactly the MIDI's duration, from MIDI score
+time zero to the end of the file. **120%** adds 10% of that duration before score
+time zero and 10% after it. Leading silence in the MIDI remains part of the score.
+The score always plays at its original tempo; negative/positive musician timing
+offsets still advance/delay their impacts.
+
+The conductor starts early enough to prepare airborne hail for the first notes.
+If the requested camera lead-in is shorter than that preparation, the camera holds
+at the opening viewpoint for the separately reported preparation time before the
+flight begins. This does not change the requested flight duration. Instrument
+ringing may continue after the flight finishes; deterministic export retains it
+with the camera held at the final viewpoint.
+
+The path and score share simulation time. Under a heavy preview, both may run
+slower than wall time; **Render conductor score deterministically** restores their
+normal timing. To export, configure the flight and score, start a **new Capture
+take**, approve/start the flight, and stop capture after the flight has finished.
+Use exactly one enabled conductor for deterministic export. The ensemble camera is
+sampled on physics ticks, so preview frame drops do not remove its path samples.
+
+Pause holds both flight and score; manual camera takeover or **Stop flight** cancels
+the flight and its score. Instrument/cloud configuration changes and island changes
+stop an active flight. Importing settings restores configuration without starting it.
+Routes with missing, busy, submerged or unplayable instruments are rejected.
+Very short scores or widely separated instruments may require a longer flight,
+Auto endpoints, a higher maximum speed, or a more compact cluster.
+Duration percentages above 1000% are supported when needed; recommendations do
+not truncate the score or silently exceed the camera limits to fit a short song.
+
+Clearance uses conservative bounds for enabled instrument geometry and cloud volumes,
+plus sampled terrain and water height. It does not guarantee clearance from foliage,
+other decorative effects, moving waves or later scene edits. Scene configuration
+must remain unchanged during the flight.
+
 ### Saving settings
 
 Use **Export settings** to save a JSON file and **Import settings** to restore it.

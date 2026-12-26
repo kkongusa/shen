@@ -125,6 +125,8 @@ func _physics_process(delta: float) -> void:
 				score_time += delta
 				if score_conductor.active and score_conductor.looping and score_conductor.members[0].clock >= score_conductor.duration:
 					score_camera.issue = "The conductor looped during capture; record one score pass with looping disabled."
+				if flight.active and flight.ensemble_mode:
+					_capture_score_camera(Time.get_ticks_usec())
 
 
 func stop() -> void:
