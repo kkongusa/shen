@@ -37,6 +37,16 @@ The default **Original mix** intentionally retains the previous three variants
 per category. New registrations become explicit choices without changing older
 islands. Modular walls/roofs are not complete huts and are not listed as such.
 
+## Cloud figurines
+
+[`figurines/buddha/meshy-conductor/`](./figurines/buddha/meshy-conductor/) contains
+a user-provided Meshy Buddha conductor, its original FBX/textures and a portable,
+textured GLB. Shen 1.0 stages this model separately from the island catalog.
+Choose it in **Clouds > Appearance > Figurine on cloud**; adjust height, heading
+and seat offset there. Existing Buddha master PNGs remain reference images, not
+automatically discovered 3D assets. See the pack documentation for model details
+and the unverified redistribution-license status.
+
 ## Adding a terrain material
 
 Keep its maps and provenance under the creator/pack directory, then add a

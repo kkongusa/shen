@@ -247,6 +247,35 @@ The loader supports tempo changes and simultaneous tracks; SMPTE-timed MIDI and 
 are not supported. Bass notes up to MIDI 60 pulse the water; velocity sets their
 strength, percussion channel 10 is ignored, and sound comes from the WAV.
 
+### Cloud figurines
+
+In **Clouds > Appearance**, select a cloud and choose **Buddha conductor** under
+**Figurine on cloud**. **None** is the default, preserving existing scenes.
+The supplied Meshy model is static and textured; it does not animate or react to MIDI.
+
+**Figurine height** uniformly scales the 2-metre source model (default display
+height: 10 metres). **Heading** rotates it around the cloud's local Y axis.
+**Seat offset** raises or lowers its base relative to the upper cloud surface;
+use a small negative offset if it appears to float over a particular cloud shape.
+**Figurine offset (m)** provides X/Y/Z tweaks from the automatic seating position,
+in the cloud's local axes. Its Y value adds to **Seat offset**.
+**Figurine rotation (degrees)** provides X/Y/Z Euler rotation around the base centre:
+X tilts, Y adds to **Heading**, and Z rolls. All tweaks default to zero and update
+immediately. The Appearance tab scrolls when necessary to reach these controls.
+The figurine follows cloud movement, resizing and rotation. It has no physics
+collision shapes and does not intercept hail.
+
+Selections and transforms are retained by scene settings, cloud defaults and
+captured takes, including offline/deterministic rendering. Older settings without
+figurine fields restore with **None**. Stop the cloud's playback before editing.
+Configure the figurine before **Capture take**; later selection/transform edits are
+not recorded as take events.
+Ensemble cinematic paths include figurines in their clearance checks and frame
+the selected conductor/musician figurines as part of the cluster.
+
+See [the asset pack](../../assets/figurines/buddha/meshy-conductor/README.md) for
+source, texture and licensing details.
+
 ### Shaping the response
 
 **Smoothing** controls how slowly the waves rise and settle in either mode. Start

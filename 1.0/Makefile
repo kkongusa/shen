@@ -17,6 +17,7 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/beach_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/landforms_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/clouds_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/cloud_figurine_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/cloud_rain_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/xylophone_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/piano_action_test.gd

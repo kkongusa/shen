@@ -18,6 +18,12 @@ var density: SpinBox
 var brightness: SpinBox
 var light_range: SpinBox
 var color: ColorPickerButton
+var figurine_choice: OptionButton
+var figurine_height: SpinBox
+var figurine_heading: SpinBox
+var figurine_offset: SpinBox
+var figurine_position_inputs: Array[SpinBox] = []
+var figurine_rotation_inputs: Array[SpinBox] = []
 var selected := -1
 var moving := false
 var dragging := false
@@ -78,9 +84,13 @@ func _ready() -> void:
 	tabs = TabContainer.new()
 	tabs.custom_minimum_size = Vector2(560, 420)
 	layout.add_child(tabs)
+	var appearance_scroll := ScrollContainer.new()
+	appearance_scroll.name = "Appearance"
+	appearance_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs.add_child(appearance_scroll)
 	var appearance := VBoxContainer.new()
-	appearance.name = "Appearance"
-	tabs.add_child(appearance)
+	appearance.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	appearance_scroll.add_child(appearance)
 	layout = appearance
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
@@ -101,6 +111,24 @@ func _ready() -> void:
 	color.edit_alpha = false
 	colors.add_child(color)
 	color.color_changed.connect(func(_value): _edit("light_color"))
+	figurine_choice = OptionButton.new()
+	figurine_choice.add_item("None")
+	figurine_choice.set_item_metadata(0, "none")
+	for id in clouds.FIGURINES:
+		figurine_choice.add_item(clouds.FIGURINES[id].name)
+		figurine_choice.set_item_metadata(figurine_choice.item_count - 1, id)
+	_row(layout, "Figurine on cloud").add_child(figurine_choice)
+	figurine_choice.item_selected.connect(func(_index): _edit_figurine())
+	figurine_height = _number_row(layout, "Figurine height (m)", 1.0, 80.0, 0.1, "figurine")
+	figurine_heading = _number_row(layout, "Figurine heading (degrees)", -180.0, 180.0, 1.0, "figurine")
+	figurine_offset = _number_row(layout, "Figurine seat offset (m)", -40.0, 40.0, 0.1, "figurine")
+	figurine_offset.tooltip_text = "Raise or lower the figurine relative to the upper cloud surface. Negative values embed it farther into the cloud."
+	figurine_position_inputs = _vector_row(layout, "Figurine offset (m)", -1000.0, 1000.0, 0.1, "figurine_position")
+	figurine_rotation_inputs = _vector_row(layout, "Figurine rotation (degrees)", -180.0, 180.0, 0.1, "figurine_rotation")
+	for input in figurine_position_inputs:
+		input.tooltip_text = "Offset from the automatic seating position, in the cloud's local axes. Y adds to the seat offset."
+	for input in figurine_rotation_inputs:
+		input.tooltip_text = "Rotate around the figurine's base centre. X tilts, Y adds to heading, Z rolls. Values are degrees."
 	hint = Label.new()
 	layout.add_child(hint)
 	_build_midi_tab()
@@ -549,6 +577,9 @@ func _place() -> void:
 func _edit(field: String, axis: int = -1) -> void:
 	if selected < 0 or _locked():
 		return
+	if field in ["figurine", "figurine_position", "figurine_rotation"]:
+		_edit_figurine()
+		return
 	var data: Dictionary = clouds.configurations[selected]
 	match field:
 		"position":
@@ -566,6 +597,21 @@ func _edit(field: String, axis: int = -1) -> void:
 	clouds.update_cloud(selected)
 
 
+func _edit_figurine() -> void:
+	if selected < 0 or _locked():
+		return
+	var error: String = clouds.set_figurine(selected, {
+		"asset": figurine_choice.get_item_metadata(figurine_choice.selected),
+		"height": figurine_height.value, "heading": figurine_heading.value, "offset_y": figurine_offset.value,
+		"position": figurine_position_inputs.map(func(input): return input.value),
+		"rotation": figurine_rotation_inputs.map(func(input): return input.value),
+	})
+	if not error.is_empty():
+		app.status.text = "Cloud figurine: " + error
+		_refresh()
+		hint.text = error
+
+
 func _refresh() -> void:
 	choices.clear()
 	for index in clouds.objects.size():
@@ -580,6 +626,16 @@ func _refresh() -> void:
 		brightness.set_value_no_signal(data.light_energy)
 		light_range.set_value_no_signal(data.light_range)
 		color.color = Color(data.light_color[0], data.light_color[1], data.light_color[2])
+		for index in figurine_choice.item_count:
+			if figurine_choice.get_item_metadata(index) == data.figurine.asset:
+				figurine_choice.select(index)
+				break
+		figurine_height.set_value_no_signal(data.figurine.height)
+		figurine_heading.set_value_no_signal(data.figurine.heading)
+		figurine_offset.set_value_no_signal(data.figurine.offset_y)
+		for axis in 3:
+			figurine_position_inputs[axis].set_value_no_signal(data.figurine.position[axis])
+			figurine_rotation_inputs[axis].set_value_no_signal(data.figurine.rotation[axis])
 	update_controls()
 
 
@@ -596,6 +652,10 @@ func update_controls() -> void:
 	for input in position_inputs + size_inputs + [density, brightness, light_range]:
 		input.editable = editable
 	color.disabled = not editable
+	figurine_choice.disabled = not editable
+	var has_figurine: bool = selected >= 0 and clouds.configurations[selected].figurine.asset != "none"
+	for input in [figurine_height, figurine_heading, figurine_offset] + figurine_position_inputs + figurine_rotation_inputs:
+		input.editable = editable and has_figurine
 	hint.modulate = Color(1, 0.8, 0.5) if locked else Color.WHITE
 	hint.text = "Stop this cloud's MIDI playback to edit its geometry." if locked else "Create a cloud near the camera, then drag it or edit X/Y/Z.\nX/Z: ground position; Y: altitude. Size: width/height/depth."
 	var score := emitter()

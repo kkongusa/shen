@@ -8,6 +8,12 @@ const RAIN_SHADER = preload("res://cloud_rain.gdshader")
 const Xylophone = preload("res://xylophone.gd")
 const MidiHail = preload("res://midi_hail.gd")
 const CloudConductor = preload("res://cloud_conductor.gd")
+const ModelBounds = preload("res://island_asset_catalog.gd")
+const FIGURINES := {"buddha_conductor": {"name": "Buddha conductor", "file": "res://figurines/buddha_conductor.glb"}}
+const FIGURINE_DEFAULTS := {
+	"asset": "none", "height": 10.0, "heading": 0.0, "offset_y": 0.0,
+	"position": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0],
+}
 const MAX_CLOUDS := 16
 const MAX_FOOTPRINT_SIZE := 360.0
 const MAX_HEIGHT := 80.0
@@ -119,6 +125,8 @@ func _append(configuration: Dictionary) -> int:
 	light.omni_attenuation = 1.5
 	cloud.add_child(light)
 	var data := configuration.duplicate(true)
+	data.figurine = data.get("figurine", FIGURINE_DEFAULTS).duplicate(true)
+	data.figurine.merge(FIGURINE_DEFAULTS.duplicate(true), false)
 	if not data.has("id"):
 		data.id = ResourceUID.id_to_text(ResourceUID.create_id())
 	configurations.append(data)
@@ -171,10 +179,93 @@ func update_cloud(index: int) -> void:
 	light.omni_range = data.light_range
 	_update_lighting(volume.material_override)
 	_update_rain(cloud, data)
+	var figurine_error := _apply_figurine(cloud, data.figurine)
+	if not figurine_error.is_empty():
+		var message := "Cloud %d figurine: %s" % [index + 1, figurine_error]
+		restore_errors.append(message)
+		get_parent().get_node("Controls/Panel/Layout/Status").text = message
+		push_error(message)
 	var emitter = emitters[index]
 	if emitter.active and emitter.geometry() != emitter.source_geometry:
 		emitter.stop("MIDI stopped: source cloud geometry changed. Restart playback.")
 	changed.emit()
+
+
+static func validate_figurine(value: Variant) -> String:
+	if not value is Dictionary or not value.get("asset") is String or (value.asset != "none" and not FIGURINES.has(value.asset)):
+		return "Invalid cloud figurine asset."
+	for key in ["height", "heading", "offset_y"]:
+		var number: Variant = value.get(key)
+		var limits: Array = {"height": [1.0, 80.0], "heading": [-180.0, 180.0], "offset_y": [-40.0, 40.0]}[key]
+		if not (number is int or number is float) or not is_finite(float(number)) or number < limits[0] or number > limits[1]:
+			return "Invalid cloud figurine " + key + "."
+	for key in ["position", "rotation"]:
+		var vector: Variant = value.get(key, [0.0, 0.0, 0.0])
+		if not vector is Array or vector.size() != 3:
+			return "Invalid cloud figurine " + key + "."
+		var limit := 1000.0 if key == "position" else 180.0
+		for number in vector:
+			if not (number is int or number is float) or not is_finite(float(number)) or absf(float(number)) > limit:
+				return "Invalid cloud figurine " + key + "."
+	return ""
+
+
+func set_figurine(index: int, value: Dictionary) -> String:
+	if index < 0 or index >= objects.size():
+		return "Select a cloud before choosing a figurine."
+	if emitters[index].active or is_instance_valid(emitters[index].conductor_owner) or conductors[index].active:
+		return "Stop this cloud's playback before changing its figurine."
+	var error := _apply_figurine(objects[index], value)
+	if not error.is_empty():
+		return error
+	configurations[index].figurine = FIGURINE_DEFAULTS.duplicate(true)
+	configurations[index].figurine.merge(value.duplicate(true), true)
+	changed.emit()
+	return ""
+
+
+func _apply_figurine(cloud: Node3D, value: Dictionary) -> String:
+	var error := validate_figurine(value)
+	if not error.is_empty():
+		return error
+	var figurine: Node3D = cloud.get_node_or_null("Figurine")
+	if value.asset == "none":
+		if figurine != null:
+			cloud.remove_child(figurine)
+			figurine.queue_free()
+		return ""
+	if figurine == null or figurine.get_meta("asset") != value.asset:
+		var resource: Resource = load(FIGURINES[value.asset].file)
+		if not resource is PackedScene:
+			return "Could not load the selected figurine model."
+		var model: Node = resource.instantiate()
+		if not model is Node3D:
+			model.free()
+			return "The figurine model is not a 3D scene."
+		var replacement := Node3D.new()
+		replacement.name = "Figurine"
+		replacement.add_child(model)
+		var bounds := ModelBounds.model_bounds(replacement)
+		if bounds.size.y <= 0.0 or not bounds.size.is_finite():
+			replacement.free()
+			return "The figurine model has invalid bounds."
+		replacement.set_meta("asset", value.asset)
+		replacement.set_meta("bounds", bounds)
+		if figurine != null:
+			cloud.remove_child(figurine)
+			figurine.queue_free()
+		cloud.add_child(replacement)
+		figurine = replacement
+	var bounds: AABB = figurine.get_meta("bounds")
+	var factor := float(value.height) / bounds.size.y
+	var angles: Array = value.get("rotation", [0.0, 0.0, 0.0])
+	var rotation := Vector3(angles[0], angles[1], angles[2]) * PI / 180.0
+	rotation.y += deg_to_rad(value.heading)
+	figurine.basis = Basis.from_euler(rotation).scaled(Vector3.ONE * factor)
+	var seat: float = cloud.get_node("Volume").mesh.size.y * 0.25 + float(value.offset_y)
+	var offset: Array = value.get("position", [0.0, 0.0, 0.0])
+	figurine.position = Vector3(offset[0], seat + offset[1], offset[2]) - figurine.basis * Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z)
+	return ""
 
 
 func _update_lighting(material: ShaderMaterial) -> void:

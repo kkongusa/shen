@@ -123,6 +123,20 @@ func _run() -> void:
 		"short score offers a longer flight rather than an arbitrary percentage ceiling")
 	custom.merge(conflict.recommendation, true)
 	check(conflict.build(scene, custom, 3.0).is_empty() and conflict.recommendation.is_empty(), "short-score duration recommendation satisfies the constraints")
+	var with_figurine := settings.duplicate(true)
+	var decoration: Dictionary = clouds.FIGURINE_DEFAULTS.duplicate()
+	decoration.asset = "buddha_conductor"
+	decoration.height = 30.0
+	check(clouds.set_figurine(ci, decoration).is_empty(), "decorate conductor cloud")
+	var decorated := EnsemblePath.new()
+	check(decorated.build(scene, with_figurine, 3.0).is_empty(), "build flight with conductor figurine")
+	var decoration_safe := true
+	for i in range(4097):
+		var pose := decorated.pose_at(decorated.duration * float(i) / 4096.0)
+		if pose.origin.y < decorated._safe_height(scene, pose.origin, 3.0) - 0.2:
+			decoration_safe = false
+	check(decorated.obstacles.size() == path.obstacles.size() + 1 and decoration_safe, "cinematic clearance includes the figurine above its cloud")
+	check(clouds.set_figurine(ci, clouds.FIGURINE_DEFAULTS).is_empty(), "remove conductor decoration for original timing checks")
 	custom = settings.duplicate(true)
 	custom.start_mode = "custom"
 	custom.end_mode = "custom"

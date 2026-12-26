@@ -21,6 +21,7 @@ var conductor: Node
 var midi: Dictionary
 var midi_path := ""
 var instruments: Array[Node3D] = []
+var musician_clouds: Array[Node3D] = []
 var summary := ""
 var recommendation: Dictionary = {}
 var obstacles: Array[AABB] = []
@@ -78,6 +79,7 @@ func build(scene: Node, settings: Dictionary, clearance: float) -> String:
 		return "Assign musician clouds in the conductor's settings first."
 	lead = 0.0
 	instruments.clear()
+	musician_clouds.clear()
 	for route in conductor.routes:
 		index = clouds.find_cloud_index(route.cloud_id)
 		if index < 0 or clouds.conductors[index].enabled:
@@ -105,6 +107,8 @@ func build(scene: Node, settings: Dictionary, clearance: float) -> String:
 		lead = maxf(lead, float(plan.time) - float(route.offset_ms) / 1000.0)
 		if not instruments.has(instrument):
 			instruments.append(instrument)
+		if not musician_clouds.has(musician.cloud):
+			musician_clouds.append(musician.cloud)
 	var cluster := _bounds(instruments[0])
 	obstacles.clear()
 	for instrument in scene.get_node("Instruments").objects:
@@ -119,6 +123,12 @@ func build(scene: Node, settings: Dictionary, clearance: float) -> String:
 		obstacles.append(box.grow(clearance))
 		if cloud == conductor.cloud:
 			cluster = cluster.merge(box)
+		var figurine: Node3D = cloud.get_node_or_null("Figurine")
+		if figurine != null:
+			var figurine_box := _bounds(figurine)
+			obstacles.append(figurine_box.grow(clearance))
+			if cloud == conductor.cloud or musician_clouds.has(cloud):
+				cluster = cluster.merge(figurine_box)
 	var center := cluster.get_center()
 	var camera: Camera3D = scene.ocean.get_node("Camera")
 	var half_fov := deg_to_rad(camera.fov) * 0.5

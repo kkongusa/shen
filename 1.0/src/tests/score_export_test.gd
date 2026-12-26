@@ -72,6 +72,9 @@ func _run() -> void:
 	check(conductor.set_enabled(true).is_empty() and conductor.load_file(midi_path).is_empty(), "configure conductor")
 	check(conductor.set_route(melody_id, [0, 1], [0], true, -50).is_empty(), "configure melody route and offset")
 	check(conductor.set_route(drum_id, [9], [0], true).is_empty() and conductor.set_loop(false).is_empty(), "configure the drum route for one score pass")
+	var figurine: Dictionary = clouds.FIGURINE_DEFAULTS.duplicate()
+	figurine.asset = "buddha_conductor"
+	check(clouds.set_figurine(conductor_index, figurine).is_empty(), "add textured conductor figurine for offline restoration")
 	check(not scene.score_render.button_pressed, "faithful take replay remains the default")
 	var camera: Camera3D = scene.ocean.get_node("Camera")
 	camera.set_process(false)
@@ -113,6 +116,7 @@ func _run() -> void:
 		quit(1)
 		return
 	check(take.data.has("score_camera") and take.data.score_camera.start != null and float(take.data.score_camera.start) > 0.0, "capture records the conductor start after the camera lead-in")
+	check(take.data.settings.clouds[conductor_index].figurine == figurine, "take preserves the selected conductor figurine for deterministic export")
 	check(take.data.score_camera.issue.is_empty() and take.data.score_camera.samples.size() > 5 and take.score_camera_error().is_empty(), "capture records an unambiguous moving-camera score track")
 	var captured_track: Dictionary = take.data.score_camera
 	var camera_frames: Array = captured_track.samples

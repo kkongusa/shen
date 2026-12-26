@@ -324,6 +324,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 				error = Clouds.CloudConductor.validate_settings(cloud.conductor)
 				if not error.is_empty():
 					return error
+			if cloud.has("figurine"):
+				error = Clouds.validate_figurine(cloud.figurine)
+				if not error.is_empty():
+					return error
 			error = _check_numbers(cloud, Clouds.NUMBER_RANGES)
 			if not error.is_empty():
 				return "Cloud " + error
@@ -489,4 +493,4 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	if not torch_error.is_empty():
 		return torch_error
 	var cloud_errors: String = app.get_node("Clouds").take_restore_errors()
-	return "Scene restored, but some cloud MIDI files could not load:\n" + cloud_errors if not cloud_errors.is_empty() else ""
+	return "Scene restored, but some cloud resources could not load:\n" + cloud_errors if not cloud_errors.is_empty() else ""
