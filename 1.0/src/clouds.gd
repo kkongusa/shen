@@ -7,6 +7,7 @@ const CLOUD_SHADER = preload("res://cloud.gdshader")
 const RAIN_SHADER = preload("res://cloud_rain.gdshader")
 const Xylophone = preload("res://xylophone.gd")
 const MidiHail = preload("res://midi_hail.gd")
+const CloudConductor = preload("res://cloud_conductor.gd")
 const MAX_CLOUDS := 16
 const MAX_FOOTPRINT_SIZE := 360.0
 const MAX_HEIGHT := 80.0
@@ -21,6 +22,7 @@ const NUMBER_RANGES := {
 var configurations: Array[Dictionary] = []
 var objects: Array[Node3D] = []
 var emitters: Array[Node] = []
+var conductors: Array[Node] = []
 var restore_errors: Array[String] = []
 var rain: Dictionary = RAIN_DEFAULTS.duplicate()
 var replay_rain_clouds := {}
@@ -43,7 +45,15 @@ func find_cloud_index(id: String) -> int:
 	return -1
 
 
+func conductor_for(cloud: Node3D) -> Node:
+	var index := objects.find(cloud)
+	return conductors[index] if index >= 0 and index < conductors.size() else null
+
+
 func any_active() -> bool:
+	for conductor in conductors:
+		if conductor.active:
+			return true
 	for emitter in emitters:
 		if emitter.active:
 			return true
@@ -51,6 +61,8 @@ func any_active() -> bool:
 
 
 func stop_all() -> void:
+	for conductor in conductors:
+		conductor.stop()
 	for emitter in emitters:
 		emitter.stop()
 
@@ -116,10 +128,20 @@ func _append(configuration: Dictionary) -> int:
 	emitter.manager = self
 	cloud.add_child(emitter)
 	emitters.append(emitter)
+	var conductor := CloudConductor.new()
+	conductor.cloud = cloud
+	conductor.manager = self
+	cloud.add_child(conductor)
+	conductors.append(conductor)
 	var error := emitter.apply_settings(data.get("midi", MidiHail.DEFAULTS))
 	if not error.is_empty():
 		restore_errors.append("Cloud %d MIDI: %s" % [objects.size(), error])
 		get_parent().get_node("Controls/Panel/Layout/Status").text = "Cloud MIDI: " + error
+	error = conductor.apply_settings(data.get("conductor", CloudConductor.DEFAULTS))
+	if not error.is_empty():
+		restore_errors.append("Cloud %d conductor: %s" % [objects.size(), error])
+		get_parent().get_node("Controls/Panel/Layout/Status").text = "Cloud conductor: " + error
+	conductor.status_changed.connect(func(): playback_changed.emit())
 	emitter.status_changed.connect(func():
 		var index := emitters.find(emitter)
 		if index >= 0:
@@ -280,7 +302,9 @@ func place_cloud(index: int, location: Vector3, orientation: Basis) -> void:
 
 func delete_cloud(index: int) -> void:
 	var cloud: Node3D = objects[index]
+	conductors[index].stop()
 	emitters[index].stop()
+	conductors.remove_at(index)
 	emitters.remove_at(index)
 	remove_child(cloud)
 	cloud.queue_free()
@@ -293,6 +317,7 @@ func settings_snapshot() -> Array:
 	var result := configurations.duplicate(true)
 	for index in result.size():
 		result[index].midi = emitters[index].settings_snapshot()
+		result[index].conductor = conductors[index].settings_snapshot()
 	return result
 
 

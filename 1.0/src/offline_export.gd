@@ -16,7 +16,7 @@ var watchdog_pid := -1
 var watchdog_error := ""
 
 
-func start(take_path: String, output: String, width: int, height: int, fps: int, scene: Node, debug_enabled: bool = false) -> String:
+func start(take_path: String, output: String, width: int, height: int, fps: int, scene: Node, debug_enabled: bool = false, score_mode: bool = false) -> String:
 	if active:
 		return "An offline export is already running."
 	if not output.to_lower().ends_with(".mp4"):
@@ -31,9 +31,20 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 	if width > max_width or height > max_height:
 		return "The GPU cannot render %dx%d (maximum %dx%d)." % [width, height, max_width, max_height]
 	var take := TakeFile.new()
-	var error := take.load_take(take_path, scene)
+	var error := take.load_take(take_path, scene, not score_mode)
 	if not error.is_empty():
 		return error
+	if score_mode:
+		var count := 0
+		for cloud in take.data.settings.get("clouds", []):
+			var conductor: Dictionary = cloud.get("conductor", {})
+			if conductor.get("enabled", false):
+				count += 1
+		if count != 1:
+			return "Deterministic score rendering requires exactly one enabled conductor in the take's initial scene."
+		error = take.score_camera_error()
+		if not error.is_empty():
+			return error
 	var ffmpeg_version := ""
 	for program in ["ffmpeg", "ffprobe"]:
 		var executable: String = program
@@ -72,8 +83,12 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 		"pause": prefix + ".pause",
 		"debug_log": output.get_base_dir().path_join("%s.debug-%s.jsonl" % [output.get_file(), token]) if debug_enabled else "",
 		"watchdog_log": output.get_base_dir().path_join("%s.debug-%s.watchdog.jsonl" % [output.get_file(), token]) if debug_enabled else "",
+		"score_mode": score_mode,
+		"score_movie": prefix + ".avi" if score_mode else "",
+		"score_result": prefix + ".score-result" if score_mode else "",
+		"display_driver": DisplayServer.get_name(),
 	}
-	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.pause, job.debug_log, job.watchdog_log]:
+	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.pause, job.debug_log, job.watchdog_log, job.score_movie, job.score_result]:
 		if not path.is_empty() and FileAccess.file_exists(path):
 			return "Temporary export file already exists; try again."
 	var probe := FileAccess.open(job.temporary_output, FileAccess.WRITE)
@@ -118,13 +133,15 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 		if not error.is_empty():
 			return error + _cleanup() + _debug_suffix()
 		paused = true
-	var worker_arguments := PackedStringArray([
-		"--path", ProjectSettings.globalize_path("res://"),
-		"--fixed-fps", str(fps), "--disable-vsync",
-	])
-	if DisplayServer.get_name().to_lower() == "wayland":
-		worker_arguments.append_array(PackedStringArray(["--display-driver", "wayland"]))
-	worker_arguments.append_array(PackedStringArray(["--script", "res://offline_worker.gd", "--", job_path]))
+	var worker_arguments := PackedStringArray()
+	if score_mode:
+		worker_arguments.append("--headless")
+	worker_arguments.append_array(PackedStringArray(["--path", ProjectSettings.globalize_path("res://")]))
+	if not score_mode:
+		worker_arguments.append_array(PackedStringArray(["--fixed-fps", str(fps), "--disable-vsync"]))
+		if DisplayServer.get_name().to_lower() == "wayland":
+			worker_arguments.append_array(PackedStringArray(["--display-driver", "wayland"]))
+	worker_arguments.append_array(PackedStringArray(["--script", "res://score_export_worker.gd" if score_mode else "res://offline_worker.gd", "--", job_path]))
 	pid = OS.create_process(OS.get_executable_path(), worker_arguments)
 	if pid < 0:
 		return "Cannot start offline renderer." + _cleanup() + _debug_suffix()
@@ -256,7 +273,7 @@ func _emit_status(message: String) -> void:
 
 func _cleanup() -> String:
 	var errors := ""
-	for path in [job_path, job.get("temporary_output", ""), job.get("progress", ""), job.get("result", ""), job.get("cancel", ""), job.get("pause", "")]:
+	for path in [job_path, job.get("temporary_output", ""), job.get("progress", ""), job.get("result", ""), job.get("cancel", ""), job.get("pause", ""), job.get("score_movie", ""), job.get("score_result", "")]:
 		if not path.is_empty() and FileAccess.file_exists(path):
 			var result := DirAccess.remove_absolute(path)
 			if result != OK:

@@ -316,6 +316,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 				error = Clouds.MidiHail.validate_settings(cloud.midi)
 				if not error.is_empty():
 					return error
+			if cloud.has("conductor"):
+				error = Clouds.CloudConductor.validate_settings(cloud.conductor)
+				if not error.is_empty():
+					return error
 			error = _check_numbers(cloud, Clouds.NUMBER_RANGES)
 			if not error.is_empty():
 				return "Cloud " + error

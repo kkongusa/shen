@@ -58,6 +58,7 @@ func capture(time: float, scene: Node) -> void:
 	var clouds: Array = scene.get_node("Clouds").configurations.duplicate(true)
 	for cloud in clouds:
 		cloud.erase("midi")
+		cloud.erase("conductor")
 	if frames.is_empty() or instruments != last_instruments:
 		frame.instruments = instruments
 		last_instruments = instruments
@@ -137,7 +138,7 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 			if not frame.clouds is Array:
 				return "Invalid performance clouds."
 			for cloud in frame.clouds:
-				if not cloud is Dictionary or cloud.has("midi"):
+				if not cloud is Dictionary or cloud.has("midi") or cloud.has("conductor"):
 					return "Performance clouds must contain visual state only."
 			var state := settings.duplicate()
 			state.clouds = frame.clouds

@@ -1,0 +1,287 @@
+extends SceneTree
+
+var failures := 0
+var melody_impacts: Array = []
+var drum_impacts: Array = []
+
+
+func check(condition: bool, message: String) -> void:
+	if not condition:
+		failures += 1
+		printerr("FAIL: " + message)
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func write_fixture(path: String) -> void:
+	var bytes := PackedByteArray([
+		77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 2, 1, 224,
+		77, 84, 114, 107, 0, 0, 0, 42,
+		0, 255, 81, 3, 7, 161, 32,
+		0, 144, 60, 100, 0, 153, 36, 100,
+		131, 96, 145, 64, 100, 0, 145, 38, 100, 0, 153, 38, 100,
+		131, 96, 144, 67, 100, 0, 153, 42, 100,
+		131, 96, 255, 47, 0,
+		77, 84, 114, 107, 0, 0, 0, 9,
+		0, 144, 72, 100, 139, 32, 255, 47, 0,
+	])
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	check(file != null, "create MIDI fixture")
+	if file != null:
+		file.store_buffer(bytes)
+
+
+func _run() -> void:
+	var fixture := ProjectSettings.globalize_path("user://conductor-fixture-%d.mid" % OS.get_process_id())
+	write_fixture(fixture)
+	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
+	root.add_child(scene)
+	await process_frame
+	scene.ocean.get_node("Water").map_size = 128
+	scene.island_controls.enabled.button_pressed = false
+	var instruments = scene.get_node("Instruments")
+	var mallet = instruments.get_instrument("xylophone")
+	check(mallet.set_enabled(true).is_empty(), "enable mallet")
+	mallet.global_position = Vector3(-50, 15, 0)
+	var created: Dictionary = instruments.create_instrument("drum_kit")
+	check(not created.has("error"), "create kit")
+	if created.has("error"):
+		quit(1)
+		return
+	var kit = created.instrument
+	kit.global_position = Vector3(50, 15, 0)
+	var clouds = scene.get_node("Clouds")
+	var controller_index: int = clouds.create_cloud()
+	var melody_index: int = clouds.create_cloud()
+	var drum_index: int = clouds.create_cloud()
+	var controller = clouds.conductors[controller_index]
+	var melody = clouds.emitters[melody_index]
+	var drums = clouds.emitters[drum_index]
+	var melody_id: String = clouds.configurations[melody_index].id
+	var drum_id: String = clouds.configurations[drum_index].id
+	check(melody.set_target(mallet.instrument_id).is_empty() and melody.fit_above_instrument().is_empty(), "fit melody cloud")
+	drums.drop_height = 9.0
+	check(drums.set_target(kit.instrument_id).is_empty() and drums.fit_above_instrument().is_empty(), "fit drum cloud")
+	var ui = scene.cloud_controls
+	ui._select(controller_index)
+	ui.conductor_enabled.button_pressed = true
+	ui.pressed.emit()
+	ui.tabs.current_tab = 2
+	for tick in 3:
+		await process_frame
+	check(ui.dialog.size.y <= root.size.y and ui.dialog.size.x <= root.size.x, "conductor tab fits within the viewport")
+	ui.dialog.hide()
+	check(controller.enabled and ui.midi_play.disabled, "UI enables conductor role rather than solo playback")
+	check(ui.conductor_rows.has(melody_id) and ui.conductor_rows.has(drum_id), "UI lists selectable musician clouds")
+	ui.conductor_rows[melody_id].selected.button_pressed = true
+	ui.conductor_rows[drum_id].selected.button_pressed = true
+	check(controller.routes.size() == 2, "UI selections assign both clouds")
+	check(controller.route_for(drum_id).channels == [9] and not 9 in controller.route_for(melody_id).channels, "UI defaults percussion to the kit and excludes it from melodic clouds")
+	check(controller.load_file(fixture).is_empty(), "load conductor MIDI")
+	check(not controller.load_file("user://invalid.mid").is_empty() and controller.path == fixture, "invalid MIDI paths do not replace the loaded score")
+	var melody_route: Dictionary = ui.conductor_rows[melody_id]
+	melody_route.channels.text = "1,2"
+	melody_route.channels.text_submitted.emit("1,2")
+	check(controller.route_for(melody_id).channels == [0, 1], "UI accepts multiple channel assignments")
+	melody_route = ui.conductor_rows[melody_id]
+	melody_route.tracks.text = "1"
+	melody_route.tracks.text_submitted.emit("1")
+	check(controller.route_for(melody_id).tracks == [0], "UI accepts a track filter")
+	melody_route = ui.conductor_rows[melody_id]
+	melody_route.offset.text = "-50"
+	melody_route.offset.text_submitted.emit("-50")
+	check(controller.route_for(melody_id).offset_ms == -50, "UI accepts a negative timing offset")
+	melody_route = ui.conductor_rows[melody_id]
+	melody_route.tracks.text = "*"
+	melody_route.tracks.text_submitted.emit("*")
+	check(controller.route_for(melody_id).offset_ms == -50, "editing filters preserves the timing offset")
+	melody_route = ui.conductor_rows[melody_id]
+	melody_route.tracks.text = "1"
+	melody_route.tracks.text_submitted.emit("1")
+	melody_route = ui.conductor_rows[melody_id]
+	melody_route.offset.text = "1001"
+	melody_route.offset.text_submitted.emit("1001")
+	check(controller.route_for(melody_id).offset_ms == -50 and ui.conductor_status.text.contains("-1000 to 1000"), "out-of-range timing offsets are reported without changing the route")
+	melody_route.offset.text = "0.5"
+	melody_route.offset.text_submitted.emit("0.5")
+	check(controller.route_for(melody_id).offset_ms == -50, "fractional timing offsets are rejected")
+	melody_route = ui.conductor_rows[melody_id]
+	melody_route.offset.text = "-50"
+	melody_route.channels.text = "17"
+	melody_route.channels.text_submitted.emit("17")
+	check(controller.route_for(melody_id).channels == [0, 1] and ui.conductor_status.text.contains("1 to 16"), "invalid channels are reported without changing the route")
+	melody_route.channels.text = "1,,2"
+	melody_route.channels.text_submitted.emit("1,,2")
+	check(controller.route_for(melody_id).channels == [0, 1] and ui.conductor_status.text.contains("1 to 16"), "empty list entries cannot silently select all channels")
+	melody_route.channels.text = ""
+	melody_route.channels.text_submitted.emit("")
+	check(controller.route_for(melody_id).channels == [0, 1] and ui.conductor_status.text.contains("1 to 16"), "an empty filter cannot silently select all channels")
+
+	var settings = preload("res://settings_file.gd").new()
+	var snapshot: Dictionary = settings._snapshot(scene)
+	check(settings._validate(snapshot, scene).is_empty(), "conductor settings validate")
+	var performance = preload("res://performance_take.gd").new()
+	performance.capture(0.0, scene)
+	check(not performance.frames[0].clouds[controller_index].has("conductor"), "captured visual frames do not depend on conductor score files")
+	var bad := snapshot.duplicate(true)
+	bad.clouds[controller_index].conductor.routes[0].channels = [16]
+	check(not settings._validate(bad, scene).is_empty(), "invalid saved routes are rejected")
+	bad = snapshot.duplicate(true)
+	bad.clouds[controller_index].conductor.routes[0].offset_ms = 1001
+	check(not settings._validate(bad, scene).is_empty(), "out-of-range saved offsets are rejected")
+	bad.clouds[controller_index].conductor.routes[0].offset_ms = 0.5
+	check(not settings._validate(bad, scene).is_empty(), "fractional saved offsets are rejected")
+	var old_conductor: Dictionary = snapshot.clouds[controller_index].conductor.duplicate(true)
+	for route in old_conductor.routes:
+		route.erase("offset_ms")
+	var legacy_controller = preload("res://cloud_conductor.gd").new()
+	check(legacy_controller.apply_settings(old_conductor).is_empty() and legacy_controller.route_for(melody_id).offset_ms == 0, "older conductor routes default to zero offset")
+	legacy_controller.free()
+	var legacy := snapshot.duplicate(true)
+	for cloud in legacy.clouds:
+		cloud.erase("conductor")
+	check(settings._validate(legacy, scene).is_empty(), "older scenes without conductors remain valid")
+	var settings_path := "user://conductor-settings-%d.json" % OS.get_process_id()
+	var expected: Array = clouds.settings_snapshot()
+	check(settings.export_settings(scene, settings_path).is_empty(), "export conductor settings")
+	check(settings.import_settings(scene, settings_path).is_empty() and JSON.stringify(clouds.settings_snapshot()) == JSON.stringify(expected), "restore conductor settings and routes")
+	controller = clouds.conductors[controller_index]
+	melody = clouds.emitters[melody_index]
+	drums = clouds.emitters[drum_index]
+	ui._select(controller_index)
+	check(controller.enabled and not controller.active and controller.routes.size() == 2, "restored conductor remains stopped")
+	check(controller.route_for(melody_id).offset_ms == -50 and ui.conductor_rows[melody_id].offset.text == "-50", "saved timing offset round-trips into the UI")
+	check(controller.set_route(melody_id, [0, 1], [2], true).is_empty() and controller.play().contains("no playable"), "a track filter that matches no notes is reported")
+	check(controller.set_route(melody_id, [0], [1], true).is_empty() and controller.play().is_empty() and melody.performance_notes.size() == 1 and melody.performance_notes[0].note == 72, "track filtering isolates one of two tracks on the same channel")
+	controller.stop()
+	check(controller.set_route(melody_id, [0, 1], [0], true).is_empty(), "restore the matching track route")
+
+	var fitted_size: Array = clouds.configurations[drum_index].size.duplicate()
+	clouds.configurations[drum_index].size[0] = 2.0
+	clouds.configurations[drum_index].size[2] = 2.0
+	clouds.update_cloud(drum_index)
+	check(not controller.play().is_empty() and not melody.active and not drums.active and not controller.active and melody.conductor_owner == null, "failed ensemble start rolls back already prepared musicians")
+	clouds.configurations[drum_index].size = fitted_size
+	clouds.update_cloud(drum_index)
+	melody.impact.connect(func(expected_time, actual_time, note, _velocity): melody_impacts.append([expected_time, actual_time, note]))
+	drums.impact.connect(func(expected_time, actual_time, note, _velocity): drum_impacts.append([expected_time, actual_time, note]))
+	ui.conductor_play.pressed.emit()
+	check(controller.active and melody.active and drums.active, "one UI action starts the ensemble: " + ui.conductor_status.text)
+	check(melody.performance_notes.size() == 4 and drums.performance_notes.size() == 3, "channel and track routes select the intended notes")
+	for event in drums.performance_notes:
+		check(event.channel == 9, "a melodic note in the kit's pitch range is not routed to the kit")
+	check(absf(melody.flight_time - drums.flight_time) > 0.1 and is_equal_approx(melody.clock, drums.clock), "different flight times share one pre-roll timeline")
+	check(not melody.play().is_empty() and not controller.set_enabled(false).is_empty(), "conducted musicians and the role cannot be changed during playback")
+	var performance_ui = scene.performance_controls
+	performance_ui.cloud_id = melody_id
+	performance_ui._refresh()
+	check(performance_ui.actions.pause.disabled and performance_ui.actions.stop.disabled, "standalone performance controls cannot desynchronize a conducted cloud")
+	melody.set_paused(true)
+	check(controller.paused and melody.paused and drums.paused, "pausing an owned musician pauses the whole ensemble")
+	controller.set_paused(false)
+	ui.conductor_pause.pressed.emit()
+	var held: float = melody.clock
+	for tick in 20:
+		await physics_frame
+	check(controller.paused and melody.paused and drums.paused and is_equal_approx(melody.clock, held) and is_equal_approx(drums.clock, held), "pause freezes every musician on the same timeline")
+	ui.conductor_pause.pressed.emit()
+	var deadline := Time.get_ticks_msec() + 20000
+	while controller.active and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	check(not controller.active and not melody.active and not drums.active, "ensemble finishes and releases all clouds")
+	check(melody_impacts.size() == 4 and drum_impacts.size() == 3, "both instruments receive every routed note")
+	if melody_impacts.size() == 4 and drum_impacts.size() == 3:
+		for i in 3:
+			var melody_index_at_time := i if i < 2 else 3
+			check(absf(float(melody_impacts[melody_index_at_time][1]) - float(drum_impacts[i][1])) <= melody.step + 0.0001, "simultaneous notes strike within a physics step")
+	check(melody.conductor_owner == null and drums.conductor_owner == null, "finished ensemble releases musician ownership")
+	melody_impacts.clear()
+	drum_impacts.clear()
+	check(controller.set_route(melody_id, [0, 1], [0], true, -1000).is_empty() and controller.play().is_empty(), "start with a one-second musician advance")
+	check(is_equal_approx(melody.clock, drums.clock) and -melody.clock >= melody.flight_time + 1.0 - 0.0001, "pre-roll includes the full advance of the first note")
+	check(is_equal_approx(melody.performance_notes[0].time, -1.0) and is_equal_approx(controller.source_notes[0].time, 0.0), "offset shifts the routed events without changing the source score")
+	deadline = Time.get_ticks_msec() + 20000
+	while controller.active and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	check(not controller.active and melody_impacts.size() == 4 and drum_impacts.size() == 3, "advanced playback delivers every note")
+	if not melody_impacts.is_empty() and not drum_impacts.is_empty():
+		check(absf(float(melody_impacts[0][1]) - float(drum_impacts[0][1]) + 1.0) <= melody.step * 2.0 + 0.0001, "the first note is advanced by one second")
+	melody_impacts.clear()
+	drum_impacts.clear()
+	check(controller.set_route(melody_id, [0, 1], [0], true, 1000).is_empty() and controller.play().is_empty(), "start with a one-second musician delay")
+	deadline = Time.get_ticks_msec() + 20000
+	while controller.active and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	check(not controller.active and melody_impacts.size() == 4 and drum_impacts.size() == 3, "delayed playback delivers every note")
+	if not melody_impacts.is_empty() and not drum_impacts.is_empty():
+		check(absf(float(melody_impacts[0][1]) - float(drum_impacts[0][1]) - 1.0) <= melody.step * 2.0 + 0.0001, "the first note is delayed by one second")
+	check(controller.set_route(melody_id, [0, 1], [0], true).is_empty(), "restore the default timing offset")
+	var cue_results := []
+	clouds.emitters[controller_index].show_action_result.connect(func(action, request_id, error): cue_results.append([action, request_id, error]))
+	clouds.emitters[controller_index].request_show_action("play", "conductor-test")
+	check(controller.active and cue_results == [["play", "conductor-test", ""]], "cloud show action starts the conductor ensemble")
+	clouds.stop_all()
+	check(not controller.active and not melody.active and not drums.active, "global stop ends the entire ensemble")
+	melody_impacts.clear()
+	drum_impacts.clear()
+	check(controller.set_route(melody_id, [0, 1], [0], true, -200).is_empty(), "set the loop timing offset")
+	check(controller.set_loop(true).is_empty() and controller.play().is_empty(), "start a synchronized ensemble loop")
+	deadline = Time.get_ticks_msec() + 15000
+	while controller.active and (melody_impacts.size() < 5 or drum_impacts.size() < 4) and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	check(melody.launch_cycle >= 1 and drums.launch_cycle >= 1 and is_equal_approx(melody.clock, drums.clock), "all parts repeat on the shared score timeline")
+	if melody_impacts.size() >= 5 and drum_impacts.size() >= 4:
+		for pair in [[0, 0], [4, 3]]:
+			check(absf(float(melody_impacts[pair[0]][1]) - float(drum_impacts[pair[1]][1]) + 0.2) <= melody.step * 2.0 + 0.0001, "timing offset is preserved across loop cycles")
+	else:
+		check(false, "loop playback produces the next cycle's impacts")
+	clouds.delete_cloud(drum_index)
+	check(not controller.active and not melody.active and melody.conductor_owner == null, "removing a musician stops and releases the whole ensemble")
+	check(controller.play().contains("missing"), "a missing assigned cloud is reported")
+	check(controller.set_route(drum_id, [], [], false).is_empty() and controller.set_loop(false).is_empty(), "remove the missing route and stop looping")
+	check(controller.set_route(melody_id, [0, 1], [0], true).is_empty(), "restore the mallet route")
+	created = instruments.create_instrument("piano")
+	check(not created.has("error"), "create piano")
+	if not created.has("error"):
+		var piano = created.instrument
+		piano.global_position = Vector3(100, 15, 0)
+		var piano_index: int = clouds.create_cloud()
+		var piano_score = clouds.emitters[piano_index]
+		var piano_id: String = clouds.configurations[piano_index].id
+		check(piano_score.set_target(piano.instrument_id).is_empty() and piano_score.fit_above_instrument().is_empty(), "fit piano cloud")
+		check(controller.set_route(piano_id, [0, 1], [0], true).is_empty(), "route the same notes to the piano")
+		var piano_impacts: Array = []
+		piano_score.impact.connect(func(expected_time, actual_time, note, _velocity): piano_impacts.append([expected_time, actual_time, note]))
+		melody_impacts.clear()
+		check(controller.play().is_empty(), "start unadjusted piano and mallet")
+		deadline = Time.get_ticks_msec() + 20000
+		while controller.active and Time.get_ticks_msec() < deadline:
+			await physics_frame
+			await process_frame
+		check(not controller.active and piano_impacts.size() == 4 and melody_impacts.size() == 4, "unadjusted piano and mallet play every note")
+		if piano_impacts.size() == 4 and melody_impacts.size() == 4:
+			var baseline: float = piano_impacts[0][1] - melody_impacts[0][1]
+			piano_impacts.clear()
+			melody_impacts.clear()
+			check(controller.set_route(piano_id, [0, 1], [0], true, -50).is_empty() and controller.play().is_empty(), "start piano with a 50 ms advance")
+			deadline = Time.get_ticks_msec() + 20000
+			while controller.active and Time.get_ticks_msec() < deadline:
+				await physics_frame
+				await process_frame
+			check(not controller.active and piano_impacts.size() == 4 and melody_impacts.size() == 4, "adjusted piano and mallet play every note")
+			if piano_impacts.size() == 4 and melody_impacts.size() == 4:
+				var adjusted: float = piano_impacts[0][1] - melody_impacts[0][1]
+				check(absf((baseline - adjusted) - 0.05) <= melody.step + 0.0001, "50 ms advance shifts the physical piano hammer strike by 50 ms")
+	check(DirAccess.remove_absolute(fixture) == OK and DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path)) == OK, "remove conductor test fixtures")
+	scene.queue_free()
+	await process_frame
+	if failures == 0:
+		print("Cloud conductor ensemble: PASS")
+	quit(1 if failures else 0)

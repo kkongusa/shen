@@ -30,6 +30,10 @@ var ripple_events: Array = []
 var performance: PerformanceTake
 var initial_ripples: Dictionary = {}
 var weather_track: Array = []
+var score_conductor: Node
+var score_conductor_settings: Dictionary = {}
+var score_camera: Dictionary = {}
+var score_time := 0.0
 
 
 func start(path: String, scene: Node) -> String:
@@ -86,6 +90,7 @@ func start(path: String, scene: Node) -> String:
 	scene.weather.changed.connect(_weather_event)
 	flight.about_to_start.connect(_flight_transition)
 	flight.about_to_stop.connect(_flight_transition)
+	_start_score_camera()
 	_capture_until(start_usec)
 	performance.capture(0.0, app)
 	_weather_event(0.0)
@@ -103,15 +108,23 @@ func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	var elapsed := float(now - start_usec) / 1000000.0
 	_capture_until(now)
+	_capture_score_camera(now)
 	var seconds := int(elapsed)
 	if seconds != last_status_second:
 		last_status_second = seconds
 		status_changed.emit("Capturing take %02d:%02d" % [seconds / 60, seconds % 60])
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if active and not paused:
 		performance.capture(float(Time.get_ticks_usec() - start_usec) / 1000000.0, app)
+		if not score_camera.is_empty() and not app.preview_paused:
+			if not is_instance_valid(score_conductor):
+				score_camera.issue = "The conductor was removed during capture."
+			elif not score_conductor.active or not score_conductor.paused:
+				score_time += delta
+				if score_conductor.active and score_conductor.looping and score_conductor.members[0].clock >= score_conductor.duration:
+					score_camera.issue = "The conductor looped during capture; record one score pass with looping disabled."
 
 
 func stop() -> void:
@@ -127,6 +140,7 @@ func stop() -> void:
 		error = "No audio was captured."
 	if error.is_empty():
 		_capture_until(now)
+		_capture_score_camera(now)
 		performance.capture(duration, app)
 		_write_wav_header()
 		audio.flush()
@@ -139,6 +153,7 @@ func stop() -> void:
 	paused_usec = 0
 	_disconnect_flight()
 	_disconnect_ripples()
+	_disconnect_score_camera()
 	if error.is_empty():
 		error = PerformanceTake.validate(performance.frames, duration, app, settings)
 	if error.is_empty():
@@ -159,6 +174,8 @@ func stop() -> void:
 			"impact_events": performance.impacts,
 			"weather_track": weather_track,
 		}
+		if not score_camera.is_empty():
+			data["score_camera"] = score_camera
 		var content := JSON.stringify(data, "\t") + "\n"
 		if content.to_utf8_buffer().size() > TakeFile.MAX_FILE_SIZE:
 			error = "Take file exceeds the 128 MiB limit."
@@ -192,6 +209,7 @@ func set_paused(value: bool) -> String:
 			return error
 		paused_usec = Time.get_ticks_usec()
 		_capture_until(paused_usec)
+		_capture_score_camera(paused_usec)
 		performance.capture(float(paused_usec - start_usec) / 1000000.0, app)
 		_remove_effect()
 		paused = true
@@ -204,8 +222,87 @@ func set_paused(value: bool) -> String:
 		AudioServer.add_bus_effect(0, effect)
 		effect.clear_buffer()
 		paused = false
+		if is_instance_valid(score_conductor) and score_conductor.active and score_camera.get("start") != null:
+			score_time = maxf(score_time, float(score_camera.start) + score_conductor.members[0].clock + score_conductor.lead_time)
+		_capture_score_camera(Time.get_ticks_usec())
 		status_changed.emit("Take capture resumed.")
 	return ""
+
+
+func _start_score_camera() -> void:
+	score_camera = {}
+	score_conductor = null
+	score_conductor_settings = {}
+	score_time = 0.0
+	var index := -1
+	for i in settings.get("clouds", []).size():
+		if settings.clouds[i].get("conductor", {}).get("enabled", false):
+			if index >= 0:
+				return
+			index = i
+	if index < 0:
+		return
+	score_conductor = app.get_node("Clouds").conductors[index]
+	score_conductor_settings = settings.clouds[index].conductor.duplicate(true)
+	score_camera = {"conductor_id": settings.clouds[index].id, "start": null, "samples": [], "issue": ""}
+	score_conductor.playback_started.connect(_score_started)
+	score_conductor.playback_ended.connect(_score_ended)
+	_capture_score_camera(start_usec)
+	if score_conductor.active:
+		_score_started()
+
+
+func _score_started() -> void:
+	if score_camera.is_empty():
+		return
+	if score_camera.start != null:
+		score_camera.issue = "The conductor started more than once during capture."
+		return
+	var clouds = app.get_node("Clouds")
+	var index: int = clouds.find_cloud_index(score_camera.conductor_id)
+	if index < 0 or clouds.conductors[index] != score_conductor or JSON.stringify(score_conductor.settings_snapshot()) != JSON.stringify(score_conductor_settings):
+		score_camera.issue = "The conductor settings changed after capture began."
+		return
+	score_camera.start = score_time - (score_conductor.members[0].clock + score_conductor.lead_time)
+	if not paused:
+		_capture_score_camera(Time.get_ticks_usec())
+
+
+func _score_ended(completed: bool, message: String) -> void:
+	if not completed:
+		score_camera.issue = "The conductor stopped during capture: " + message
+	elif paused:
+		score_camera.issue = "The conductor finished while take capture was paused."
+
+
+func _capture_score_camera(timestamp: int) -> void:
+	if score_camera.is_empty():
+		return
+	var transform: Transform3D = flight.pose_at_usec(timestamp) if flight.active and flight.paused_usec == 0 else camera.global_transform
+	var rotation := transform.basis.get_rotation_quaternion()
+	var sample := {
+		"time": score_time,
+		"position": [transform.origin.x, transform.origin.y, transform.origin.z],
+		"rotation": [rotation.x, rotation.y, rotation.z, rotation.w],
+		"fov": camera.fov,
+	}
+	var frames: Array = score_camera.samples
+	if not frames.is_empty() and score_time <= float(frames.back().time) + 0.0000001:
+		if is_instance_valid(score_conductor) and score_conductor.active and score_conductor.paused and (sample.position != frames.back().position or sample.rotation != frames.back().rotation or sample.fov != frames.back().fov):
+			score_camera.issue = "The camera moved while the conductor was paused."
+		else:
+			frames[frames.size() - 1] = sample
+	else:
+		frames.append(sample)
+
+
+func _disconnect_score_camera() -> void:
+	if is_instance_valid(score_conductor):
+		if score_conductor.playback_started.is_connected(_score_started):
+			score_conductor.playback_started.disconnect(_score_started)
+		if score_conductor.playback_ended.is_connected(_score_ended):
+			score_conductor.playback_ended.disconnect(_score_ended)
+
 
 func _now_usec() -> int:
 	return paused_usec if paused else Time.get_ticks_usec()
@@ -347,6 +444,7 @@ func _abort(message: String) -> void:
 	active = false
 	_disconnect_flight()
 	_disconnect_ripples()
+	_disconnect_score_camera()
 	audio.close()
 	audio = null
 	status_changed.emit("Take failed: " + message + _cleanup())

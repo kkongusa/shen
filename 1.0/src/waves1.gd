@@ -69,6 +69,7 @@ var xylophone: Node3D:
 @onready var offline_output_dialog: FileDialog = $Controls/OfflineOutputDialog
 @onready var resolution_choice: OptionButton = $Controls/OfflineOptions/Layout/Resolution/Choice
 @onready var fps_choice: OptionButton = $Controls/OfflineOptions/Layout/FrameRate/Choice
+@onready var score_render: CheckBox = $Controls/OfflineOptions/Layout/ScoreRender
 @onready var offline_debug: CheckBox = $Controls/OfflineOptions/Layout/Debug
 @onready var record_mode: OptionButton = $Controls/Panel/Layout/Recording/Mode
 @onready var record_start: Button = $Controls/Panel/Layout/Recording/Start
@@ -273,7 +274,7 @@ func _select_take(path: String) -> void:
 func _start_offline_export(path: String) -> void:
 	var size: Vector2i = EXPORT_SIZES[resolution_choice.selected]
 	var fps: int = EXPORT_RATES[fps_choice.selected]
-	var error: String = offline_export.start(selected_take, path, size.x, size.y, fps, self, offline_debug.button_pressed)
+	var error: String = offline_export.start(selected_take, path, size.x, size.y, fps, self, offline_debug.button_pressed, score_render.button_pressed)
 	if not error.is_empty():
 		_recording_status_changed("Offline export failed: " + error)
 

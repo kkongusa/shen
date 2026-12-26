@@ -1055,6 +1055,43 @@ and interpolates that visual state rather than rerunning the animation.
 
 #### MIDI-choreographed impacts
 
+##### Conducting multiple instrument clouds
+
+1. Enable the instruments and create a separate musician cloud for each one.
+   In each musician cloud's **MIDI - hail** tab, choose its instrument as the
+   launch-map reference and use **Fit instrument 120%**.
+2. Create another cloud, select its **Conductor** tab, and enable **Use this
+   cloud as a conductor**. This cloud coordinates the others rather than
+   emitting its own MIDI hail.
+3. Use **Choose MIDI...** once on the conductor. Select the musician clouds in
+   the list and configure their **Channels** and **Tracks**. Both use 1-based
+   numbers; `*` means all, and comma-separated numbers select several. Channels
+   also accept `melodic`, meaning every channel except percussion channel 10.
+   Track numbers include every MIDI track, including a tempo-only track.
+   Each musician's **Offset (ms)** advances notes when negative and delays them
+   when positive, from -1000 to 1000 ms (default 0). For example, try -50 ms
+   on a piano to compensate for its hammer action. Calibrate the instrument's
+   cloud after moving it; this adjustment is not a substitute for calibration.
+4. Click **Play ensemble**. **Pause**, **Stop**, and **Loop ensemble** control
+   all selected musicians together. The conductor uses a common timeline and
+   enough pre-roll for the longest hail flight. Impacts are quantized to physics
+   steps and actual collisions; they are not sample-accurate.
+
+For `cloudline_groove.mid`, assign `melodic` to the mallet cloud and `10` to
+the drum-kit cloud, leaving both track filters as `*`. Those are the defaults
+when selecting mallet and drum-kit clouds. Channel and track filters are both
+applied if specified; notes outside a musician's launch map are skipped and
+counted. A cloud may be assigned to more than one conductor, but only one can
+use it at a time. Missing, disabled, busy, or unplayable musicians prevent the
+ensemble from starting; stopping or removing a musician stops the ensemble.
+The conductor's score, cloud assignments, filters, timing offsets and loop setting are saved
+with cloud settings, but playback does not resume automatically after loading.
+Individual musician loop and custom-silence settings do not apply while
+conducted; their calibration, trajectory mode and velocity settings still do.
+Standalone **MIDI - hail** controls remain available on non-conductor clouds.
+
+##### Playing a single cloud
+
 The **Choose MIDI...** button inside **Clouds... > MIDI - hail** opens a filesystem picker
 for arbitrary local `.mid` / `.midi` scores, including files outside the Shen
 project. **No matching WAV is required.** This is separate from the main panel's
@@ -1378,6 +1415,7 @@ Controls:
   the cue reports that it was missed; increase the distance if necessary.
 
 The cue starts the cloud's existing MIDI/hail transport, not direct MIDI audio.
+A configured conductor cloud can be selected to start its whole ensemble.
 Hail flight time, the file's leading silence and the cloud's custom silence
 settings can delay the first audible note. Start/restart arms one cue for the
 new show; phrase loops do not retrigger it. Hold/resume preserves an armed cue,
@@ -1810,12 +1848,47 @@ For smoother results, choose **Offline**:
    and choose the MP4 destination. Wait for **Saved**; **Cancel export** requests
    cancellation. A separate Godot window may appear during rendering.
 
+By default this faithfully replays what was captured, including any slowdown
+that occurred during an overloaded preview. To render a conductor at the MIDI
+score's original tempo **with camera movement**, first configure the scene and
+exactly one conductor with its score and musician routes. Start **Capture take**,
+play the conductor once, and move the camera while it plays. Stop the take when
+you have finished the shot. Then choose **Render take** and enable **Render
+conductor score deterministically**. Camera position, orientation and field of
+view are recorded against the simulation timeline and interpolated during export,
+including movement before the conductor starts and after it finishes. If capture
+starts mid-score, export
+still plays the entire score and holds the initial captured camera until the
+recorded movement begins. A take stopped before the score ends holds its final
+camera position for the remainder. If the preview runs slowly, the same camera
+motion can play faster than wall-clock capture because it follows score time.
+
+The renderer re-simulates one complete score pass at 60 physics steps per second.
+It generates sound from actual simulated instrument impacts and honors musician
+timing offsets. Missing, unplayable or incorrectly struck notes and interrupted
+playback are reported as errors.
+For unambiguous camera timing, don't restart the conductor or move the camera
+while the conductor alone is paused. Stop the take before a second loop begins.
+Configure the conductor before capture; changes made after capture begins are
+not part of its initial scene. In these ambiguous cases the deterministic export
+reports an error rather than silently discarding the camera motion.
+
+This mode uses the initial scene; it does not replay manual actions, later scene
+edits, or the take's mixed WAV. Older takes with camera movement lack the required
+score-timing track and must be captured again; static-camera older takes remain
+usable. Keep the conductor's MIDI file accessible at its saved path. Rendering may
+take longer than real time. It first writes a temporary uncompressed-audio MJPEG AVI
+under Godot's user data directory, then converts it to the selected MP4 format.
+Ensure that location has sufficient disk space; the temporary AVI must remain
+under 4 GiB, so lower the resolution if it reaches the limit. The temporary
+files are removed after the export completes or fails.
+
 The JSON is human-readable and stores timed camera positions, rotations, field of
 view, wave values, timed performance state and the initial scene settings.
 Pre-existing ripples are stored as compressed numerical tile data.
 A separate WAV file is saved beside
 it; keep both files together when moving or sharing the take. The WAV contains the
-actual mixed sound, so you can render the same take again without the original music
+actual mixed sound, so default take replay does not require the original music
 or cloud MIDI files. Live instruments can be edited/deleted after capture without
 changing the saved performance. Reusing the same JSON filename creates a new WAV;
 older WAVs are not removed.
@@ -1852,9 +1925,11 @@ when the preview runs more slowly; wave values between preview updates are inter
 You can start or stop a flight, or take manual control, during capture.
 
 Offline output presets range from SD (854×480) through 8K (7680×4320), at 24, 30,
-or 60 fps; the default is 1080p at 60 fps. Every output frame advances the simulation
-by the selected fixed interval, independently of wall-clock rendering speed, and
-each ocean cascade is updated for every frame. FFmpeg encodes H.264/AAC without
+or 60 fps; the default is 1080p at 60 fps. In take replay, each output frame
+advances the simulation by the selected fixed interval and updates each ocean
+cascade. Score rendering instead simulates at 60 fps and converts to the chosen
+output frame rate. Both run independently of wall-clock rendering speed.
+FFmpeg encodes H.264/AAC without
 control overlays. Rendering can take much longer than the take and uses substantial
 GPU memory, CPU time and disk space, particularly at 4K or 8K. Supported dimensions
 depend on the GPU; selecting a supported size does not guarantee enough free memory.

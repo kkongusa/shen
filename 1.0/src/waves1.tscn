@@ -1003,6 +1003,11 @@ text = "Frame rate"
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="ScoreRender" type="CheckBox" parent="Controls/OfflineOptions/Layout"]
+layout_mode = 2
+text = "Render conductor score deterministically"
+tooltip_text = "Resimulate one score from the take's initial scene, including instrument audio and score-timed camera movement. Manual actions and the mixed take audio are not replayed. Older moving-camera takes need a new capture."
+
 [node name="Debug" type="CheckBox" parent="Controls/OfflineOptions/Layout"]
 layout_mode = 2
 text = "Debug logging"

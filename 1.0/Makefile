@@ -25,6 +25,7 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/piano_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/drum_kit_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/cloud_instrument_fit_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/cloud_conductor_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/instruments_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/emergence_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/concurrent_controls_test.gd
@@ -34,6 +35,7 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ripple_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ripple_tiles_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/offline_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/score_export_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/performance_take_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/weather_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/stars_test.gd

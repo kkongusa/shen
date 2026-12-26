@@ -45,6 +45,18 @@ var view_target: Button
 var calibrate_button: Button
 var midi_status: Label
 var picker_emitter: Node
+var conductor_enabled: CheckBox
+var conductor_choose: Button
+var conductor_dialog: FileDialog
+var conductor_loop: CheckBox
+var conductor_play: Button
+var conductor_pause: Button
+var conductor_stop: Button
+var conductor_status: Label
+var conductor_routes: VBoxContainer
+var conductor_rows := {}
+var conductor_signature := ""
+var picker_conductor: Node
 
 
 func _ready() -> void:
@@ -92,6 +104,7 @@ func _ready() -> void:
 	hint = Label.new()
 	layout.add_child(hint)
 	_build_midi_tab()
+	_build_conductor_tab()
 	pressed.connect(func(): _stop_moving(); _refresh(); MenuWindow.open(dialog))
 	clouds.changed.connect(func():
 		selected = mini(selected, clouds.objects.size() - 1)
@@ -104,6 +117,10 @@ func _ready() -> void:
 
 func emitter() -> Node:
 	return clouds.emitters[selected] if selected >= 0 and selected < clouds.emitters.size() else null
+
+
+func conductor() -> Node:
+	return clouds.conductors[selected] if selected >= 0 and selected < clouds.conductors.size() else null
 
 
 func _build_midi_tab() -> void:
@@ -197,6 +214,189 @@ func _build_midi_tab() -> void:
 	midi_dialog.canceled.connect(func(): picker_emitter = null)
 
 
+func _build_conductor_tab() -> void:
+	var layout := VBoxContainer.new()
+	layout.name = "Conductor"
+	tabs.add_child(layout)
+	conductor_enabled = CheckBox.new()
+	conductor_enabled.text = "Use this cloud as a conductor"
+	layout.add_child(conductor_enabled)
+	conductor_enabled.toggled.connect(func(value): _report_conductor(conductor().set_enabled(value)))
+	var transport := HBoxContainer.new()
+	layout.add_child(transport)
+	conductor_choose = _button(transport, "Choose MIDI...", func():
+		picker_conductor = conductor()
+		conductor_dialog.popup_centered_ratio(0.8)
+	)
+	conductor_play = _button(transport, "Play ensemble", _play_conductor)
+	conductor_pause = _button(transport, "Pause", func(): conductor().set_paused(not conductor().paused))
+	conductor_stop = _button(transport, "Stop", func(): conductor().stop())
+	conductor_loop = CheckBox.new()
+	conductor_loop.text = "Loop ensemble"
+	layout.add_child(conductor_loop)
+	conductor_loop.toggled.connect(func(value): _report_conductor(conductor().set_loop(value)))
+	var help := Label.new()
+	help.text = "Select musician clouds. Numbers are 1-based.\nChannels/tracks: * = all; use commas for lists.\nChannels: melodic = all except channel 10. Negative offset = earlier."
+	layout.add_child(help)
+	var heading := _row(layout, "Musician cloud")
+	for title in ["Channels", "Tracks", "Offset (ms)"]:
+		var label := Label.new()
+		label.text = title
+		label.custom_minimum_size.x = 100
+		heading.add_child(label)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 180
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll)
+	conductor_routes = VBoxContainer.new()
+	conductor_routes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(conductor_routes)
+	conductor_status = Label.new()
+	conductor_status.custom_minimum_size.x = 520
+	conductor_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layout.add_child(conductor_status)
+	conductor_dialog = FileDialog.new()
+	conductor_dialog.mode_overrides_title = false
+	conductor_dialog.title = "Choose the conductor's MIDI score"
+	conductor_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	conductor_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	conductor_dialog.filters = PackedStringArray(["*.mid, *.midi ; Standard MIDI files"])
+	dialog.add_child(conductor_dialog)
+	conductor_dialog.file_selected.connect(func(path):
+		if is_instance_valid(picker_conductor) and clouds.conductors.has(picker_conductor):
+			_report_conductor(picker_conductor.load_file(path))
+		else:
+			_report_conductor("The conductor that opened this MIDI picker was removed.")
+		picker_conductor = null
+	)
+	conductor_dialog.canceled.connect(func(): picker_conductor = null)
+
+
+func _report_conductor(error: String) -> void:
+	if not error.is_empty():
+		app.status.text = "Conductor: " + error
+	update_controls()
+	if not error.is_empty():
+		conductor_status.text = error
+
+
+func _play_conductor() -> void:
+	var error: String = conductor().play()
+	if error.is_empty():
+		app._stop_music()
+	_report_conductor(error)
+
+
+func _parse_route_list(text: String, maximum: int, melodic: bool = false) -> Dictionary:
+	var value := text.strip_edges().to_lower()
+	if value in ["*", "all"]:
+		return {"values": []}
+	if melodic and value == "melodic":
+		var channels := []
+		for channel in 16:
+			if channel != 9:
+				channels.append(channel)
+		return {"values": channels}
+	var result := []
+	for part in value.split(",", true):
+		var number := part.strip_edges()
+		if not number.is_valid_int() or int(number) < 1 or int(number) > maximum or int(number) - 1 in result:
+			return {"error": "Use unique numbers from 1 to %d, separated by commas, or * for all." % maximum}
+		result.append(int(number) - 1)
+	return {"values": result}
+
+
+func _route_text(values: Array, melodic: bool = false) -> String:
+	if values.is_empty():
+		return "*"
+	if melodic and values.size() == 15 and not 9 in values:
+		return "melodic"
+	var parts := PackedStringArray()
+	for value in values:
+		parts.append(str(int(value) + 1))
+	return ",".join(parts)
+
+
+func _change_route(owner: Node, id: String, checked: bool, channels: LineEdit, tracks: LineEdit, offset: LineEdit) -> void:
+	if not is_instance_valid(owner) or conductor() != owner:
+		return
+	if not checked:
+		_report_conductor(owner.set_route(id, [], [], false))
+		return
+	var channel_list := _parse_route_list(channels.text, 16, true)
+	var track_list := _parse_route_list(tracks.text, 65536)
+	if channel_list.has("error") or track_list.has("error"):
+		_report_conductor(channel_list.get("error", track_list.get("error", "")))
+		return
+	var value := offset.text.strip_edges()
+	if not value.is_valid_int() or int(value) < -1000 or int(value) > 1000:
+		_report_conductor("Use a whole timing offset from -1000 to 1000 ms.")
+		return
+	_report_conductor(owner.set_route(id, channel_list["values"], track_list["values"], true, int(value)))
+
+
+func _refresh_conductor_routes() -> void:
+	var current := conductor()
+	var descriptions := []
+	if current != null:
+		for index in clouds.objects.size():
+			if index == selected or clouds.conductors[index].enabled:
+				continue
+			var score: Node = clouds.emitters[index]
+			var label: String = score.instrument.instrument_label if is_instance_valid(score.instrument) else "No instrument"
+			descriptions.append({"id": clouds.configurations[index].id, "label": "Cloud %d - %s" % [index + 1, label], "kit": is_instance_valid(score.instrument) and score.instrument.instrument_type == "drum_kit"})
+		for route in current.routes:
+			var found := false
+			for description in descriptions:
+				if description.id == route.cloud_id:
+					found = true
+					break
+			if not found:
+				descriptions.append({"id": route.cloud_id, "label": "Unavailable cloud: " + route.cloud_id, "kit": false})
+	var signature := JSON.stringify([selected, descriptions, current.settings_snapshot() if current != null else {}, current.active if current != null else false])
+	if signature == conductor_signature:
+		return
+	conductor_signature = signature
+	for child in conductor_routes.get_children():
+		conductor_routes.remove_child(child)
+		child.queue_free()
+	conductor_rows.clear()
+	for description in descriptions:
+		var route: Dictionary = current.route_for(description.id)
+		var row := HBoxContainer.new()
+		conductor_routes.add_child(row)
+		var check := CheckBox.new()
+		check.text = description.label
+		check.tooltip_text = description.label
+		check.clip_text = true
+		check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		check.button_pressed = not route.is_empty()
+		check.disabled = not current.enabled or current.active
+		row.add_child(check)
+		var channels := LineEdit.new()
+		channels.custom_minimum_size.x = 100
+		channels.text = _route_text(route.channels, true) if not route.is_empty() else ("10" if description.kit else "melodic")
+		channels.editable = check.button_pressed and not check.disabled
+		row.add_child(channels)
+		var tracks := LineEdit.new()
+		tracks.custom_minimum_size.x = 100
+		tracks.text = _route_text(route.tracks) if not route.is_empty() else "*"
+		tracks.editable = channels.editable
+		row.add_child(tracks)
+		var offset := LineEdit.new()
+		offset.custom_minimum_size.x = 100
+		offset.text = str(route.offset_ms) if not route.is_empty() else "0"
+		offset.tooltip_text = "Milliseconds: negative plays earlier, positive plays later."
+		offset.editable = channels.editable
+		row.add_child(offset)
+		var id: String = description.id
+		check.toggled.connect(func(value): _change_route(current, id, value, channels, tracks, offset))
+		for input in [channels, tracks, offset]:
+			input.text_submitted.connect(func(_value): _change_route(current, id, check.button_pressed, channels, tracks, offset))
+			input.focus_exited.connect(func(): _change_route(current, id, check.button_pressed, channels, tracks, offset))
+		conductor_rows[id] = {"selected": check, "channels": channels, "tracks": tracks, "offset": offset}
+
+
 func _midi_seconds(parent: Node, title: String) -> SpinBox:
 	var input := SpinBox.new()
 	input.min_value = 0
@@ -262,6 +462,9 @@ func _process(_delta: float) -> void:
 	var score := emitter()
 	if score != null and score.active:
 		midi_status.text = score.selected_path.get_file() + "\n" + score.progress_text()
+	var current := conductor()
+	if current != null and current.active and not current.members.is_empty():
+		conductor_status.text = current.selected_path.get_file() + "\n" + current.status + "\n" + current.members[0].progress_text()
 
 
 func _button(parent: Node, title: String, action: Callable) -> Button:
@@ -309,7 +512,7 @@ func _vector_row(parent: Node, title: String, minimum: float, maximum: float, in
 
 
 func _locked() -> bool:
-	return emitter() != null and emitter().active
+	return emitter() != null and (emitter().active or is_instance_valid(emitter().conductor_owner) or conductor().active)
 
 
 func _create() -> void:
@@ -366,7 +569,7 @@ func _edit(field: String, axis: int = -1) -> void:
 func _refresh() -> void:
 	choices.clear()
 	for index in clouds.objects.size():
-		choices.add_item("Cloud %d" % (index + 1))
+		choices.add_item("Cloud %d%s" % [index + 1, " (conductor)" if clouds.conductors[index].enabled else ""])
 	if selected >= 0:
 		choices.select(selected)
 		var data: Dictionary = clouds.configurations[selected]
@@ -396,6 +599,8 @@ func update_controls() -> void:
 	hint.modulate = Color(1, 0.8, 0.5) if locked else Color.WHITE
 	hint.text = "Stop this cloud's MIDI playback to edit its geometry." if locked else "Create a cloud near the camera, then drag it or edit X/Y/Z.\nX/Z: ground position; Y: altitude. Size: width/height/depth."
 	var score := emitter()
+	var current := conductor()
+	var is_conductor: bool = current != null and current.enabled
 	midi_target.clear()
 	midi_target.add_item("None")
 	midi_target.set_item_metadata(0, "")
@@ -420,17 +625,17 @@ func update_controls() -> void:
 	var reference_available: bool = score != null and is_instance_valid(score.instrument) and score.instrument.enabled and reference_ready
 	var available: bool = score != null and (not score.launch_map.is_empty() or reference_available)
 	for control in [midi_target, midi_choose, midi_drums, midi_aimed, midi_loop, midi_custom_silence]:
-		control.disabled = score == null or locked
-	ignore_velocity.disabled = score == null
-	drop_height.editable = score != null and not locked
-	place_target.disabled = not reference_available or locked
-	fit_instrument.disabled = not reference_available or locked or not instruments.objects.has(score.instrument)
-	calibrate_button.disabled = not reference_available or locked
-	view_target.disabled = not available or app.preview_paused
-	midi_play.disabled = not available or locked or app.preview_paused or score.notes.is_empty()
-	midi_pause.disabled = not playing or app.preview_paused
-	midi_stop.disabled = score == null
-	midi_before.editable = score != null and not locked and score.custom_silence
+		control.disabled = score == null or locked or is_conductor
+	ignore_velocity.disabled = score == null or is_conductor
+	drop_height.editable = score != null and not locked and not is_conductor
+	place_target.disabled = not reference_available or locked or is_conductor
+	fit_instrument.disabled = not reference_available or locked or is_conductor or not instruments.objects.has(score.instrument)
+	calibrate_button.disabled = not reference_available or locked or is_conductor
+	view_target.disabled = not available or app.preview_paused or is_conductor
+	midi_play.disabled = not available or locked or app.preview_paused or is_conductor or score.notes.is_empty()
+	midi_pause.disabled = not playing or app.preview_paused or is_instance_valid(score.conductor_owner)
+	midi_stop.disabled = score == null or is_conductor or is_instance_valid(score.conductor_owner)
+	midi_before.editable = score != null and not locked and not is_conductor and score.custom_silence
 	midi_after.editable = midi_before.editable
 	midi_pause.text = "Resume" if playing and score.paused else "Pause"
 	if score != null:
@@ -447,6 +652,23 @@ func update_controls() -> void:
 		midi_choose.tooltip_text = score.selected_path
 	else:
 		midi_status.text = "Create or select a cloud to configure its MIDI performer."
+	if is_conductor:
+		midi_status.text = "This cloud is a conductor. Use the Conductor tab for playback."
+	conductor_enabled.disabled = current == null or locked
+	conductor_choose.disabled = current == null or not current.enabled or current.active
+	conductor_loop.disabled = conductor_choose.disabled
+	conductor_play.disabled = current == null or not current.enabled or current.active or current.path.is_empty() or current.routes.is_empty() or app.preview_paused
+	conductor_pause.disabled = current == null or not current.active or app.preview_paused
+	conductor_stop.disabled = current == null or not current.active
+	if current != null:
+		conductor_enabled.set_pressed_no_signal(current.enabled)
+		conductor_loop.set_pressed_no_signal(current.looping)
+		conductor_pause.text = "Resume" if current.active and current.paused else "Pause"
+		conductor_status.text = current.selected_path.get_file() + "\n" + current.status
+		conductor_choose.tooltip_text = current.selected_path
+	else:
+		conductor_status.text = "Create or select a cloud to configure its conductor role."
+	_refresh_conductor_routes()
 
 
 func apply_settings(data: Array) -> void:

@@ -472,7 +472,7 @@ func _refresh() -> void:
 		instrument_id = instruments.objects[0].instrument_id if not instruments.objects.is_empty() else ""
 	var cloud_items := []
 	for index in clouds.configurations.size():
-		cloud_items.append([clouds.configurations[index].id, "Cloud %d" % (index + 1)])
+		cloud_items.append([clouds.configurations[index].id, "Cloud %d%s" % [index + 1, " (conductor)" if clouds.conductors[index].enabled else ""]])
 	_sync_choices(cloud_choice, cloud_items, cloud_id)
 	var instrument_items := []
 	for item in instruments.objects:
@@ -483,7 +483,9 @@ func _refresh() -> void:
 	var replay: bool = hail.replaying or app.get_node("OfflineExport").active
 	var available: bool = selected != null and selected.enabled and not replay
 	var moving: bool = selected != null and selected.emergence.is_active()
-	var locked: bool = score == null or score.active or replay
+	var conducted: bool = score != null and is_instance_valid(score.conductor_owner)
+	var conductor_role: bool = score != null and clouds.conductor_for(score.cloud).enabled
+	var locked: bool = score == null or score.active or conducted or conductor_role or replay
 	for key in ["midi", "play", "place", "calibrate", "reference"]:
 		actions[key].disabled = locked or app.preview_paused
 	actions.play.disabled = actions.play.disabled or score.notes.is_empty()
@@ -491,9 +493,9 @@ func _refresh() -> void:
 	actions.place.disabled = actions.place.disabled or not stable
 	actions.calibrate.disabled = actions.calibrate.disabled or not stable
 	actions.reference.disabled = actions.reference.disabled or selected == null
-	actions.pause.disabled = score == null or not score.active or replay or app.preview_paused
+	actions.pause.disabled = score == null or not score.active or conducted or conductor_role or replay or app.preview_paused
 	actions.pause.text = "Resume" if score != null and score.paused else "Pause"
-	actions.stop.disabled = score == null or replay
+	actions.stop.disabled = score == null or conducted or conductor_role or replay
 	actions.new_cloud.disabled = replay or clouds.objects.size() >= clouds.MAX_CLOUDS
 	actions.drop.disabled = not available or not selected.emergence.is_playable() or app.preview_paused
 	actions.clear.disabled = replay
@@ -501,7 +503,7 @@ func _refresh() -> void:
 		actions[key].disabled = not available or app.preview_paused or (not moving if key == "cancel" else moving)
 	for key in ["loop", "aimed"]:
 		toggles[key].disabled = locked
-	toggles.velocity.disabled = score == null or replay
+	toggles.velocity.disabled = score == null or conductor_role or replay
 	toggles.enabled.disabled = selected == null or replay
 	toggles.enabled.set_pressed_no_signal(selected != null and selected.enabled)
 	toggles.ring_out.disabled = replay
@@ -606,10 +608,22 @@ func _update_progress() -> void:
 	var score := emitter()
 	var selected := receiver()
 	var reference := ""
+	var song := "No MIDI selected"
+	var cloud_status := "Create a cloud to play MIDI."
 	if score != null:
 		reference = score.instrument.instrument_label if is_instance_valid(score.instrument) else "missing"
 		if score.target_id == "water":
 			reference = "Water"
+		var current = clouds.conductor_for(score.cloud)
+		if current.enabled:
+			song = current.selected_path.get_file() if not current.selected_path.is_empty() else song
+			cloud_status = "Conductor: configure and control it in Clouds > Conductor. " + current.status
+		elif is_instance_valid(score.conductor_owner):
+			song = score.conductor_owner.selected_path.get_file()
+			cloud_status = "Conducted reference: %s. %s" % [reference, score.progress_text()]
+		else:
+			song = score.selected_path.get_file() if not score.selected_path.is_empty() else song
+			cloud_status = "Reference: %s. %s" % [reference, score.progress_text()]
 	var weather_status := "Off"
 	if app.weather.enabled:
 		weather_status = app.weather.preset.replace("_", " ")
@@ -622,8 +636,8 @@ func _update_progress() -> void:
 				app.weather.moon.elevation(), " (held)" if app.weather.moon.state.held else "",
 			]
 	progress.text = "%s\n%s\n%s | Hail %d/%d active, %d allocated, %d ready\nWeather: %s\n%s" % [
-		"No MIDI selected" if score == null or score.selected_path.is_empty() else score.selected_path.get_file(),
-		"Create a cloud to play MIDI." if score == null else "Reference: %s. %s" % [reference, score.progress_text()],
+		song,
+		cloud_status,
 		"No instrument" if selected == null else selected.instrument_label + ": " + selected.emergence.state,
 		hail.bodies.size(), hail.MAX_HAIL, hail.allocated, hail.available.size(),
 		weather_status,
