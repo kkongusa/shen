@@ -2012,6 +2012,56 @@ plus sampled terrain and water height. It does not guarantee clearance from foli
 other decorative effects, moving waves or later scene edits. Scene configuration
 must remain unchanged during the flight.
 
+### Epic ensemble flight
+
+Choose **Epic ensemble** in the flight preset list. The camera selects the
+closest enabled ensemble by horizontal distance from the current camera to its
+nearest instrument. It starts low over open water, accelerates toward the
+ensemble as the instruments rise, sweeps the long axis of each instrument and
+hovers at the end of each pass, then climbs and dives into a conductor hero shot.
+After returning to film the lowering, it climbs away facing the ensemble.
+The hero shot aims 2 m above the top of the conductor cloud, or at the center
+of its visible figurine if that is higher.
+
+1. Load the conductor's MIDI and enable **Loop**. Set the instruments at their
+   desired playing height and stop any existing playback. **Fly** refreshes stale
+   musician launch maps without moving or resizing their clouds. For an already
+   submerged instrument, it uses the saved raised height.
+2. In **Flight settings… → Epic ensemble settings…**, adjust the duration
+   (default **60 seconds**), approach distance, skim height, close-pass standoff,
+   climb height, hovers, and rise/lower duration. The main flight clearance
+   still applies to terrain, instruments, and clouds. Settings export/import
+   retains these choices.
+3. For a video, leave only the target conductor enabled and start **Capture
+   take** before clicking **Fly**. The flight starts the existing looping score
+   and submerges the instruments without moving the clouds. Hail keeps falling
+   throughout: first into water, then onto the rising instruments, and back
+   into water as they disappear. The score keeps looping after the pullaway.
+4. Click **Stop take** after the flight completes, then stop the conductor.
+   Leave **Render conductor score deterministically** checked to regenerate
+   the hail, splashes, music, and camera motion at fixed speed.
+
+The opening skims above mean water level, not underwater. Like the conductor's
+**Lower ensemble** control, instrument submersion is scripted and does not
+stop at the seabed. Camera terrain clearance still applies. Turn off
+**Submerge, raise and lower instruments** to fly over the surfaced ensemble.
+Between shots, the camera starts climbing before rising terrain and eases back
+down after it. For blocked legs, it tries a curved detour to either side of
+known instrument, cloud and figurine bounds before trying to climb over them.
+The final path is checked again for clearance; it is not a general-purpose
+route finder for foliage or other scenery.
+If no route clears the scenery, use the reported obstacle and shot to choose
+what to adjust. Approach distance affects the opening, not the close passes.
+To inspect a blocked route, enable **Ignore camera obstructions (diagnostic)**
+in **Epic ensemble settings…**, then click **Fly**. The camera follows the
+direct route without lifting over or routing around obstructions. It can pass
+through geometry, and the flight status reports the first clearance problem
+on that route. MIDI and instrument choreography are unchanged. Turn the option
+off to resume normal clearance checks; it is not saved with the scene.
+Large
+ensembles or long hovers may need a longer flight. Stopping a flight early
+stops its score; instruments already in motion finish their current movement.
+
 ### Saving settings
 
 Use **Export settings** to save a JSON file and **Import settings** to restore it.

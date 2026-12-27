@@ -192,12 +192,12 @@ func _submerged_height() -> float:
 	return app.get_node("Ocean/Water").global_position.y - submerged_margin - _offset_bounds().end.y
 
 
-func prepare_submerged() -> String:
+func prepare_submerged(playing_height: float = INF) -> String:
 	var error := _guard()
 	if not error.is_empty():
 		return error
 	_measure()
-	surface_y = _surface_height()
+	surface_y = _surface_height() if playing_height == INF else playing_height
 	receiver.global_position.y = _submerged_height()
 	state = "submerged"
 	activity = 0.0
@@ -205,18 +205,20 @@ func prepare_submerged() -> String:
 	receiver.refresh_hail_collisions()
 	_update_effects()
 	app.get_node("Instruments").changed.emit()
+	if playing_height != INF:
+		started.emit("submerged")
 	return ""
 
 
-func rise(seconds: float = -1.0) -> String:
-	return _start("rising", seconds)
+func rise(seconds: float = -1.0, playing_height: float = INF) -> String:
+	return _start("rising", seconds, playing_height)
 
 
-func lower(seconds: float = -1.0) -> String:
-	return _start("lowering", seconds)
+func lower(seconds: float = -1.0, playing_height: float = INF) -> String:
+	return _start("lowering", seconds, playing_height)
 
 
-func _start(action: String, seconds: float) -> String:
+func _start(action: String, seconds: float, playing_height: float = INF) -> String:
 	var error := _guard()
 	if not error.is_empty():
 		return error
@@ -224,7 +226,7 @@ func _start(action: String, seconds: float) -> String:
 	if not (is_finite(chosen) and chosen >= 0.2 and chosen <= 60.0):
 		return "Emergence duration must be between 0.2 and 60 seconds."
 	_measure()
-	if action == "rising" and is_at_surface_target():
+	if action == "rising" and playing_height == INF and is_at_surface_target():
 		return "The instrument is already at its configured surface clearance."
 	if action == "lowering" and is_at_submerged_target():
 		return "The instrument is already at its configured submerged depth."
@@ -232,7 +234,7 @@ func _start(action: String, seconds: float) -> String:
 		error = prepare_submerged()
 		if not error.is_empty():
 			return error
-	surface_y = _surface_height()
+	surface_y = _surface_height() if playing_height == INF else playing_height
 	motion_duration = chosen
 	from_y = receiver.global_position.y
 	to_y = surface_y if action == "rising" else _submerged_height()

@@ -4,6 +4,18 @@ const EnsemblePath = preload("res://ensemble_flight_path.gd")
 var failures := 0
 
 
+class ShallowSeabed:
+	extends Node3D
+
+	var footprint: AABB
+	var height: float
+
+	func ground_at(point: Vector2) -> Vector2:
+		var inside := point.x >= footprint.position.x and point.x <= footprint.end.x \
+			and point.y >= footprint.position.z and point.y <= footprint.end.z
+		return Vector2(height if inside else -INF, 0.0)
+
+
 func check(condition: bool, message: String) -> void:
 	if not condition:
 		failures += 1
@@ -40,7 +52,7 @@ func _midi(path: String, seconds: int) -> void:
 
 
 func _run() -> void:
-	var prefix := ProjectSettings.globalize_path("user://ensemble-flight-test-%d" % OS.get_process_id())
+	var prefix := ProjectSettings.globalize_path("user://ensemble-flight-test-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var midi_path := prefix + ".mid"
 	var short_path := prefix + "-short.mid"
 	var take_path := prefix + ".json"
@@ -75,6 +87,15 @@ func _run() -> void:
 	check(conductor.set_route(clouds.configurations[mi].id, [0], [], true).is_empty(), "route melody")
 	check(conductor.set_route(clouds.configurations[di].id, [9], [], true).is_empty(), "route drums")
 	check(conductor.set_loop(false).is_empty(), "one score pass")
+	if "--epic-only" in OS.get_cmdline_user_args():
+		await _check_epic(scene, conductor, short_path, take_path, prefix)
+		for file in [midi_path, short_path, take_path]:
+			if FileAccess.file_exists(file):
+				DirAccess.remove_absolute(file)
+		print("Epic flight tests: %d failure(s)" % failures)
+		scene.queue_free()
+		quit(1 if failures else 0)
+		return
 	var settings := EnsemblePath.DEFAULTS.duplicate(true)
 	settings.conductor_id = clouds.configurations[ci].id
 	settings.midi_file = midi_path
@@ -257,6 +278,169 @@ func _check_ensemble_window(controls: Node) -> void:
 	controls.ensemble_button.pressed.emit()
 	check(controls.ensemble_options.visible, "ensemble settings open from flight settings")
 	controls.ensemble_options.hide()
+
+
+func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: String, prefix: String) -> void:
+	var Epic = preload("res://epic_flight_path.gd")
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	camera.global_position = Vector3(0, 40, 100)
+	check(conductor.load_file(midi_path).is_empty() and conductor.set_loop(true).is_empty(), "configure the existing looping score")
+	var clouds = scene.get_node("Clouds")
+	var melody: Node = clouds.emitters[1]
+	var mallet: Node3D = melody.instrument
+	var original_map: Dictionary = melody.launch_map.duplicate()
+	var original_cloud: Transform3D = melody.cloud.global_transform
+	mallet.global_position.y += 2.0
+	var playing_points: Dictionary = mallet.launch_points()
+	var island: Node3D = scene.get_node("Island")
+	island.name = "OriginalIsland"
+	var seabed := ShallowSeabed.new()
+	seabed.name = "Island"
+	seabed.footprint = EnsemblePath._bounds(scene.get_node("Instruments").get_instrument("xylophone"))
+	seabed.height = scene.ocean.get_node("Water").global_position.y - 0.5
+	scene.add_child(seabed)
+	var shallow_footprint := seabed.footprint
+	var shallow_height := seabed.height
+	_check_epic_avoidance(scene, seabed)
+	seabed.footprint = AABB(Vector3(-1000, 0, -1000), Vector3(2000, 1, 2000))
+	seabed.height = scene.ocean.get_node("Water").global_position.y + 4.0
+	var blocked: String = Epic.new().build_epic(scene, Epic.DEFAULT_EPIC, 3.0)
+	check(blocked.contains("Island terrain") and blocked.contains("water-level opening") and melody.launch_map == original_map,
+		"blocked Fly identifies the terrain and shot without changing calibration")
+	var diagnostic = Epic.new()
+	var diagnostic_error: String = diagnostic.build_epic(scene, Epic.DEFAULT_EPIC, 3.0, true)
+	check(diagnostic_error.is_empty(), "diagnostic mode plans the blocked route: " + diagnostic_error)
+	if diagnostic_error.is_empty():
+		var opening: Vector3 = diagnostic.pose_at(0.0).origin
+		check(is_equal_approx(opening.y, diagnostic.water_y + Epic.DEFAULT_EPIC.skim) and opening.y < seabed.height,
+			"diagnostic camera stays at its planned height inside terrain instead of lifting")
+		check(diagnostic.summary.contains("Diagnostic flight") and diagnostic.summary.contains("Island terrain"),
+			"diagnostic status names the obstruction it allowed")
+		var volume: MeshInstance3D = conductor.cloud.get_node("Volume")
+		var cloud_box := volume.global_transform * volume.mesh.get_aabb()
+		var target := cloud_box.get_center()
+		target.y = cloud_box.end.y + 2.0
+		var hero_pose: Transform3D = diagnostic.pose_at(diagnostic.times[-4])
+		check((-hero_pose.basis.z).angle_to(target - hero_pose.origin) < 0.01,
+			"hero shot looks two metres above the top of the conductor cloud")
+	seabed.footprint = shallow_footprint
+	seabed.height = shallow_height
+	var path = Epic.new()
+	var error: String = path.build_epic(scene, Epic.DEFAULT_EPIC, 3.0)
+	check(error.is_empty(), "build a one-minute epic flight with the same shallow-water emergence allowed by the conductor: " + error)
+	if error.is_empty():
+		check(path._baked_blocker(scene, 3.0).is_empty(), "interpolated flight segments stay clear of terrain, cloud and instrument bounds")
+	seabed.free()
+	island.name = "Island"
+	if not error.is_empty():
+		return
+	check(path.conductor == conductor and path.instruments.size() == 2 and is_equal_approx(path.duration, 60.0), "select the configured ensemble and visit both instruments")
+	check(melody.launch_map == original_map, "preflight does not change live calibration")
+	var obstruction: String = path._pass_blocker(scene, mallet.global_position + Vector3.UP * 30.0, mallet.global_position, 3.0)
+	check(obstruction == mallet.instrument_label, "camera route diagnostics name the blocking instrument")
+	var opening: Vector3 = path.pose_at(0.0).origin
+	check(is_equal_approx(opening.y, path.water_y + Epic.DEFAULT_EPIC.skim), "open just above the water")
+	for instrument in path.instruments:
+		var box := EnsemblePath._bounds(instrument)
+		var nearest := INF
+		for point in path.positions:
+			nearest = minf(nearest, point.distance_to(point.clamp(box.position, box.end)))
+		check(nearest < Epic.DEFAULT_EPIC.standoff + 4.0, "passes close to %s (%.1f m)" % [instrument.instrument_label, nearest])
+	var controls = scene.flight_controls
+	controls.preset.select(6)
+	controls._update_preset()
+	check(controls.epic_button.visible and not controls.ensemble_button.visible, "epic flight has separate options")
+	var settings: Dictionary = scene.SettingsFile.new()._snapshot(scene)
+	check(scene.SettingsFile.new()._validate(settings, scene).is_empty() and settings.flight.epic == Epic.DEFAULT_EPIC, "epic settings persist and validate")
+	settings.flight.epic.hover = -1.0
+	check(not scene.SettingsFile.new()._validate(settings, scene).is_empty(), "invalid epic settings are rejected")
+	var flight = scene.auto_flight
+	check(scene.take_capture.start(take_path, scene).is_empty(), "capture the epic flight")
+	error = flight.start_epic(path)
+	check(error.is_empty(), "start epic flight: " + error)
+	if not error.is_empty():
+		scene.take_capture.stop()
+		return
+	check(conductor.active and path.instruments.all(func(i): return i.emergence.state == "submerged"), "loop starts over fully submerged instruments")
+	check(melody.launch_map == playing_points and melody.cloud.global_transform == original_cloud, "Fly recalibrates at the moved playing height without moving the cloud")
+	var impacts := {"water": 0, "instrument": 0, "closing": 0}
+	var collision := func(_stone: RigidBody3D, receiver: Node3D, _note: int):
+		if receiver.instrument_id.is_empty():
+			impacts.water += 1
+			if flight.ensemble_time > path.lower_at:
+				impacts.closing += 1
+		else:
+			impacts.instrument += 1
+	scene.get_node("Hail").collided.connect(collision)
+	var deadline := Time.get_ticks_msec() + 300000
+	while flight.active and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(not flight.active and conductor.active and flight.ensemble_time >= 60.0, "complete the full flight without interrupting MIDI")
+	check(path.instruments.all(func(i): return i.emergence.state == "submerged"), "finish with both instruments under water")
+	check(impacts.water > 0 and impacts.instrument > 0 and impacts.closing > 0, "hail hits water, then instruments, then water again")
+	scene.get_node("Hail").collided.disconnect(collision)
+	scene.take_capture.stop()
+	flight.stop()
+	conductor.stop()
+	var take = preload("res://take_file.gd").new()
+	error = take.load_take(take_path, scene, false)
+	check(error.is_empty(), "load epic take: " + error)
+	if not error.is_empty():
+		return
+	check(take.score_camera_error().is_empty(), "epic take is eligible for deterministic replay")
+	var saved_map: Dictionary = take.data.settings.clouds[1].midi.launch_map
+	check(saved_map.size() == playing_points.size() and playing_points.keys().all(func(note):
+		var point: Array = saved_map.get(str(note), [])
+		return point.size() == 3 and Vector3(point[0], point[1], point[2]).is_equal_approx(playing_points[note])),
+		"deterministic export receives the refreshed launch map even when capture began before Fly")
+	var events: Array = take.data.score_emergence
+	check(events.size() == 6 and events[0].emergence.state == "submerged" and events[2].emergence.state == "rising" and events[4].emergence.state == "lowering", "capture records all three instrument phases")
+	if FileAccess.file_exists(take.audio_path):
+		DirAccess.remove_absolute(take.audio_path)
+	var output := prefix + "-epic.mp4"
+	var exporter = scene.offline_export
+	var messages: Array[String] = []
+	exporter.status_changed.connect(func(message): messages.append(message))
+	error = exporter.start(take_path, output, 320, 240, 30, scene, true, true)
+	check(error.is_empty(), "start epic deterministic render: " + error)
+	var debug: String = exporter.job.get("debug_log", "")
+	var watchdog: String = exporter.job.get("watchdog_log", "")
+	deadline = Time.get_ticks_msec() + 420000
+	while exporter.active and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(not exporter.active and FileAccess.file_exists(output), "export epic flight with the looping score: " + str(messages.back() if not messages.is_empty() else error))
+	if exporter.active:
+		exporter.cancel()
+		while exporter.active:
+			await process_frame
+	for file in [output, debug, watchdog]:
+		if not file.is_empty() and FileAccess.file_exists(file):
+			DirAccess.remove_absolute(file)
+
+
+func _check_epic_avoidance(scene: Node, ground: ShallowSeabed) -> void:
+	var path = preload("res://epic_flight_path.gd").new()
+	path.water_y = scene.ocean.get_node("Water").global_position.y
+	var y: float = path.water_y + 5.0
+	var start := Vector3(-50.0, y, 0.0)
+	var finish := Vector3(50.0, y, 0.0)
+	path.duration = 10.0
+	path._shot(0.0, start, finish + Vector3.RIGHT)
+	path._shot(path.duration, finish, finish + Vector3.RIGHT)
+	path.obstacles.append(AABB(Vector3(-5.0, y - 3.0, -7.0), Vector3(10.0, 18.0, 14.0)))
+	path.obstacle_labels.append("Piano")
+	ground.footprint = AABB(Vector3(0.0, 0.0, -100.0), Vector3(10.0, 1.0, 200.0))
+	ground.height = y + 8.0
+	path._bake(scene, 3.0, true)
+	check(path._baked_blocker(scene, 3.0).contains("Piano"), "direct diagnostic leg still intersects the piano")
+	path._bake(scene, 3.0, false)
+	var middle: Vector3 = path.pose_at(5.0).origin
+	check(absf(middle.z) > 7.0 and middle.y < y + 15.0 and path._baked_blocker(scene, 3.0).is_empty(),
+		"normal leg bends around the piano and clears the hill without climbing over the piano")
+	check(path.pose_at(4.0).origin.y > y + 1.0 and middle.y >= ground.height + 2.99,
+		"camera starts its climb before the hill and clears the crest")
+	check(path.pose_at(0.0).origin.is_equal_approx(start) and path.pose_at(10.0).origin.is_equal_approx(finish),
+		"detours preserve the original shot endpoints")
 
 
 func _check_export(scene: Node, take: RefCounted, midi_path: String, take_path: String, prefix: String, path: RefCounted) -> void:

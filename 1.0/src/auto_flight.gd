@@ -21,12 +21,15 @@ var ensemble_time := 0.0
 var ensemble_play_at := 0.0
 var ensemble_conductor: Node
 var ensemble_started := false
+var epic_mode := false
+var epic_phase := 0
+var epic_instrument_layout: Array = []
 
 
 func _ready() -> void:
 	island.terrain_changed.connect(_terrain_changed)
 	island.visibility_changed.connect(_visibility_changed)
-	$"../Instruments".changed.connect(_ensemble_changed)
+	$"../Instruments".changed.connect(_instruments_changed)
 	$"../Clouds".changed.connect(_ensemble_changed)
 
 
@@ -43,6 +46,7 @@ func start(preset: String, seconds: float, speed: float, clearance: float, smoot
 		return error
 	about_to_start.emit()
 	ensemble_mode = false
+	epic_mode = false
 	path = candidate
 	started_usec = Time.get_ticks_usec()
 	paused_usec = 0
@@ -72,13 +76,53 @@ func start_ensemble(candidate) -> String:
 		return load_error
 	if selected.source_notes != candidate.midi.notes or absf(selected.duration - candidate.score_duration) > 0.000001:
 		return "The MIDI changed after preflight. Prepare the flight again."
+	return _begin_ensemble(candidate, selected, false)
+
+
+func start_epic(candidate) -> String:
+	if active:
+		return "Stop the current flight first."
+	var selected: Node = candidate.conductor
+	for instrument in candidate.instruments:
+		var guard: String = instrument.emergence._guard()
+		if not guard.is_empty():
+			return guard
+	var previous := {}
+	for musician in candidate.calibrations:
+		previous[musician] = {"map": musician.launch_map, "origin": musician.launch_origin, "basis": musician.launch_basis}
+		musician.apply_calibration(candidate.calibrations[musician])
+	# Start the calibrated score before moving the receivers, without changing the clouds.
+	var error: String = selected.play()
+	if not error.is_empty():
+		for musician in previous:
+			musician.apply_calibration(previous[musician])
+		return error
+	for musician in candidate.calibrations:
+		var index: int = selected.manager.emitters.find(musician)
+		get_parent().take_capture.record_epic_calibration(selected.manager.configurations[index].id, musician.settings_snapshot())
+	if candidate.choreograph:
+		for instrument in candidate.instruments:
+			error = instrument.emergence.prepare_submerged(candidate.surface_heights[instrument])
+			if not error.is_empty():
+				selected.stop(error)
+				return error
+	return _begin_ensemble(candidate, selected, true)
+
+
+func _begin_ensemble(candidate, selected: Node, epic: bool) -> String:
 	about_to_start.emit()
 	path = candidate
 	ensemble_mode = true
+	epic_mode = epic
+	epic_phase = 0
+	if epic:
+		epic_instrument_layout = _instrument_layout()
+		for instrument in path.instruments:
+			instrument.emergence.finished.connect(_epic_motion_finished)
 	ensemble_time = 0.0
 	ensemble_play_at = maxf(0.0, path.intro - path.lead)
 	ensemble_conductor = selected
-	ensemble_started = false
+	ensemble_started = epic
 	camera_processing = camera.is_processing()
 	camera_input = camera.is_processing_input()
 	camera.set_process(false)
@@ -90,12 +134,12 @@ func start_ensemble(candidate) -> String:
 	camera.global_transform = path.pose_at(0.0)
 	ensemble_conductor.playback_ended.connect(_ensemble_ended)
 	get_parent()._stop_music()
-	if ensemble_play_at == 0.0:
+	if not ensemble_started and ensemble_play_at == 0.0:
 		var error := _start_ensemble_score()
 		if not error.is_empty():
 			stop("Ensemble flight failed: " + error)
 			return error
-	state_changed.emit("Ensemble flight running; MIDI tempo is unchanged.")
+	state_changed.emit(path.summary if epic else "Ensemble flight running; MIDI tempo is unchanged.")
 	return ""
 
 
@@ -115,6 +159,13 @@ func _physics_process(delta: float) -> void:
 	if ensemble_conductor.active and ensemble_conductor.paused:
 		return
 	ensemble_time += delta
+	if epic_mode and path.choreograph:
+		if epic_phase == 0 and ensemble_time >= path.rise_at:
+			_epic_motion(true)
+		elif epic_phase == 1 and ensemble_time >= path.lower_at:
+			_epic_motion(false)
+		if not active:
+			return
 	if not ensemble_started and ensemble_time + 0.000001 >= ensemble_play_at:
 		var error := _start_ensemble_score()
 		if not error.is_empty():
@@ -123,6 +174,37 @@ func _physics_process(delta: float) -> void:
 	camera.global_transform = path.pose_at(maxf(0.0, ensemble_time - path.preparation))
 	if ensemble_time >= path.preparation + path.duration:
 		stop("Ensemble flight complete.")
+
+
+func _epic_motion(rising: bool) -> void:
+	epic_phase += 1
+	for instrument in path.instruments:
+		var height: float = path.surface_heights[instrument]
+		var error: String = instrument.emergence.rise(path.rise_seconds, height) if rising else instrument.emergence.lower(path.lower_seconds, height)
+		if not error.is_empty():
+			stop("Epic emergence failed: " + error)
+			return
+
+
+func _epic_motion_finished(_action: String, completed: bool, message: String) -> void:
+	if not completed:
+		stop("Epic emergence stopped: " + message)
+
+
+func _instrument_layout() -> Array:
+	var layout: Array = $"../Instruments".settings_snapshot()
+	for item in layout:
+		for instrument in path.instruments:
+			if is_instance_valid(instrument) and item.id == instrument.instrument_id:
+				item.position[1] = 0.0
+				item.erase("emergence")
+				break
+	return layout
+
+
+func _instruments_changed() -> void:
+	if active and ensemble_mode and (not epic_mode or _instrument_layout() != epic_instrument_layout):
+		_ensemble_changed()
 
 
 func _ensemble_ended(completed: bool, message: String) -> void:
@@ -142,6 +224,10 @@ func stop(message: String = "Automatic flight stopped.") -> void:
 	camera.global_transform = pose_at_usec(now)
 	about_to_stop.emit()
 	active = false
+	if epic_mode:
+		for instrument in path.instruments:
+			if is_instance_valid(instrument) and instrument.emergence.finished.is_connected(_epic_motion_finished):
+				instrument.emergence.finished.disconnect(_epic_motion_finished)
 	if ensemble_mode and is_instance_valid(ensemble_conductor):
 		if ensemble_conductor.playback_ended.is_connected(_ensemble_ended):
 			ensemble_conductor.playback_ended.disconnect(_ensemble_ended)

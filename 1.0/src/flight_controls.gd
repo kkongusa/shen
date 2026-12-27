@@ -2,9 +2,10 @@ extends VBoxContainer
 
 const MenuWindow = preload("res://menu_window.gd")
 const EnsemblePath = preload("res://ensemble_flight_path.gd")
+const EpicPath = preload("res://epic_flight_path.gd")
 
-const PRESETS := ["sequence", "coast", "beach", "orbit", "reveal", "ensemble"]
-const LABELS := ["Cinematic sequence", "Coastal flyby", "Low beach pass", "Island orbit", "Overhead reveal", "Ensemble cinematic"]
+const PRESETS := ["sequence", "coast", "beach", "orbit", "reveal", "ensemble", "epic"]
+const LABELS := ["Cinematic sequence", "Coastal flyby", "Low beach pass", "Island orbit", "Overhead reveal", "Ensemble cinematic", "Epic ensemble"]
 
 @onready var app = get_node("../../../..")
 @onready var flight = get_node("../../../../AutoFlight")
@@ -33,6 +34,10 @@ var prepare_button: Button
 var ensemble_status: Label
 var ensemble_preparing := false
 var pending_path
+var epic_options: AcceptDialog
+var epic_button: Button
+var epic_fields := {}
+var epic_ignore_obstructions: CheckBox
 
 
 func _ready() -> void:
@@ -44,6 +49,7 @@ func _ready() -> void:
 	options.about_to_popup.connect(_refresh_camera)
 	camera_fov.value_changed.connect(func(value): app.ocean.get_node("Camera").fov = value)
 	_build_ensemble_options()
+	_build_epic_options()
 	preset.item_selected.connect(func(_index): _update_preset())
 	flight.state_changed.connect(_state_changed)
 	_update_buttons()
@@ -63,6 +69,26 @@ func _refresh_camera() -> void:
 
 
 func _start() -> void:
+	if PRESETS[preset.selected] == "epic":
+		if ensemble_preparing or flight.active:
+			return
+		ensemble_preparing = true
+		_update_buttons()
+		status.text = "Checking epic flight clearance and score..."
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var candidate := EpicPath.new()
+		var error := candidate.build_epic(app, _epic_snapshot(), clearance.value, epic_ignore_obstructions.button_pressed)
+		if error.is_empty():
+			error = flight.start_epic(candidate)
+		ensemble_preparing = false
+		if not error.is_empty():
+			status.text = "Epic flight: " + error
+		else:
+			options.hide()
+			epic_options.hide()
+		_update_buttons()
+		return
 	if PRESETS[preset.selected] == "ensemble":
 		await _preflight_ensemble()
 		return
@@ -94,6 +120,7 @@ func settings_snapshot() -> Dictionary:
 		"clearance": clearance.value,
 		"smooth_dome": smooth_dome.button_pressed,
 		"ensemble": _ensemble_snapshot(),
+		"epic": _epic_snapshot(),
 	}
 
 
@@ -105,17 +132,68 @@ func apply_settings(data: Dictionary) -> void:
 	smooth_dome.set_pressed_no_signal(data.get("smooth_dome", false))
 	ensemble_settings = data.get("ensemble", EnsemblePath.DEFAULTS).duplicate(true)
 	_refresh_ensemble_fields()
+	var epic: Dictionary = data.get("epic", EpicPath.DEFAULT_EPIC)
+	for key in epic_fields:
+		if key == "emergence":
+			epic_fields[key].set_pressed_no_signal(epic.get(key, true))
+		else:
+			epic_fields[key].set_value_no_signal(epic[key])
 	_update_preset()
 
 
 func _update_preset() -> void:
 	var ensemble: bool = PRESETS[preset.selected] == "ensemble"
-	duration.editable = not ensemble
-	speed.editable = not ensemble
-	smooth_dome.disabled = ensemble
+	var epic: bool = PRESETS[preset.selected] == "epic"
+	duration.editable = not ensemble and not epic
+	speed.editable = duration.editable
+	smooth_dome.disabled = ensemble or epic
 	ensemble_button.visible = ensemble
-	duration.tooltip_text = "Ensemble duration is controlled by MIDI duration percentage." if ensemble else ""
+	if epic_button != null:
+		epic_button.visible = epic
+	duration.tooltip_text = "Set duration in Epic ensemble settings." if epic else ("Ensemble duration is controlled by MIDI duration percentage." if ensemble else "")
 	speed.tooltip_text = duration.tooltip_text
+
+
+func _build_epic_options() -> void:
+	epic_button = Button.new()
+	epic_button.text = "Epic ensemble settings..."
+	options.get_node("Layout").add_child(epic_button)
+	epic_options = AcceptDialog.new()
+	epic_options.title = "Epic ensemble flight"
+	epic_options.ok_button_text = "Close"
+	add_child(epic_options)
+	var layout := VBoxContainer.new()
+	epic_options.add_child(layout)
+	var help := Label.new()
+	help.text = "Uses the nearest ensemble and its configured looping MIDI."
+	layout.add_child(help)
+	var labels := ["Flight duration (s)", "Approach distance (m)", "Skim height (m)", "Close-pass standoff (m)",
+		"Conductor climb height (m)", "Hover per instrument (s)", "Instrument rise (s)", "Instrument lowering (s)"]
+	var i := 0
+	for key in EpicPath.LIMITS:
+		var limits: Array = EpicPath.LIMITS[key]
+		var field := _number(layout, labels[i], limits[0], limits[1], 0.5)
+		field.set_value_no_signal(EpicPath.DEFAULT_EPIC[key])
+		epic_fields[key] = field
+		i += 1
+	var emergence := CheckBox.new()
+	emergence.text = "Submerge, raise and lower instruments"
+	emergence.button_pressed = EpicPath.DEFAULT_EPIC.emergence
+	layout.add_child(emergence)
+	epic_fields.emergence = emergence
+	epic_ignore_obstructions = CheckBox.new()
+	epic_ignore_obstructions.text = "Ignore camera obstructions (diagnostic)"
+	epic_ignore_obstructions.tooltip_text = "Fly the direct route without climbing over or routing around terrain, instruments, or clouds. Not saved."
+	layout.add_child(epic_ignore_obstructions)
+	epic_button.pressed.connect(func(): MenuWindow.open(epic_options))
+	_update_preset()
+
+
+func _epic_snapshot() -> Dictionary:
+	var result := {}
+	for key in epic_fields:
+		result[key] = epic_fields[key].button_pressed if key == "emergence" else epic_fields[key].value
+	return result
 
 
 func _build_ensemble_options() -> void:

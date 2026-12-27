@@ -129,8 +129,8 @@ static func validate_score_emergence(events: Variant, settings: Dictionary, came
 		var error := preload("res://instrument_emergence.gd").validate_settings(event.get("emergence"))
 		if not error.is_empty():
 			return "Score emergence: " + error
-		if event.emergence.state not in ["rising", "lowering"]:
-			return "Score emergence requires a rise/lower motion."
+		if event.emergence.state not in ["rising", "lowering", "submerged"]:
+			return "Score emergence requires a rise, lower, or submerged preparation state."
 		previous = float(event.time)
 	return ""
 

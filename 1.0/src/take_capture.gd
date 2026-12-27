@@ -280,6 +280,17 @@ func _connect_emergence() -> void:
 			_record_emergence(receiver)
 
 
+func record_epic_calibration(cloud_id: String, midi: Dictionary) -> void:
+	if not active:
+		return
+	for cloud in settings.clouds:
+		if cloud.id == cloud_id and cloud.midi.target == midi.target:
+			for key in ["launch_map", "launch_origin", "launch_rotation"]:
+				cloud.midi[key] = midi[key]
+			return
+	score_camera.issue = "A musician cloud or its target changed after capture began."
+
+
 func _record_emergence(receiver: Node3D) -> void:
 	if not active:
 		return

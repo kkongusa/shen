@@ -240,7 +240,7 @@ func _apply_camera() -> void:
 			return
 		receiver.global_position = Vector3(event.position[0], event.position[1], event.position[2])
 		receiver.emergence.restore_settings(event.emergence, true)
-		receiver.emergence.operation_active = true
+		receiver.emergence.operation_active = receiver.emergence.is_active()
 		receiver.emergence.ripple_clock = float(event.get("ripple_clock", 0.0))
 		emergence_cursor += 1
 	if not str(job.get("debug_log", "")).is_empty():

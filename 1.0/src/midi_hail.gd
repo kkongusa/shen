@@ -230,15 +230,30 @@ func calibrate() -> String:
 		return "Enable the reference instrument to calibrate a launch map."
 	if instrument.emergence != null and not instrument.emergence.is_playable():
 		return "Finish raising the reference instrument before calibrating its launch map."
+	var calibration := calibration_at_height(instrument.global_position.y)
+	if calibration.has("error"):
+		return calibration.error
+	apply_calibration(calibration)
+	return ""
+
+
+func calibration_at_height(height: float) -> Dictionary:
 	var reference := _reference_origin()
 	if reference.has("error"):
-		return reference.error
-	launch_map = instrument.launch_points()
-	launch_origin = reference.origin
-	launch_basis = cloud.global_basis.orthonormalized()
+		return reference
+	var offset := Vector3.UP * (height - instrument.global_position.y)
+	var points: Dictionary = instrument.launch_points()
+	for note in points:
+		points[note] += offset
+	return {"map": points, "origin": reference.origin + offset, "basis": cloud.global_basis.orthonormalized()}
+
+
+func apply_calibration(calibration: Dictionary) -> void:
+	launch_map = calibration.map
+	launch_origin = calibration.origin
+	launch_basis = calibration.basis
 	_filter_notes()
 	status_changed.emit()
-	return ""
 
 
 func set_aimed_trajectories(value: bool) -> String:

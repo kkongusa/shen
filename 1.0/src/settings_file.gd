@@ -278,7 +278,7 @@ func _validate(data: Dictionary, app: Node) -> String:
 		if typeof(data.flight) != TYPE_DICTIONARY:
 			return "Missing or invalid section: flight"
 		var flight: Dictionary = data.flight
-		if not flight.has("preset") or typeof(flight.preset) != TYPE_STRING or flight.preset not in ["sequence", "coast", "beach", "orbit", "reveal", "ensemble"]:
+		if not flight.has("preset") or typeof(flight.preset) != TYPE_STRING or flight.preset not in ["sequence", "coast", "beach", "orbit", "reveal", "ensemble", "epic"]:
 			return "Invalid flight preset."
 		if flight.has("smooth_dome") and typeof(flight.smooth_dome) != TYPE_BOOL:
 			return "Invalid flight smooth_dome."
@@ -287,6 +287,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 			return "Flight " + error
 		if flight.has("ensemble"):
 			error = preload("res://ensemble_flight_path.gd").validate(flight.ensemble)
+			if not error.is_empty():
+				return error
+		if flight.has("epic"):
+			error = preload("res://epic_flight_path.gd").validate_epic(flight.epic)
 			if not error.is_empty():
 				return error
 		error = _check_steps(flight, {"duration": 1.0, "speed": 0.25, "clearance": 1.0})
