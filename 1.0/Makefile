@@ -27,6 +27,7 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/drum_kit_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/cloud_instrument_fit_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/cloud_conductor_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/cloud_conductor_test.gd -- --canopy-only
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ensemble_stage_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/instruments_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/emergence_test.gd
@@ -36,6 +37,7 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/flight_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ensemble_flight_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ensemble_flight_test.gd -- --epic-only
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ensemble_flight_test.gd -- --epic-only --canopy
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ripple_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/ripple_tiles_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/offline_test.gd

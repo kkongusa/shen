@@ -28,10 +28,16 @@ const NUMBER_RANGES := {
 var configurations: Array[Dictionary] = []
 var objects: Array[Node3D] = []
 var emitters: Array[Node] = []
+var canopy_lanes: Array[Node] = []
 var conductors: Array[Node] = []
 var restore_errors: Array[String] = []
 var rain: Dictionary = RAIN_DEFAULTS.duplicate()
 var replay_rain_clouds := {}
+var canopy_refit_due := 0
+
+
+func request_canopy_refit() -> void:
+	canopy_refit_due = Time.get_ticks_msec() + 250
 
 
 func take_restore_errors() -> String:
@@ -76,9 +82,42 @@ func stop_all() -> void:
 func raining_cloud_ids() -> Array:
 	var result := []
 	for index in emitters.size():
-		if emitters[index].active and not emitters[index].paused:
+		if _is_hailing(index):
 			result.append(configurations[index].id)
 	return result
+
+
+func _is_hailing(index: int) -> bool:
+	if emitters[index].active and not emitters[index].paused:
+		return true
+	return canopy_lanes.any(func(lane): return lane.cloud == objects[index] and lane.active and not lane.paused)
+
+
+func canopy_busy(cloud: Node3D) -> bool:
+	return canopy_lanes.any(func(lane): return lane.cloud == cloud and is_instance_valid(lane.conductor_owner))
+
+
+func create_canopy_lane(index: int, target_id: String) -> Node:
+	var lane := MidiHail.new()
+	lane.cloud = objects[index]
+	lane.manager = self
+	lane.target_id = target_id
+	lane.canopy_lane = true
+	lane.ignore_velocity = emitters[index].ignore_velocity
+	lane.cloud.add_child(lane)
+	canopy_lanes.append(lane)
+	lane.status_changed.connect(func():
+		var current := objects.find(lane.cloud)
+		if current >= 0:
+			_update_rain(objects[current], configurations[current])
+	)
+	return lane
+
+
+func remove_canopy_lane(lane: Node) -> void:
+	lane.stop()
+	canopy_lanes.erase(lane)
+	lane.queue_free()
 
 
 func create_cloud() -> int:
@@ -169,6 +208,7 @@ func update_cloud(index: int) -> void:
 	var volume: MeshInstance3D = cloud.get_node("Volume")
 	volume.mesh.size = Vector3(data.size[0], data.size[1], data.size[2])
 	volume.material_override.set_shader_parameter("cloud_size", volume.mesh.size)
+	volume.material_override.set_shader_parameter("rain_canopy", data.get("rain_canopy", false))
 	var color := Color(data.light_color[0], data.light_color[1], data.light_color[2])
 	for field in ["density", "seed", "light_energy", "light_range"]:
 		volume.material_override.set_shader_parameter(field, data[field])
@@ -281,6 +321,28 @@ func _update_lighting(material: ShaderMaterial) -> void:
 
 
 func _process(delta: float) -> void:
+	if canopy_refit_due > 0 and Time.get_ticks_msec() >= canopy_refit_due:
+		var scene = get_parent()
+		if not any_active() and not scene.ensemble_preview_active and not scene.auto_flight.active and not scene.take_capture.active and not scene.offline_export.active and not scene.get_node("Hail").replaying:
+			canopy_refit_due = 0
+			var assigned := {}
+			for conductor in conductors:
+				if not conductor.enabled:
+					continue
+				for route in conductor.routes:
+					if not route.get("instrument_id", "").is_empty():
+						assigned[route.cloud_id] = true
+				var plan: Dictionary = conductor.canopy_plan()
+				if plan.has("error"):
+					conductor._status(plan.error)
+					scene.status.text = plan.error
+				else:
+					conductor.fit_canopies(plan)
+			for index in configurations.size():
+				var data: Dictionary = configurations[index]
+				if data.get("rain_canopy", false) and not assigned.has(data.id):
+					data.erase("rain_canopy")
+					update_cloud(index)
 	if rain.enabled and not get_parent().preview_paused and not get_parent().get_node("Hail").replaying:
 		rain.clock = fposmod(rain.clock + delta, 86400.0)
 	for cloud in objects:
@@ -327,7 +389,7 @@ func set_replay_rain(ids: Array) -> void:
 func _update_rain(cloud: Node3D, data: Dictionary) -> void:
 	var drops: MultiMeshInstance3D = cloud.get_node_or_null("Rain")
 	var cloud_index := objects.find(cloud)
-	var hailing: bool = replay_rain_clouds.has(data.id) if get_parent().get_node("Hail").replaying else (cloud_index >= 0 and emitters[cloud_index].active and not emitters[cloud_index].paused)
+	var hailing: bool = replay_rain_clouds.has(data.id) if get_parent().get_node("Hail").replaying else (cloud_index >= 0 and _is_hailing(cloud_index))
 	if not rain.enabled or not hailing:
 		if drops != null:
 			cloud.remove_child(drops)
@@ -395,6 +457,12 @@ func delete_cloud(index: int) -> void:
 	var cloud: Node3D = objects[index]
 	conductors[index].stop()
 	emitters[index].stop()
+	for lane in canopy_lanes.duplicate():
+		if lane.cloud == cloud:
+			var owner: Node = lane.conductor_owner
+			if is_instance_valid(owner):
+				owner.stop("Rain Canopy was removed.")
+			remove_canopy_lane(lane)
 	conductors.remove_at(index)
 	emitters.remove_at(index)
 	remove_child(cloud)
@@ -418,6 +486,7 @@ func apply_settings(data: Array) -> void:
 		delete_cloud(objects.size() - 1)
 	for configuration in data:
 		_append(configuration)
+	request_canopy_refit()
 
 
 func pick(origin: Vector3, direction: Vector3) -> Dictionary:

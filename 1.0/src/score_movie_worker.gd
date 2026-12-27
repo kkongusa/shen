@@ -98,6 +98,11 @@ func _run() -> void:
 		failure = "The take's initial scene has no enabled conductor."
 		_finish()
 		return
+	var canopy: Dictionary = conductor.canopy_plan()
+	if canopy.has("error"):
+		failure = canopy.error
+		_finish()
+		return
 	var looped: bool = conductor.looping
 	var camera_track: Dictionary = take.data.get("score_camera", {})
 	if looped and (camera_track.is_empty() or camera_track.start == null):
@@ -129,7 +134,7 @@ func _run() -> void:
 					initial_states[instrument.instrument_id] = instrument.emergence.settings_snapshot()
 					instrument.emergence.operation_active = false
 					instrument.emergence.state = "surface"
-		failure = conductor.play()
+		failure = conductor.play(canopy)
 		for instrument in scene.get_node("Instruments").objects:
 			if initial_states.has(instrument.instrument_id):
 				instrument.emergence.restore_settings(initial_states[instrument.instrument_id], true)
@@ -140,24 +145,25 @@ func _run() -> void:
 	var score_start_frame := Engine.get_process_frames()
 	var members: Array = conductor.members.duplicate()
 	var launch_end: float = camera_end - score_start - conductor.lead_time
-	for route in conductor.routes:
+	for member_index in members.size():
+		var route: Dictionary = conductor.member_routes[member_index]
 		var index: int = clouds.find_cloud_index(route.cloud_id)
-		var score = clouds.emitters[index]
+		var score = members[member_index]
 		var routed := 0
 		for event in conductor.source_notes:
 			if (route.channels.is_empty() or int(event.channel) in route.channels) and (route.tracks.is_empty() or int(event.track) in route.tracks):
 				routed += 1
-		if routed != score.performance_notes.size():
+		if not score.canopy_lane and routed != score.performance_notes.size():
 			failure = "Cloud %d cannot play %d routed score notes; adjust its instrument or route." % [index + 1, routed - score.performance_notes.size()]
 			_finish()
 			return
-		var id: String = route.cloud_id
+		var id: String = route.cloud_id if not score.canopy_lane else JSON.stringify([route.cloud_id, route.instrument_id])
 		var expected_count: int = score.performance_notes.size()
 		if looped:
 			score.performance_launch_until = launch_end
 			expected_count = 0
 			for event in score.performance_notes:
-				expected_count += maxi(0, floori((launch_end + score.flight_time - float(event.time) + 0.000001) / conductor.duration) + 1)
+				expected_count += maxi(0, floori((launch_end + float(event.get("flight_time", score.flight_time)) - float(event.time) + 0.000001) / conductor.duration) + 1)
 		musicians[id] = {"count": 0, "water_impacts": 0, "expected_count": expected_count}
 		score_ids[score.get_instance_id()] = id
 		score.impact.connect(func(expected: float, actual: float, note: int, velocity: int):
@@ -168,7 +174,9 @@ func _run() -> void:
 				summary["first"] = event
 			summary["last"] = event
 			if not str(job.get("debug_log", "")).is_empty():
-				event["cloud_id"] = id
+				event["cloud_id"] = route.cloud_id
+				if score.canopy_lane:
+					event["instrument_id"] = route.instrument_id
 				impacts.append(event)
 		)
 		score.interrupted.connect(func(message: String): interrupted = message)

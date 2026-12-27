@@ -320,6 +320,8 @@ func _validate(data: Dictionary, app: Node) -> String:
 		for cloud in data.clouds:
 			if typeof(cloud) != TYPE_DICTIONARY:
 				return "Invalid cloud object."
+			if not cloud.get("rain_canopy", false) is bool:
+				return "Invalid Rain Canopy appearance setting."
 			if cloud.has("id"):
 				if not cloud.id is String or cloud.id.is_empty() or cloud.id.length() > 64 or "\n" in cloud.id or "\r" in cloud.id or cloud_ids.has(cloud.id):
 					return "Invalid or duplicate cloud identity."

@@ -22,6 +22,8 @@ var routes: Array = []
 var active := false
 var paused := false
 var members: Array[Node] = []
+var canopy_lanes: Array[Node] = []
+var member_routes: Array = []
 var status := "Choose a MIDI file and select musician clouds."
 var staging_settings: Dictionary = Stage.DEFAULTS.duplicate(true)
 var arrangement_undo := {}
@@ -38,16 +40,23 @@ static func validate_settings(data: Variant) -> String:
 	if not file is String or "\n" in file or "\r" in file or (not file.is_empty() and (not file.is_absolute_path() or file.begins_with("res://") or file.begins_with("user://") or file.get_extension().to_lower() not in ["mid", "midi"])):
 		return "Use an absolute .mid or .midi path for the conductor."
 	var assignments: Variant = data.get("routes")
-	if not assignments is Array or assignments.size() > 15:
+	if not assignments is Array or assignments.size() > 64:
 		return "Invalid conductor cloud assignments."
 	var ids := {}
 	for route in assignments:
 		if not route is Dictionary:
 			return "Invalid conductor route."
 		var id: Variant = route.get("cloud_id")
-		if not id is String or id.is_empty() or id.length() > 64 or "\n" in id or "\r" in id or ids.has(id):
+		var target: Variant = route.get("instrument_id", "")
+		if not target is String or target.length() > 64 or "\n" in target or "\r" in target or target == "water":
+			return "Invalid Rain Canopy instrument identity."
+		if not id is String or id.is_empty() or id.length() > 64 or "\n" in id or "\r" in id:
 			return "Invalid or duplicate conductor cloud identity."
-		ids[id] = true
+		if not ids.has(id):
+			ids[id] = {}
+		if ids[id].has(target) or (not ids[id].is_empty() and (target.is_empty() or ids[id].has(""))):
+			return "Use either a single-instrument route or Rain Canopy routes for one cloud, without duplicate instruments."
+		ids[id][target] = true
 		for field in ["channels", "tracks"]:
 			var values: Variant = route.get(field)
 			if not values is Array or values.size() > (16 if field == "channels" else 65536):
@@ -113,6 +122,7 @@ func set_enabled(value: bool) -> String:
 		return "Stop this cloud before changing its conductor role."
 	enabled = value
 	_save()
+	manager.request_canopy_refit()
 	return ""
 
 
@@ -124,17 +134,19 @@ func set_loop(value: bool) -> String:
 	return ""
 
 
-func set_route(id: String, channels: Array, tracks: Array, selected: bool, offset_ms: int = 0) -> String:
+func set_route(id: String, channels: Array, tracks: Array, selected: bool, offset_ms: int = 0, instrument_id: String = "") -> String:
 	if active:
 		return "Stop the conductor before changing cloud assignments."
 	var replacement := routes.duplicate(true)
 	var existing := -1
 	for index in replacement.size():
-		if replacement[index].cloud_id == id:
+		if replacement[index].cloud_id == id and replacement[index].get("instrument_id", "") == instrument_id:
 			existing = index
 			break
 	if selected:
 		var route := {"cloud_id": id, "channels": channels.duplicate(), "tracks": tracks.duplicate(), "offset_ms": offset_ms}
+		if not instrument_id.is_empty():
+			route.instrument_id = instrument_id
 		if existing >= 0:
 			replacement[existing] = route
 		else:
@@ -148,6 +160,7 @@ func set_route(id: String, channels: Array, tracks: Array, selected: bool, offse
 		return error
 	routes = _normalized_routes(replacement)
 	_save()
+	manager.request_canopy_refit()
 	return ""
 
 
@@ -155,6 +168,8 @@ func _normalized_routes(assignments: Array) -> Array:
 	var result := []
 	for route in assignments:
 		var normalized := {"cloud_id": route.cloud_id, "channels": [], "tracks": [], "offset_ms": int(route.get("offset_ms", 0))}
+		if route.has("instrument_id"):
+			normalized.instrument_id = route.instrument_id
 		for field in ["channels", "tracks"]:
 			for value in route[field]:
 				normalized[field].append(int(value))
@@ -162,11 +177,112 @@ func _normalized_routes(assignments: Array) -> Array:
 	return result
 
 
-func route_for(id: String) -> Dictionary:
+func route_for(id: String, instrument_id: String = "") -> Dictionary:
 	for route in routes:
-		if route.cloud_id == id:
+		if route.cloud_id == id and route.get("instrument_id", "") == instrument_id:
 			return route
 	return {}
+
+
+func route_instrument(route: Dictionary) -> Node3D:
+	var index: int = manager.find_cloud_index(route.cloud_id)
+	if route.get("instrument_id", "").is_empty():
+		return manager.emitters[index].instrument if index >= 0 else null
+	return manager.target(route.instrument_id)
+
+
+func canopy_plan(playing_poses: Dictionary = {}) -> Dictionary:
+	var groups := {}
+	for route in routes:
+		var id: String = route.get("instrument_id", "")
+		if id.is_empty():
+			continue
+		var index: int = manager.find_cloud_index(route.cloud_id)
+		var instrument := route_instrument(route)
+		if index < 0 or not is_instance_valid(instrument) or not instrument.enabled or instrument.emergence.is_active():
+			return {"error": "Rain Canopy needs existing, enabled, stationary instruments."}
+		if not groups.has(index):
+			groups[index] = {"maps": {}, "points": []}
+		var points: Dictionary = instrument.launch_points()
+		var lift: float = instrument.emergence.surface_y - instrument.global_position.y if instrument.emergence.state == "submerged" else 0.0
+		for note in points:
+			if playing_poses.has(instrument):
+				points[note] = playing_poses[instrument] * instrument.to_local(points[note])
+			elif lift != 0.0:
+				points[note] += Vector3.UP * lift
+			groups[index].points.append(points[note])
+		groups[index].maps[id] = points
+	for index in groups:
+		var group: Dictionary = groups[index]
+		if group.points.is_empty():
+			return {"error": "Rain Canopy has no playable surfaces."}
+		var bounds := AABB(group.points[0], Vector3.ZERO)
+		for point in group.points:
+			bounds = bounds.expand(point)
+		var thickness: float = manager.configurations[index].size[1]
+		var width := maxf(2.0, bounds.size.x * 1.2 + 2.0)
+		var depth := maxf(2.0, bounds.size.z * 1.2 + 2.0)
+		if maxf(width, depth) > manager.MAX_FOOTPRINT_SIZE:
+			return {"error": "Rain Canopy %d needs a %.1f × %.1f m footprint (maximum %.0f m per side). Bring its instruments closer together." % [
+				index + 1, width, depth, manager.MAX_FOOTPRINT_SIZE]}
+		var center := bounds.get_center()
+		var water: Node3D = manager.get_parent().ocean.get_node("Water")
+		center.y = maxf(bounds.end.y, water.global_position.y) + maxf(1.0, manager.emitters[index].drop_height) + thickness * 0.12
+		group.position = center
+		group.size = Vector3(width, thickness, depth)
+	return {"groups": groups}
+
+
+func canopy_timing(plan: Dictionary, events: Array) -> Dictionary:
+	var lead := 0.0
+	for route in routes:
+		if route.get("instrument_id", "").is_empty():
+			continue
+		var index: int = manager.find_cloud_index(route.cloud_id)
+		var group: Dictionary = plan.groups[index]
+		var points := {}
+		var matched := false
+		for event in events:
+			if not matches_route(event, route):
+				continue
+			matched = true
+			if group.maps[route.instrument_id].has(int(event.note)):
+				points[int(event.note)] = group.maps[route.instrument_id][int(event.note)]
+		if not matched:
+			return {"error": "No MIDI notes match the Rain Canopy route for %s." % route_instrument(route).instrument_label}
+		if points.is_empty():
+			continue
+		var score: Node = manager.emitters[index]
+		var model: Dictionary = score.physics.plan(points, score.cloud, 1.0 / Engine.physics_ticks_per_second,
+			ProjectSettings.get_setting("physics/3d/default_gravity", 9.8), Vector3.ZERO, false, Basis.IDENTITY, true, group)
+		if model.has("error"):
+			return model
+		for drop in model.paths.values():
+			var travel := (maxi(4, ceili(drop.fall_steps)) + 1) / float(Engine.physics_ticks_per_second)
+			lead = maxf(lead, travel - float(route.offset_ms) / 1000.0)
+	return {"lead": lead}
+
+
+static func matches_route(event: Dictionary, route: Dictionary) -> bool:
+	return (route.channels.is_empty() or int(event.channel) in route.channels) and (route.tracks.is_empty() or int(event.track) in route.tracks)
+
+
+func fit_canopies(plan: Dictionary) -> void:
+	for index in plan.groups:
+		var group: Dictionary = plan.groups[index]
+		var position: Vector3 = manager.to_local(group.position)
+		var size: Vector3 = group.size
+		var data: Dictionary = manager.configurations[index]
+		var location := [position.x, position.y, position.z]
+		var dimensions := [size.x, size.y, size.z]
+		if data.position == location and data.size == dimensions and data.rotation == [0.0, 0.0, 0.0] and data.get("rain_canopy", false):
+			continue
+		data.rain_canopy = true
+		data.position = location
+		data.size = dimensions
+		data.rotation = [0.0, 0.0, 0.0]
+		manager.update_cloud(index)
+		manager.get_parent().take_capture.record_canopy_fit(data)
 
 
 func load_file(filename: String) -> String:
@@ -201,7 +317,7 @@ func _read_file(filename: String) -> String:
 	return ""
 
 
-func play() -> String:
+func play(saved_canopy_plan: Dictionary = {}) -> String:
 	if manager.get_parent().ensemble_preview_active:
 		return "Apply or cancel the temporary ensemble preview before playback."
 	if not enabled:
@@ -214,8 +330,19 @@ func play() -> String:
 		return "Select at least one musician cloud."
 	if manager.get_parent().preview_paused:
 		return "Resume the preview before playing MIDI."
+	var canopy := canopy_plan() if saved_canopy_plan.is_empty() else saved_canopy_plan
+	if canopy.has("error"):
+		return canopy.error
+	for lane in canopy_lanes:
+		if is_instance_valid(lane):
+			manager.remove_canopy_lane(lane)
+	canopy_lanes.clear()
 	var prepared := []
 	var skipped := 0
+	var canopy_skips := PackedStringArray()
+	var timing := canopy_timing(canopy, source_notes)
+	if timing.has("error"):
+		return timing.error
 	for route in routes:
 		var index: int = manager.find_cloud_index(route.cloud_id)
 		if index < 0:
@@ -223,36 +350,55 @@ func play() -> String:
 		var musician = manager.emitters[index]
 		if musician.cloud == cloud or manager.conductors[index].enabled:
 			return "A conductor cannot conduct itself or another conductor."
-		if musician.active or is_instance_valid(musician.conductor_owner):
+		if musician.active or is_instance_valid(musician.conductor_owner) or manager.canopy_busy(musician.cloud):
 			return "Cloud %d is already playing or reserved." % (index + 1)
-		if not is_instance_valid(musician.instrument) or not musician.instrument.enabled or not manager.get_node("../Instruments").objects.has(musician.instrument):
+		var instrument := route_instrument(route)
+		if not is_instance_valid(instrument) or not instrument.enabled or not manager.get_node("../Instruments").objects.has(instrument):
 			return "Cloud %d needs an enabled instrument reference." % (index + 1)
-		if musician.launch_map.is_empty():
+		var target: String = route.get("instrument_id", "")
+		if target.is_empty() and musician.launch_map.is_empty():
 			var calibration: String = musician.calibrate()
 			if not calibration.is_empty():
 				return "Cloud %d: %s" % [index + 1, calibration]
+		var points: Dictionary = musician.launch_map if target.is_empty() else canopy.groups[index].maps[target]
 		var events: Array[Dictionary] = []
+		var route_skips := 0
 		var offset := float(route.offset_ms) / 1000.0
 		for note in source_notes:
-			if (route.channels.is_empty() or int(note.channel) in route.channels) and (route.tracks.is_empty() or int(note.track) in route.tracks):
-				if musician.launch_map.has(int(note.note)):
+			if matches_route(note, route):
+				if points.has(int(note.note)):
 					var event: Dictionary = note.duplicate()
 					event.time = float(note.time) + offset
 					events.append(event)
 				else:
 					skipped += 1
+					route_skips += 1
+		if not target.is_empty() and route_skips > 0:
+			canopy_skips.append("%s: %d" % [instrument.instrument_label, route_skips])
+			if events.is_empty():
+				continue
 		if events.is_empty():
 			return "Cloud %d has no playable notes for its route." % (index + 1)
-		prepared.append({"score": musician, "events": events, "index": index, "offset": offset})
+		prepared.append({"score": musician, "events": events, "index": index, "offset": offset, "route": route, "target": target, "points": points})
+	if prepared.is_empty():
+		return "No playable notes in the Rain Canopy routes. Out of range: " + ", ".join(canopy_skips)
+	fit_canopies(canopy)
 	var started: Array[Node] = []
 	var lead := 0.0
 	for item in prepared:
 		var score: Node = item.score
+		if not item.target.is_empty():
+			score = manager.create_canopy_lane(item.index, item.target)
+			score.launch_map = item.points
+			canopy_lanes.append(score)
 		var error: String = score.play_conducted(item.events, duration, looping, self)
 		if not error.is_empty():
 			for member in started:
 				member.conductor_owner = null
 				member.stop()
+			for lane in canopy_lanes:
+				manager.remove_canopy_lane(lane)
+			canopy_lanes.clear()
 			return "Cloud %d: %s" % [item.index + 1, error]
 		started.append(score)
 		lead = maxf(lead, score.flight_time - item.offset)
@@ -261,11 +407,19 @@ func play() -> String:
 		score.finished.connect(_member_finished)
 		score.interrupted.connect(_member_interrupted)
 	members = started
+	member_routes = prepared.map(func(item): return item.route)
 	lead_time = lead
 	active = true
 	paused = false
 	playback_started.emit()
-	_status("Conducting %d clouds; %d routed notes outside their instruments were skipped." % [members.size(), skipped])
+	var cloud_count := {}
+	for route in member_routes:
+		cloud_count[route.cloud_id] = true
+	var message := "Conducting %d clouds across %d routes; %d out-of-range notes skipped." % [cloud_count.size(), members.size(), skipped] if not canopy.groups.is_empty() \
+		else "Conducting %d clouds; %d routed notes outside their instruments were skipped." % [members.size(), skipped]
+	if not canopy_skips.is_empty():
+		message += " Rain Canopy skips per instrument: " + ", ".join(canopy_skips) + "."
+	_status(message)
 	return ""
 
 

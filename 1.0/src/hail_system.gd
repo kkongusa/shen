@@ -45,7 +45,7 @@ func receivers() -> Array[Node]:
 
 func reserved(except: Node = null) -> int:
 	var count := 0
-	for emitter in clouds.emitters:
+	for emitter in clouds.emitters + clouds.canopy_lanes:
 		if emitter != except and emitter.active:
 			count += emitter.hail_budget
 	for stone in bodies:
@@ -55,13 +55,16 @@ func reserved(except: Node = null) -> int:
 	return count
 
 
-func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin: Vector3, aimed: bool = false, pattern_basis: Basis = Basis.IDENTITY) -> Dictionary:
+func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin: Vector3, aimed: bool = false, pattern_basis: Basis = Basis.IDENTITY, vertical_world: bool = false, fitted: Dictionary = {}) -> Dictionary:
 	var direction: Vector3 = ProjectSettings.get_setting("physics/3d/default_gravity_vector", Vector3.DOWN)
 	if points.is_empty():
 		return {"error": "Calibrate a launch map before playing MIDI."}
 	if gravity <= 0 or not is_finite(gravity) or not direction.is_equal_approx(Vector3.DOWN) or not is_equal_approx(Engine.time_scale, 1.0):
 		return {"error": "Hail choreography requires downward gravity and normal simulation speed."}
-	var size: Vector3 = cloud.get_node("Volume").mesh.size
+	var size: Vector3 = fitted.get("size", cloud.get_node("Volume").mesh.size)
+	var transform := Transform3D(Basis.IDENTITY, fitted.position) if not fitted.is_empty() else cloud.global_transform
+	if vertical_world:
+		aimed = false
 	var paths := {}
 	var height := INF
 	var water_height := INF
@@ -69,12 +72,18 @@ func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin
 	for note in points:
 		var target: Vector3 = points[note]
 		var local := inverse_basis * (target - origin) - Vector3.UP * size.y * 0.12
+		if vertical_world:
+			local = transform.affine_inverse() * target
+			local.y = -size.y * 0.12
 		if aimed:
 			local = cloud.to_local(target)
 			local = Vector3(clampf(local.x, -size.x * 0.25, size.x * 0.25), -size.y * 0.12, clampf(local.z, -size.z * 0.25, size.z * 0.25))
 		elif absf(local.x) > size.x * 0.5 or absf(local.y) > size.y * 0.5 or absf(local.z) > size.z * 0.5:
 			return {"error": "The drop pattern does not fit inside this cloud. Enlarge it or enable aimed trajectories."}
-		var start := cloud.to_global(local)
+		var start := transform * local
+		if vertical_world:
+			start.x = target.x
+			start.z = target.z
 		height = minf(height, start.y - target.y)
 		water_height = minf(water_height, start.y - water.global_position.y - RADIUS)
 		paths[note] = {"position": start, "target": target}
@@ -96,9 +105,13 @@ func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin
 		path.velocity = (path.target - path.position + Vector3.UP * fall) / (steps * step) if aimed else Vector3.ZERO
 		if not aimed:
 			var distance: float = path.position.y - path.target.y
+			if vertical_world and distance < 0.5:
+				return {"error": "Rain Canopy emission must be above every assigned instrument."}
 			if distance < 0.5:
 				distance = path.position.y - water.global_position.y - RADIUS + 0.01
 			path.fall_steps = (sqrt(1.0 + 8.0 * distance / (gravity * step * step)) - 1.0) * 0.5
+			if vertical_world and (ceili(path.fall_steps) + 1) * step > MAX_FLIGHT:
+				return {"error": "Rain Canopy hail exceeds 6 seconds of flight for an assigned instrument."}
 		var velocity: Vector3 = path.velocity
 		if Vector2(velocity.x, velocity.z).length() > MAX_SIDEWAYS_SPEED:
 			return {"error": "The cloud is too far sideways for its launch map. Use Place above reference and recalibrate."}
@@ -226,10 +239,11 @@ func _contact(body: Node, stone: RigidBody3D) -> void:
 	var velocity: int = stone.get_meta("midi_velocity", clampi(roundi(speed / 12.0 * 127.0), 1, 127))
 	var note: int = receiver.receive_hail(body, stone, speed, velocity)
 	var emitter := owner_of(stone)
+	var wrong_receiver: bool = stone.has_meta("target_instrument") and not receiver.instrument_id.is_empty() and receiver.instrument_id != stone.get_meta("target_instrument")
 	if stone.has_meta("deferred_impact") and not receiver.deferred_impact_resolved.is_connected(_resolve_deferred_impact):
 		receiver.deferred_impact_resolved.connect(_resolve_deferred_impact)
-	if is_instance_valid(emitter) and not stone.has_meta("deferred_impact"):
-		emitter.on_impact(stone, note, velocity)
+	if is_instance_valid(emitter) and (wrong_receiver or not stone.has_meta("deferred_impact")):
+		emitter.on_impact(stone, -1 if wrong_receiver else note, velocity)
 	collided.emit(stone, receiver, note)
 
 

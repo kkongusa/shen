@@ -67,6 +67,13 @@ func build_epic(scene: Node, settings: Dictionary, clearance: float, ignore_obst
 	if scene.take_capture.active and scene.take_capture.score_conductor != conductor:
 		return "Deterministic capture requires the nearest ensemble to be the only enabled conductor."
 	water_y = scene.ocean.get_node("Water").global_position.y
+	var canopy: Dictionary = conductor.canopy_plan()
+	if canopy.has("error"):
+		return canopy.error
+	var timing: Dictionary = conductor.canopy_timing(canopy, conductor.source_notes)
+	if timing.has("error"):
+		return timing.error
+	lead = timing.lead
 	choreograph = settings.get("emergence", true)
 	var boxes := {}
 	for item in items:
@@ -127,8 +134,13 @@ func build_epic(scene: Node, settings: Dictionary, clearance: float, ignore_obst
 		hero = _bounds(figurine)
 	for cloud in clouds.objects:
 		volume = cloud.get_node("Volume")
-		obstacles.append((volume.global_transform * volume.mesh.get_aabb()).grow(clearance))
-		var label := "Cloud %d" % (clouds.objects.find(cloud) + 1)
+		var cloud_index: int = clouds.objects.find(cloud)
+		var cloud_box: AABB = volume.global_transform * volume.mesh.get_aabb()
+		if canopy.groups.has(cloud_index):
+			var group: Dictionary = canopy.groups[cloud_index]
+			cloud_box = AABB(group.position - group.size * 0.5, group.size)
+		obstacles.append(cloud_box.grow(clearance))
+		var label := "Cloud %d" % (cloud_index + 1)
 		obstacle_labels.append(label)
 		figurine = cloud.get_node_or_null("Figurine")
 		if figurine != null and figurine.is_visible_in_tree():

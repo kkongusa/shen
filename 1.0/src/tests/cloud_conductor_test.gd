@@ -62,6 +62,12 @@ func _run() -> void:
 	var drums = clouds.emitters[drum_index]
 	var melody_id: String = clouds.configurations[melody_index].id
 	var drum_id: String = clouds.configurations[drum_index].id
+	if "--canopy-only" in OS.get_cmdline_user_args():
+		await _check_canopy(scene, controller, melody_index, mallet, kit, fixture)
+		DirAccess.remove_absolute(fixture)
+		print("Rain Canopy: %d failure(s)" % failures)
+		quit(1 if failures else 0)
+		return
 	check(melody.set_target(mallet.instrument_id).is_empty() and melody.fit_above_instrument().is_empty(), "fit melody cloud")
 	drums.drop_height = 9.0
 	check(drums.set_target(kit.instrument_id).is_empty() and drums.fit_above_instrument().is_empty(), "fit drum cloud")
@@ -301,3 +307,71 @@ func _run() -> void:
 	if failures == 0:
 		print("Cloud conductor ensemble: PASS")
 	quit(1 if failures else 0)
+
+
+func _check_canopy(scene: Node, controller: Node, index: int, mallet: Node3D, kit: Node3D, fixture: String) -> void:
+	var clouds = scene.get_node("Clouds")
+	var id: String = clouds.configurations[index].id
+	check(controller.set_enabled(true).is_empty() and controller.load_file(fixture).is_empty(), "configure canopy conductor")
+	check(controller.set_route(id, [0], [0], true, 0, mallet.instrument_id).is_empty(), "assign mallet to canopy")
+	check(controller.set_route(id, [0, 9], [0], true, 0, kit.instrument_id).is_empty(), "assign kit with an overlapping channel to the same canopy")
+	controller.set_loop(true)
+	var original: Dictionary = controller.canopy_plan()
+	kit.move_receiver(kit.global_position + Vector3(-25.0, -5.0, 12.0))
+	await create_timer(0.5).timeout
+	var fitted: Dictionary = controller.canopy_plan()
+	check(fitted.groups[index].size.x < original.groups[index].size.x and clouds.objects[index].global_position.is_equal_approx(fitted.groups[index].position),
+		"idle instrument edits recenter and shrink the canopy")
+	var error: String = controller.play()
+	check(error.is_empty(), "start canopy: " + error)
+	if not error.is_empty():
+		return
+	check(controller.status.contains("%s: 2" % kit.instrument_label), "kit skips out-of-range melody notes without blocking the mallet")
+	var scores: Array = controller.members.duplicate()
+	check(scores.size() == 2 and scores.all(func(score): return score.cloud == clouds.objects[index]), "both lanes use one visible cloud")
+	for score in scores:
+		for drop in score.trajectory_plan.paths.values():
+			check(Vector2(drop.position.x, drop.position.z).is_equal_approx(Vector2(drop.target.x, drop.target.z)) and drop.velocity == Vector3.ZERO,
+				"hail releases directly above each target with no sideways velocity")
+	var deadline := Time.get_ticks_msec() + 20000
+	while controller.active and scores.any(func(score): return score.played < 4) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(controller.active and scores.all(func(score): return score.played >= 4 and score.wrong_notes == 0 and score.missed == 0),
+		"both instruments receive their own notes across loop boundaries")
+	controller.set_paused(true)
+	check(scores.all(func(score): return score.paused), "one conductor pauses both lanes")
+	controller.stop()
+
+	var created: Dictionary = scene.get_node("Instruments").create_instrument("piano")
+	check(not created.has("error"), "create a third canopy instrument")
+	if created.has("error"):
+		return
+	var piano: Node3D = created.instrument
+	piano.move_receiver(Vector3(65.0, 12.0, 60.0))
+	var volume: MeshInstance3D = clouds.objects[index].get_node("Volume")
+	var old_size: Vector3 = volume.mesh.size
+	scene.ensemble_preview_active = true
+	check(controller.set_route(id, [0], [0], true, 0, piano.instrument_id).is_empty(), "assign piano to the mallet's channel")
+	await create_timer(0.5).timeout
+	check(volume.mesh.size == old_size, "pending refit leaves preview geometry unchanged")
+	scene.ensemble_preview_active = false
+	await create_timer(0.5).timeout
+	var size: Vector3 = volume.mesh.size
+	check(size.x > old_size.x and size.z > old_size.z, "pending refit expands the canopy after preview ends")
+	check(volume.material_override.get_shader_parameter("rain_canopy") == true
+		and piano.launch_points().values().all(func(point):
+			var local := volume.to_local(point)
+			return absf(local.x) <= 0.425 * size.x and absf(local.z) <= 0.425 * size.z),
+		"piano launch columns are inside the canopy's filled visual footprint")
+	error = controller.play()
+	check(error.is_empty(), "start multicast canopy: " + error)
+	if not error.is_empty():
+		return
+	var mallet_score: Node = controller.members[0]
+	var piano_score: Node = controller.members[2]
+	deadline = Time.get_ticks_msec() + 20000
+	while controller.active and (mallet_score.played < 4 or piano_score.played < 4) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(mallet_score.played >= 4 and piano_score.played >= 4 and mallet_score.wrong_notes == 0 and piano_score.wrong_notes == 0,
+		"same MIDI channel produces correct physical impacts on both the mallet and piano across loops")
+	controller.stop()

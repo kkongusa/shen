@@ -88,6 +88,12 @@ func _run() -> void:
 	check(conductor.set_route(clouds.configurations[di].id, [9], [], true).is_empty(), "route drums")
 	check(conductor.set_loop(false).is_empty(), "one score pass")
 	if "--epic-only" in OS.get_cmdline_user_args():
+		if "--canopy" in OS.get_cmdline_user_args():
+			var canopy_id: String = clouds.configurations[mi].id
+			conductor.set_route(canopy_id, [], [], false)
+			conductor.set_route(clouds.configurations[di].id, [], [], false)
+			check(conductor.set_route(canopy_id, [0, 9], [], true, 0, mallet.instrument_id).is_empty()
+				and conductor.set_route(canopy_id, [0, 9], [], true, 0, created.instrument.instrument_id).is_empty(), "multicast Epic notes through one Rain Canopy")
 		await _check_epic(scene, conductor, short_path, take_path, prefix)
 		for file in [midi_path, short_path, take_path]:
 			if FileAccess.file_exists(file):
@@ -286,6 +292,7 @@ func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: Str
 	camera.global_position = Vector3(0, 40, 100)
 	check(conductor.load_file(midi_path).is_empty() and conductor.set_loop(true).is_empty(), "configure the existing looping score")
 	var clouds = scene.get_node("Clouds")
+	var shared := "--canopy" in OS.get_cmdline_user_args()
 	var melody: Node = clouds.emitters[1]
 	var mallet: Node3D = melody.instrument
 	var original_map: Dictionary = melody.launch_map.duplicate()
@@ -362,7 +369,11 @@ func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: Str
 		scene.take_capture.stop()
 		return
 	check(conductor.active and path.instruments.all(func(i): return i.emergence.state == "submerged"), "loop starts over fully submerged instruments")
-	check(melody.launch_map == playing_points and melody.cloud.global_transform == original_cloud, "Fly recalibrates at the moved playing height without moving the cloud")
+	if shared:
+		check(conductor.members.size() == 2 and conductor.members[0].launch_map == playing_points
+			and conductor.members.all(func(score): return score.cloud == melody.cloud), "Fly calibrates both canopy lanes and uses one visible cloud")
+	else:
+		check(melody.launch_map == playing_points and melody.cloud.global_transform == original_cloud, "Fly recalibrates at the moved playing height without moving the cloud")
 	var impacts := {"water": 0, "instrument": 0, "closing": 0}
 	var collision := func(_stone: RigidBody3D, receiver: Node3D, _note: int):
 		if receiver.instrument_id.is_empty():
@@ -388,11 +399,15 @@ func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: Str
 	if not error.is_empty():
 		return
 	check(take.score_camera_error().is_empty(), "epic take is eligible for deterministic replay")
-	var saved_map: Dictionary = take.data.settings.clouds[1].midi.launch_map
-	check(saved_map.size() == playing_points.size() and playing_points.keys().all(func(note):
-		var point: Array = saved_map.get(str(note), [])
-		return point.size() == 3 and Vector3(point[0], point[1], point[2]).is_equal_approx(playing_points[note])),
-		"deterministic export receives the refreshed launch map even when capture began before Fly")
+	if shared:
+		check(take.data.settings.clouds[0].conductor.routes.size() == 2 and take.data.settings.clouds[1].size[0] > 80.0,
+			"take retains shared routes and the fitted canopy footprint")
+	else:
+		var saved_map: Dictionary = take.data.settings.clouds[1].midi.launch_map
+		check(saved_map.size() == playing_points.size() and playing_points.keys().all(func(note):
+			var point: Array = saved_map.get(str(note), [])
+			return point.size() == 3 and Vector3(point[0], point[1], point[2]).is_equal_approx(playing_points[note])),
+			"deterministic export receives the refreshed launch map even when capture began before Fly")
 	var events: Array = take.data.score_emergence
 	check(events.size() == 6 and events[0].emergence.state == "submerged" and events[2].emergence.state == "rising" and events[4].emergence.state == "lowering", "capture records all three instrument phases")
 	if FileAccess.file_exists(take.audio_path):

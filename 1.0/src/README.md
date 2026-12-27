@@ -1119,6 +1119,28 @@ Individual musician loop and custom-silence settings do not apply while
 conducted; their calibration, trajectory mode and velocity settings still do.
 Standalone **MIDI - hail** controls remain available on non-conductor clouds.
 
+##### Rain Canopy: one cloud for several instruments
+
+Enable and position your instruments, then create a musician cloud and a
+separate conductor cloud. Load the MIDI on the conductor. In its **Conductor**
+tab, select **Rain Canopy N - Instrument** rows with the same cloud number
+and set each instrument's channel or track filters. For example, assign both
+mallet and piano to channel `1` to double the melody, and the kit to channel
+`10`. Each matching instrument plays the note if it is in range, with its own
+timing offset. The conductor reports skips per instrument, and every drop
+counts toward the shared hail budget. Do not also select the ordinary
+**Cloud N** row for that canopy.
+
+The conductor owns these assignments. The canopy refits after idle placement
+edits and before **Play ensemble** or ensemble flight. It moves and resizes to
+cover the assigned playing surfaces; every note starts directly above its key
+or pad with no sideways velocity. The visible canopy fills the fitted footprint,
+including its corners. Terrain and nearby objects don't limit fitting, but the
+footprint cannot exceed 360 m on either side. Timing is recalculated for each
+drop. During playback the footprint and launch maps stay fixed, so lowering an instrument
+lets its hail fall into the water. Stop playback to refit after moving the
+instruments. Rain Canopy assignments are saved in scene settings and takes.
+
 ##### Arranging an ensemble and choosing static camera views
 
 In an enabled conductor's tab, select **Arrange ensemble / camera views...**.

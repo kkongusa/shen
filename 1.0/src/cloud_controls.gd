@@ -326,7 +326,7 @@ func _build_conductor_tab() -> void:
 	layout.add_child(conductor_loop)
 	conductor_loop.toggled.connect(func(value): _report_conductor(conductor().set_loop(value)))
 	var help := Label.new()
-	help.text = "Select musician clouds. Numbers are 1-based.\nChannels/tracks: * = all; use commas for lists.\nChannels: melodic = all except channel 10. Negative offset = earlier."
+	help.text = "Select musician clouds, or select Rain Canopy rows with the same cloud number.\nCanopy instruments can share channels and tracks. Numbers are 1-based.\n* = all; use commas for lists. Melodic excludes channel 10. Negative offset = earlier."
 	layout.add_child(help)
 	var heading := _row(layout, "Musician cloud")
 	for title in ["Channels", "Tracks", "Offset (ms)"]:
@@ -407,11 +407,11 @@ func _route_text(values: Array, melodic: bool = false) -> String:
 	return ",".join(parts)
 
 
-func _change_route(owner: Node, id: String, checked: bool, channels: LineEdit, tracks: LineEdit, offset: LineEdit) -> void:
+func _change_route(owner: Node, id: String, checked: bool, channels: LineEdit, tracks: LineEdit, offset: LineEdit, instrument_id: String = "") -> void:
 	if not is_instance_valid(owner) or conductor() != owner:
 		return
 	if not checked:
-		_report_conductor(owner.set_route(id, [], [], false))
+		_report_conductor(owner.set_route(id, [], [], false, 0, instrument_id))
 		return
 	var channel_list := _parse_route_list(channels.text, 16, true)
 	var track_list := _parse_route_list(tracks.text, 65536)
@@ -422,7 +422,7 @@ func _change_route(owner: Node, id: String, checked: bool, channels: LineEdit, t
 	if not value.is_valid_int() or int(value) < -1000 or int(value) > 1000:
 		_report_conductor("Use a whole timing offset from -1000 to 1000 ms.")
 		return
-	_report_conductor(owner.set_route(id, channel_list["values"], track_list["values"], true, int(value)))
+	_report_conductor(owner.set_route(id, channel_list["values"], track_list["values"], true, int(value), instrument_id))
 
 
 func _refresh_conductor_routes() -> void:
@@ -433,16 +433,21 @@ func _refresh_conductor_routes() -> void:
 			if index == selected or clouds.conductors[index].enabled:
 				continue
 			var score: Node = clouds.emitters[index]
+			var id: String = clouds.configurations[index].id
 			var label: String = score.instrument.instrument_label if is_instance_valid(score.instrument) else "No instrument"
-			descriptions.append({"id": clouds.configurations[index].id, "label": "Cloud %d - %s" % [index + 1, label], "kit": is_instance_valid(score.instrument) and score.instrument.instrument_type == "drum_kit"})
+			descriptions.append({"id": id, "instrument": "", "label": "Cloud %d - %s" % [index + 1, label], "kit": is_instance_valid(score.instrument) and score.instrument.instrument_type == "drum_kit"})
+			for instrument in app.get_node("Instruments").objects:
+				if instrument.enabled:
+					descriptions.append({"id": id, "instrument": instrument.instrument_id, "label": "Rain Canopy %d - %s" % [index + 1, instrument.instrument_label], "kit": instrument.instrument_type == "drum_kit"})
 		for route in current.routes:
+			var target: String = route.get("instrument_id", "")
 			var found := false
 			for description in descriptions:
-				if description.id == route.cloud_id:
+				if description.id == route.cloud_id and description.instrument == target:
 					found = true
 					break
 			if not found:
-				descriptions.append({"id": route.cloud_id, "label": "Unavailable cloud: " + route.cloud_id, "kit": false})
+				descriptions.append({"id": route.cloud_id, "instrument": target, "label": "Unavailable route: " + route.cloud_id, "kit": false})
 	var signature := JSON.stringify([selected, descriptions, current.settings_snapshot() if current != null else {}, current.active if current != null else false])
 	if signature == conductor_signature:
 		return
@@ -452,7 +457,8 @@ func _refresh_conductor_routes() -> void:
 		child.queue_free()
 	conductor_rows.clear()
 	for description in descriptions:
-		var route: Dictionary = current.route_for(description.id)
+		var target: String = description.instrument
+		var route: Dictionary = current.route_for(description.id, target)
 		var row := HBoxContainer.new()
 		conductor_routes.add_child(row)
 		var check := CheckBox.new()
@@ -480,11 +486,11 @@ func _refresh_conductor_routes() -> void:
 		offset.editable = channels.editable
 		row.add_child(offset)
 		var id: String = description.id
-		check.toggled.connect(func(value): _change_route(current, id, value, channels, tracks, offset))
+		check.toggled.connect(func(value): _change_route(current, id, value, channels, tracks, offset, target))
 		for input in [channels, tracks, offset]:
-			input.text_submitted.connect(func(_value): _change_route(current, id, check.button_pressed, channels, tracks, offset))
-			input.focus_exited.connect(func(): _change_route(current, id, check.button_pressed, channels, tracks, offset))
-		conductor_rows[id] = {"selected": check, "channels": channels, "tracks": tracks, "offset": offset}
+			input.text_submitted.connect(func(_value): _change_route(current, id, check.button_pressed, channels, tracks, offset, target))
+			input.focus_exited.connect(func(): _change_route(current, id, check.button_pressed, channels, tracks, offset, target))
+		conductor_rows[id if target.is_empty() else JSON.stringify([id, target])] = {"selected": check, "channels": channels, "tracks": tracks, "offset": offset}
 
 
 func _midi_seconds(parent: Node, title: String) -> SpinBox:
@@ -602,7 +608,7 @@ func _vector_row(parent: Node, title: String, minimum: float, maximum: float, in
 
 
 func _locked() -> bool:
-	return emitter() != null and (emitter().active or is_instance_valid(emitter().conductor_owner) or conductor().active)
+	return emitter() != null and (emitter().active or is_instance_valid(emitter().conductor_owner) or conductor().active or clouds.canopy_busy(emitter().cloud))
 
 
 func _create() -> void:

@@ -76,6 +76,12 @@ func start_ensemble(candidate) -> String:
 		return load_error
 	if selected.source_notes != candidate.midi.notes or absf(selected.duration - candidate.score_duration) > 0.000001:
 		return "The MIDI changed after preflight. Prepare the flight again."
+	var canopy: Dictionary = selected.canopy_plan()
+	if canopy.has("error"):
+		return canopy.error
+	if canopy != candidate.fitted_canopy:
+		return "Rain Canopy changed after preflight. Prepare the flight again."
+	selected.fit_canopies(canopy)
 	return _begin_ensemble(candidate, selected, false)
 
 

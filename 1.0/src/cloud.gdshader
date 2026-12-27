@@ -4,6 +4,7 @@ render_mode unshaded, cull_front, depth_draw_never, depth_test_disabled, shadows
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
 uniform vec3 cloud_size = vec3(22.0, 12.0, 16.0);
 uniform float density = 0.6;
+uniform bool rain_canopy = false;
 uniform float seed = 0.0;
 uniform vec3 light_color : source_color = vec3(1.0, 0.87, 0.68);
 uniform float light_energy = 2.0;
@@ -50,6 +51,14 @@ float cloud_density(vec3 local) {
 		+ noise(p * 9.0 - offset) * 0.30
 		+ noise(p * 19.0 + offset) * 0.15;
 	float cloud = smoothstep(0.0, 0.12, body - (1.0 - detail) * 0.23);
+	if (rain_canopy) {
+		// Keep the launch footprint filled, including instruments near its corners.
+		float edge = max(abs(p.x), abs(p.z));
+		float ceiling = 0.61 + detail * 0.25;
+		float sheet = (1.0 - smoothstep(0.85, 0.99, edge))
+			* (1.0 - smoothstep(ceiling - 0.19, ceiling, abs(p.y + 0.03)));
+		cloud = max(cloud, sheet * (0.62 + detail * 0.38));
+	}
 	float boundary = 1.0 - smoothstep(0.85, 1.0, max(abs(p.x), max(abs(p.y), abs(p.z))));
 	return density * cloud * boundary;
 }

@@ -25,6 +25,7 @@ var musician_clouds: Array[Node3D] = []
 var summary := ""
 var recommendation: Dictionary = {}
 var obstacles: Array[AABB] = []
+var fitted_canopy: Dictionary = {}
 
 
 static func validate(value: Variant) -> String:
@@ -78,6 +79,14 @@ func build(scene: Node, settings: Dictionary, clearance: float) -> String:
 	if conductor.routes.is_empty():
 		return "Assign musician clouds in the conductor's settings first."
 	lead = 0.0
+	var canopy: Dictionary = conductor.canopy_plan()
+	if canopy.has("error"):
+		return canopy.error
+	fitted_canopy = canopy
+	var timing: Dictionary = conductor.canopy_timing(canopy, midi.notes)
+	if timing.has("error"):
+		return timing.error
+	lead = timing.lead
 	instruments.clear()
 	musician_clouds.clear()
 	for route in conductor.routes:
@@ -85,11 +94,17 @@ func build(scene: Node, settings: Dictionary, clearance: float) -> String:
 		if index < 0 or clouds.conductors[index].enabled:
 			return "A musician cloud is missing or is another conductor."
 		var musician = clouds.emitters[index]
-		var instrument: Node3D = musician.instrument
+		var instrument: Node3D = conductor.route_instrument(route)
 		if not is_instance_valid(instrument) or not scene.get_node("Instruments").objects.has(instrument) or not instrument.enabled or not instrument.emergence.is_playable():
 			return "Enable and finish raising each participating instrument before preparing the flight."
 		if musician.active or is_instance_valid(musician.conductor_owner):
 			return "A musician cloud is busy. Stop it before preparing the flight."
+		if not instruments.has(instrument):
+			instruments.append(instrument)
+		if not musician_clouds.has(musician.cloud):
+			musician_clouds.append(musician.cloud)
+		if not route.get("instrument_id", "").is_empty():
+			continue
 		if musician.launch_map.is_empty():
 			return "Calibrate each musician cloud before preparing the flight."
 		var points := {}
@@ -105,10 +120,6 @@ func build(scene: Node, settings: Dictionary, clearance: float) -> String:
 		if plan.has("error"):
 			return plan.error
 		lead = maxf(lead, float(plan.time) - float(route.offset_ms) / 1000.0)
-		if not instruments.has(instrument):
-			instruments.append(instrument)
-		if not musician_clouds.has(musician.cloud):
-			musician_clouds.append(musician.cloud)
 	var cluster := _bounds(instruments[0])
 	obstacles.clear()
 	for instrument in scene.get_node("Instruments").objects:
@@ -120,6 +131,10 @@ func build(scene: Node, settings: Dictionary, clearance: float) -> String:
 	for cloud in clouds.objects:
 		var volume: MeshInstance3D = cloud.get_node("Volume")
 		var box: AABB = volume.global_transform * volume.mesh.get_aabb()
+		var index_in_manager: int = clouds.objects.find(cloud)
+		if canopy.groups.has(index_in_manager):
+			var group: Dictionary = canopy.groups[index_in_manager]
+			box = AABB(group.position - group.size * 0.5, group.size)
 		obstacles.append(box.grow(clearance))
 		if cloud == conductor.cloud:
 			cluster = cluster.merge(box)

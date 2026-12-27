@@ -58,7 +58,7 @@ static func members(scene: Node, conductor: Node, allow_resting: bool = false) -
 		if index < 0 or clouds.conductors[index].enabled:
 			return {"error": "A musician cloud is missing or is another conductor."}
 		var musician: Node = clouds.emitters[index]
-		var instrument: Node3D = musician.instrument
+		var instrument: Node3D = conductor.route_instrument(route)
 		if not is_instance_valid(instrument) or not scene.get_node("Instruments").objects.has(instrument) or not instrument.enabled or instrument.emergence.is_active() or (not allow_resting and not instrument.emergence.is_playable()):
 			return {"error": "Choose an enabled instrument for every assigned musician, and finish raising them first."}
 		var found := -1
@@ -69,7 +69,12 @@ static func members(scene: Node, conductor: Node, allow_resting: bool = false) -
 		if found < 0:
 			items.append({"instrument": instrument, "musicians": []})
 			found = items.size() - 1
-		items[found].musicians.append(musician)
+		if route.get("instrument_id", "").is_empty():
+			items[found].musicians.append(musician)
+		else:
+			if not items[found].has("canopies"):
+				items[found].canopies = []
+			items[found].canopies.append(musician.cloud)
 	return {"items": items}
 
 
@@ -99,6 +104,9 @@ static func prepare(scene: Node, conductor: Node, settings: Dictionary, anchor_o
 	var moving: Array[Node3D] = [conductor.cloud]
 	for item in items:
 		var instrument: Node3D = item.instrument
+		for canopy in item.get("canopies", []):
+			if not moving.has(canopy):
+				moving.append(canopy)
 		item.bounds = Bounds.model_bounds(instrument)
 		item.instrument_radius = _radius(item.bounds, instrument.global_transform, instrument.global_position)
 		item.cloud_radius = item.instrument_radius
@@ -217,6 +225,21 @@ static func prepare(scene: Node, conductor: Node, settings: Dictionary, anchor_o
 				cloud_labels.append("Cloud %d figurine for %s" % [conductor.manager.emitters.find(musician) + 1, instrument.instrument_label])
 		boxes.append_array(item.cloud_boxes)
 		box_labels.append_array(cloud_labels)
+	var playing_poses := {}
+	for item in items:
+		playing_poses[item.instrument] = item.fit_pose
+	var canopy_plan: Dictionary = conductor.canopy_plan(playing_poses)
+	if canopy_plan.has("error"):
+		return canopy_plan
+	for index in canopy_plan.groups:
+		var group: Dictionary = canopy_plan.groups[index]
+		var canopy_box := AABB(Vector3(group.position) - Vector3(group.size) * 0.5, group.size)
+		boxes.append(canopy_box)
+		box_labels.append("Rain Canopy %d" % (index + 1))
+		for item in items:
+			if conductor.manager.objects[index] in item.get("canopies", []):
+				item.cloud_boxes.append(canopy_box)
+				break
 	var conductor_pose := Transform3D(conductor_basis, anchor)
 	var size: Vector3 = conductor.cloud.get_node("Volume").mesh.size
 	boxes.append(conductor_pose * AABB(-size * 0.5, size))
@@ -293,7 +316,8 @@ static func prepare(scene: Node, conductor: Node, settings: Dictionary, anchor_o
 		summary = "Obstructions (numbers match scene markers):" + obstruction_summary + "\n\n" + obstruction_error + "\n\n" + summary
 	var result := {"conductor": conductor, "items": items, "conductor_pose": conductor_pose, "settings": settings.duplicate(true),
 		"recommendation": recommendation, "summary": summary, "snapshot": _snapshot(conductor, items),
-		"conductor_radius": conductor_radius, "obstructions": obstructions, "offset": anchor_offset, "height_offset": height_offset}
+		"conductor_radius": conductor_radius, "obstructions": obstructions, "offset": anchor_offset, "height_offset": height_offset,
+		"canopy_plan": canopy_plan}
 	if not obstruction_error.is_empty():
 		result.error = obstruction_error
 	return result
@@ -336,6 +360,7 @@ static func apply(scene: Node, conductor: Node, plan: Dictionary, temporary: boo
 			item.instrument.refresh_hail_collisions()
 			emergence._update_effects()
 	var clouds = scene.get_node("Clouds")
+	conductor.fit_canopies(fresh.canopy_plan)
 	clouds.place_cloud(clouds.objects.find(conductor.cloud), plan.conductor_pose.origin, plan.conductor_pose.basis)
 	scene.get_node("Instruments").changed.emit()
 	if not temporary:
@@ -524,6 +549,8 @@ static func camera_view(scene: Node, conductor: Node, preset: String, instrument
 			else:
 				for musician in item.musicians:
 					_append_cloud_boxes(boxes, musician.cloud)
+				for canopy in item.get("canopies", []):
+					_append_cloud_boxes(boxes, canopy)
 	if boxes.is_empty():
 		return {"error": "Select an assigned instrument for the close-up."}
 	var player_bounds := _merge(boxes)
@@ -713,13 +740,16 @@ static func _snapshot(conductor: Node, items: Array) -> Dictionary:
 		result.instruments[instrument.instrument_id] = {"node": instrument, "pose": instrument.global_transform, "emergence": instrument.emergence.settings_snapshot()}
 		for musician in item.musicians:
 			clouds.append(musician.cloud)
+		for canopy in item.get("canopies", []):
+			if not clouds.has(canopy):
+				clouds.append(canopy)
 	for cloud in clouds:
 		var index: int = conductor.manager.objects.find(cloud)
 		var musician: Node = conductor.manager.emitters[index]
 		var data: Dictionary = conductor.manager.configurations[index]
 		result.clouds[data.id] = {"node": cloud, "position": data.position.duplicate(), "rotation": data.rotation.duplicate(), "size": data.size.duplicate(),
 			"map": musician.launch_map.duplicate(), "origin": musician.launch_origin, "basis": musician.launch_basis, "fit": musician.fit_centered,
-			"figurine": data.figurine.duplicate(true), "target": musician.target_id}
+			"figurine": data.figurine.duplicate(true), "target": musician.target_id, "rain_canopy": data.get("rain_canopy", false)}
 	return result
 
 
@@ -750,6 +780,10 @@ static func _restore(scene: Node, snapshot: Dictionary, restore_clouds: bool = t
 		var saved: Dictionary = snapshot.clouds[id]
 		for key in ["position", "rotation", "size"]:
 			clouds.configurations[index][key] = saved[key].duplicate()
+		if saved.rain_canopy:
+			clouds.configurations[index].rain_canopy = true
+		else:
+			clouds.configurations[index].erase("rain_canopy")
 		var musician: Node = clouds.emitters[index]
 		if musician.target_id == saved.target:
 			musician.launch_map = saved.map.duplicate()

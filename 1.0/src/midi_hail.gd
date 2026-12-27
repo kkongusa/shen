@@ -66,6 +66,7 @@ var launch_origin := Vector3.ZERO
 var launch_basis := Basis.IDENTITY
 var aimed_trajectories := false
 var fit_centered := false
+var canopy_lane := false
 var missed := 0
 var performance_launch_until := INF
 var wrong_notes := 0
@@ -446,6 +447,8 @@ func _play(events: Array[Dictionary], score_duration: float, looping: bool, cust
 		return "Apply or cancel the temporary ensemble preview before playback."
 	if active:
 		return "The MIDI score is already playing."
+	if not canopy_lane and manager.canopy_busy(cloud):
+		return "Stop this cloud's Rain Canopy before playing it separately."
 	if is_instance_valid(conductor_owner):
 		return "This cloud is reserved by a conductor."
 	if not is_instance_valid(cloud) or not cloud.is_inside_tree():
@@ -466,13 +469,25 @@ func _play(events: Array[Dictionary], score_duration: float, looping: bool, cust
 	var points := {}
 	for note in events:
 		points[int(note.note)] = launch_map[int(note.note)]
-	var plan: Dictionary = physics.plan(points, cloud, step, gravity, launch_origin, aimed_trajectories, launch_basis)
+	var plan: Dictionary = physics.plan(points, cloud, step, gravity, launch_origin, aimed_trajectories, launch_basis, canopy_lane)
 	if plan.has("error"):
 		return plan.error
 	flight_steps = plan.steps
 	# Godot integrates gravity in fixed steps; include the contact-reporting step.
 	flight_height = 0.5 * gravity * step * step * flight_steps * (flight_steps + 1)
 	flight_time = (flight_steps + 1) * step
+	if canopy_lane:
+		var scheduled_events: Array[Dictionary] = []
+		for event in events:
+			var scheduled: Dictionary = event.duplicate()
+			scheduled.flight_time = (maxi(4, ceili(plan.paths[int(event.note)].fall_steps)) + 1) * step
+			flight_time = maxf(flight_time, scheduled.flight_time)
+			var launch_time: float = scheduled.time - scheduled.flight_time
+			scheduled.loop_cycle = floori(launch_time / score_duration) if looping and score_duration > 0.0 else 0
+			scheduled.launch_time = launch_time - int(scheduled.loop_cycle) * score_duration
+			scheduled_events.append(scheduled)
+		scheduled_events.sort_custom(func(a, b): return a.launch_time < b.launch_time)
+		events = scheduled_events
 	if looping and not custom and score_duration <= 0:
 		return "This MIDI has no positive loop duration. Enable custom silence to loop its ringing."
 	var window: float = plan.airtime + HIT_LINGER + step * 2
@@ -484,8 +499,9 @@ func _play(events: Array[Dictionary], score_duration: float, looping: bool, cust
 	var first := 0
 	hail_budget = 0
 	for index in events.size() * passes:
-		var when := float(events[index % events.size()].time) + (index / events.size()) * score_duration
-		while when - (float(events[first % events.size()].time) + (first / events.size()) * score_duration) > window:
+		var event := events[index % events.size()]
+		var when := float(event.get("launch_time", float(event.time) - flight_time)) + (index / events.size()) * score_duration
+		while when - (float(events[first % events.size()].get("launch_time", float(events[first % events.size()].time) - flight_time)) + (first / events.size()) * score_duration) > window:
 			first += 1
 		if index - first + 1 > HailSystem.MAX_HAIL:
 			return _budget_error()
@@ -510,6 +526,9 @@ func _play(events: Array[Dictionary], score_duration: float, looping: bool, cust
 	wrong_notes = 0
 	first_wrong_note.clear()
 	launch_cycle = 0
+	if canopy_lane and looping:
+		for event in events:
+			launch_cycle = mini(launch_cycle, event.loop_cycle)
 	cycle_start = 0.0
 	ring_end = -1.0
 	quiet_since = -1.0
@@ -623,15 +642,21 @@ func _finish() -> void:
 
 func _launch_due() -> void:
 	while next_note < performance_notes.size():
-		var when := cycle_start + silence_before + float(performance_notes[next_note].time) - float(performance_notes[0].time) if performance_custom_silence else launch_cycle * performance_duration + float(performance_notes[next_note].time)
+		var scheduled: Dictionary = performance_notes[next_note]
+		var cycle := launch_cycle - int(scheduled.get("loop_cycle", 0))
+		var travel: float = scheduled.get("flight_time", flight_time)
+		var when := cycle_start + silence_before + float(scheduled.time) - float(performance_notes[0].time) if performance_custom_silence else cycle * performance_duration + float(scheduled.time)
 		# Keep stones launched before the cutoff, even when their impacts occur later.
-		if when - flight_time > performance_launch_until + 0.000001:
+		if when - travel > performance_launch_until + 0.000001:
 			performance_loop = false
 			performance_duration = performance_launch_until
 			next_note = performance_notes.size()
 			return
-		if when > clock + flight_time + 0.000001:
+		if when > clock + travel + 0.000001:
 			break
+		if cycle < 0 and canopy_lane:
+			_advance_note()
+			continue
 		if physics.bodies.size() >= HailSystem.MAX_HAIL:
 			stop("MIDI stopped: hail capacity was reached.")
 			return
@@ -640,11 +665,17 @@ func _launch_due() -> void:
 		# Short custom lead-ins start at the correct point on the same falling trajectory.
 		var elapsed := clampi(floori((clock + flight_time - when) / step + 0.000001), 0, flight_steps) if performance_custom_silence else 0
 		var stone: RigidBody3D = physics.launch(int(event.note), trajectory_plan, elapsed, int(event.velocity), self)
+		if canopy_lane:
+			stone.set_meta("target_instrument", target_id)
 		pending[stone.get_meta("launch_id")] = event
-		next_note += 1
-		if next_note == performance_notes.size() and performance_loop and not performance_custom_silence:
-			next_note = 0
-			launch_cycle += 1
+		_advance_note()
+
+
+func _advance_note() -> void:
+	next_note += 1
+	if next_note == performance_notes.size() and performance_loop and not performance_custom_silence:
+		next_note = 0
+		launch_cycle += 1
 
 
 func on_impact(stone: RigidBody3D, note: int, velocity: int) -> void:

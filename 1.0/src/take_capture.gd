@@ -280,6 +280,18 @@ func _connect_emergence() -> void:
 			_record_emergence(receiver)
 
 
+func record_canopy_fit(data: Dictionary) -> void:
+	if not active:
+		return
+	for saved in settings.clouds:
+		if saved.id == data.id:
+			for field in ["position", "size", "rotation"]:
+				saved[field] = data[field].duplicate()
+			saved.rain_canopy = data.rain_canopy
+			return
+	score_camera.issue = "A Rain Canopy was added after capture began."
+
+
 func record_epic_calibration(cloud_id: String, midi: Dictionary) -> void:
 	if not active:
 		return
