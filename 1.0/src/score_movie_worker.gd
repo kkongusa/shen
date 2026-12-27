@@ -14,6 +14,9 @@ var timeline_tick := 0
 var camera_offset := 0.0
 var capture_camera: Camera3D
 var capture_take = null
+var emergence_cursor := 0
+var moving_instruments := {}
+var score_ids := {}
 
 
 func _initialize() -> void:
@@ -71,6 +74,17 @@ func _run() -> void:
 	camera.set_process_input(false)
 	capture_camera = camera
 	capture_take = take
+	for event in take.data.get("score_emergence", []):
+		moving_instruments[event.instrument_id] = true
+	if take.data.has("score_emergence"):
+		for instrument in scene.get_node("Instruments").objects:
+			if instrument.emergence.state == "submerged":
+				moving_instruments[instrument.instrument_id] = true
+	for instrument in scene.get_node("Instruments").objects:
+		if moving_instruments.has(instrument.instrument_id):
+			instrument.emergence.finished.connect(func(_action: String, completed: bool, message: String):
+				if not completed:
+					failure = "Captured emergence replay failed: " + message)
 	var clouds = scene.get_node("Clouds")
 	var conductor: Node
 	for candidate in clouds.conductors:
@@ -84,11 +98,12 @@ func _run() -> void:
 		failure = "The take's initial scene has no enabled conductor."
 		_finish()
 		return
-	failure = conductor.set_loop(false)
-	if not failure.is_empty():
+	var looped: bool = conductor.looping
+	var camera_track: Dictionary = take.data.get("score_camera", {})
+	if looped and (camera_track.is_empty() or camera_track.start == null):
+		failure = "Looped score rendering requires a captured score timeline. Capture while the conductor plays."
 		_finish()
 		return
-	var camera_track: Dictionary = take.data.get("score_camera", {})
 	var score_start := 0.0
 	var camera_end := 0.0
 	if not camera_track.is_empty() and camera_track.start != null:
@@ -107,12 +122,24 @@ func _run() -> void:
 		timeline_tick += 1
 		_apply_camera()
 	if failure.is_empty():
+		var initial_states := {}
+		if take.data.has("score_emergence"):
+			for instrument in scene.get_node("Instruments").objects:
+				if moving_instruments.has(instrument.instrument_id) and not instrument.emergence.is_playable():
+					initial_states[instrument.instrument_id] = instrument.emergence.settings_snapshot()
+					instrument.emergence.operation_active = false
+					instrument.emergence.state = "surface"
 		failure = conductor.play()
+		for instrument in scene.get_node("Instruments").objects:
+			if initial_states.has(instrument.instrument_id):
+				instrument.emergence.restore_settings(initial_states[instrument.instrument_id], true)
+				instrument.emergence.operation_active = instrument.emergence.is_active()
 	if not failure.is_empty():
 		_finish()
 		return
 	var score_start_frame := Engine.get_process_frames()
 	var members: Array = conductor.members.duplicate()
+	var launch_end: float = camera_end - score_start - conductor.lead_time
 	for route in conductor.routes:
 		var index: int = clouds.find_cloud_index(route.cloud_id)
 		var score = clouds.emitters[index]
@@ -125,7 +152,14 @@ func _run() -> void:
 			_finish()
 			return
 		var id: String = route.cloud_id
-		musicians[id] = {"count": 0}
+		var expected_count: int = score.performance_notes.size()
+		if looped:
+			score.performance_launch_until = launch_end
+			expected_count = 0
+			for event in score.performance_notes:
+				expected_count += maxi(0, floori((launch_end + score.flight_time - float(event.time) + 0.000001) / conductor.duration) + 1)
+		musicians[id] = {"count": 0, "water_impacts": 0, "expected_count": expected_count}
+		score_ids[score.get_instance_id()] = id
 		score.impact.connect(func(expected: float, actual: float, note: int, velocity: int):
 			var event := {"expected": expected, "actual": actual, "note": note, "velocity": velocity}
 			var summary: Dictionary = musicians[id]
@@ -138,8 +172,10 @@ func _run() -> void:
 				impacts.append(event)
 		)
 		score.interrupted.connect(func(message: String): interrupted = message)
+	scene.get_node("Hail").collided.connect(_water_impact)
 	var tick := 0
-	var deadline := ceili((conductor.duration - members[0].clock + 15.0) * FPS)
+	var playback_end: float = launch_end if looped else conductor.duration
+	var deadline := ceili((playback_end - members[0].clock + 15.0) * FPS)
 	while conductor.active and failure.is_empty():
 		if not _checkpoint():
 			break
@@ -149,7 +185,7 @@ func _run() -> void:
 		if not _check_movie():
 			break
 		if tick % FPS == 0:
-			if not _write_text(job.progress, "Rendering score: %.1f / %.1f seconds" % [maxf(0.0, members[0].clock), conductor.duration]):
+			if not _write_text(job.progress, "Rendering score: %.1f / %.1f seconds" % [maxf(0.0, members[0].clock), maxf(0.0, playback_end)]):
 				failure = "Could not update export progress."
 				break
 		await physics_frame
@@ -161,15 +197,20 @@ func _run() -> void:
 		failure = "Score playback was interrupted: " + interrupted
 	for index in members.size():
 		var score = members[index]
-		if failure.is_empty() and (score.missed != 0 or score.played != score.performance_notes.size()):
-			failure = "Musician %d played %d of %d routed notes (%d expired)." % [index + 1, score.played, score.performance_notes.size(), score.missed]
-		if failure.is_empty() and score.wrong_notes > 0:
-			failure = "Musician %d hit %d wrong pitches (expected MIDI %d, hit %d). Check its launch map and instrument placement." % [index + 1, score.wrong_notes, score.first_wrong_note.expected, score.first_wrong_note.actual]
+		var expected_count: int = musicians[score_ids[score.get_instance_id()]].expected_count
+		if failure.is_empty() and (score.missed != 0 or score.played != expected_count):
+			failure = "Musician %d played %d of %d routed notes (%d expired)." % [index + 1, score.played, expected_count, score.missed]
+		var water_impacts: int = musicians[score_ids[score.get_instance_id()]].water_impacts
+		if failure.is_empty() and score.wrong_notes > water_impacts:
+			if water_impacts > 0:
+				failure = "Musician %d hit %d wrong pitches besides %d intended water impacts. Check its launch map and instrument placement." % [index + 1, score.wrong_notes - water_impacts, water_impacts]
+			else:
+				failure = "Musician %d hit %d wrong pitches (expected MIDI %d, hit %d). Check its launch map and instrument placement." % [index + 1, score.wrong_notes, score.first_wrong_note.expected, score.first_wrong_note.actual]
 	var hail = scene.get_node("Hail")
 	if failure.is_empty() and _ringing(hail, members) and not _write_text(job.progress, "Rendering instrument audio tails..."):
 		failure = "Could not update export progress."
 	var tail_deadline := tick + 120 * FPS
-	while failure.is_empty() and (_ringing(hail, members) or float(timeline_tick) / FPS + camera_offset < camera_end):
+	while failure.is_empty() and (_ringing(hail, members) or float(timeline_tick) / FPS + camera_offset < camera_end or _emergence_pending()):
 		if not _checkpoint():
 			break
 		if tick > tail_deadline and _ringing(hail, members):
@@ -181,18 +222,54 @@ func _run() -> void:
 		tick += 1
 		timeline_tick += 1
 		_apply_camera()
-	_finish({"start_frame": start_frame, "score_start_frame": score_start_frame, "score_end_frame": score_end_frame, "score_lead": conductor.lead_time, "end_frame": Engine.get_process_frames(), "musicians": musicians, "impacts": impacts, "camera": camera_trace})
+	_finish({"start_frame": start_frame, "score_start_frame": score_start_frame, "score_end_frame": score_end_frame, "score_lead": conductor.lead_time, "end_frame": Engine.get_process_frames(), "looped": looped, "launch_end": launch_end, "musicians": musicians, "impacts": impacts, "camera": camera_trace})
 
 
 func _apply_camera() -> void:
 	var time := float(timeline_tick) / FPS
 	capture_take.apply_score_camera(time + camera_offset, capture_camera)
+	var events: Array = capture_take.data.get("score_emergence", [])
+	while emergence_cursor < events.size() and float(events[emergence_cursor].time) <= time + camera_offset + 0.000001:
+		var event: Dictionary = events[emergence_cursor]
+		var receiver = scene.get_node("Instruments").get_instrument(event.instrument_id)
+		if not is_instance_valid(receiver):
+			failure = "Captured emergence instrument is missing: " + event.instrument_id
+			return
+		if not receiver.enabled:
+			failure = "Enable captured emergence instruments before starting the take: " + event.instrument_id
+			return
+		receiver.global_position = Vector3(event.position[0], event.position[1], event.position[2])
+		receiver.emergence.restore_settings(event.emergence, true)
+		receiver.emergence.operation_active = true
+		receiver.emergence.ripple_clock = float(event.get("ripple_clock", 0.0))
+		emergence_cursor += 1
 	if not str(job.get("debug_log", "")).is_empty():
 		var position: Vector3 = capture_camera.global_position
 		var rotation := capture_camera.global_basis.get_rotation_quaternion()
-		camera_trace.append({"time": time, "position": [position.x, position.y, position.z], "rotation": [rotation.x, rotation.y, rotation.z, rotation.w], "fov": capture_camera.fov,
+		var poses := {}
+		for instrument in scene.get_node("Instruments").objects:
+			if moving_instruments.has(instrument.instrument_id):
+				poses[instrument.instrument_id] = {"y": instrument.global_position.y, "state": instrument.emergence.state}
+		camera_trace.append({"time": time, "position": [position.x, position.y, position.z], "rotation": [rotation.x, rotation.y, rotation.z, rotation.w], "fov": capture_camera.fov, "instruments": poses,
 			"fire_clock": scene.bonfire.state.clock, "weather_clock": scene.weather.clock,
 			"rain_clock": scene.get_node("Clouds").rain.clock})
+
+
+func _water_impact(stone: RigidBody3D, receiver: Node3D, _note: int) -> void:
+	if not receiver.instrument_id.is_empty() or not receiver.instrument_type.is_empty() or not stone.has_meta("emitter"):
+		return
+	var score = stone.get_meta("emitter")
+	if is_instance_valid(score) and score_ids.has(score.get_instance_id()) and is_instance_valid(score.instrument) and moving_instruments.has(score.instrument.instrument_id):
+		musicians[score_ids[score.get_instance_id()]].water_impacts += 1
+
+
+func _emergence_pending() -> bool:
+	if emergence_cursor < capture_take.data.get("score_emergence", []).size():
+		return true
+	for instrument in scene.get_node("Instruments").objects:
+		if instrument.emergence.is_active():
+			return true
+	return false
 
 
 func _ringing(hail: Node, members: Array) -> bool:

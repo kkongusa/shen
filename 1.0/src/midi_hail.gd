@@ -67,6 +67,7 @@ var launch_basis := Basis.IDENTITY
 var aimed_trajectories := false
 var fit_centered := false
 var missed := 0
+var performance_launch_until := INF
 var wrong_notes := 0
 var first_wrong_note: Dictionary = {}
 var physics: Node3D:
@@ -480,6 +481,7 @@ func _play(events: Array[Dictionary], score_duration: float, looping: bool, cust
 	performance_notes = events.duplicate()
 	performance_duration = score_duration
 	performance_loop = looping
+	performance_launch_until = INF
 	performance_custom_silence = custom
 	conductor_owner = owner
 	trajectory_plan = plan
@@ -607,6 +609,12 @@ func _finish() -> void:
 func _launch_due() -> void:
 	while next_note < performance_notes.size():
 		var when := cycle_start + silence_before + float(performance_notes[next_note].time) - float(performance_notes[0].time) if performance_custom_silence else launch_cycle * performance_duration + float(performance_notes[next_note].time)
+		# Keep stones launched before the cutoff, even when their impacts occur later.
+		if when - flight_time > performance_launch_until + 0.000001:
+			performance_loop = false
+			performance_duration = performance_launch_until
+			next_note = performance_notes.size()
+			return
 		if when > clock + flight_time + 0.000001:
 			break
 		if physics.bodies.size() >= HailSystem.MAX_HAIL:

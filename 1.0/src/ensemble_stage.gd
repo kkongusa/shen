@@ -32,14 +32,16 @@ static func validate(value: Variant) -> String:
 	return ""
 
 
-static func guard(scene: Node, conductor: Node) -> String:
+static func guard(scene: Node, conductor: Node, live_emergence: bool = false) -> String:
 	if scene.ensemble_preview_active:
 		return "Apply or cancel the temporary ensemble preview first."
 	if not is_instance_valid(conductor) or not scene.get_node("Clouds").conductors.has(conductor) or not conductor.enabled:
 		return "Select an enabled conductor first."
-	if scene.get_node("Clouds").any_active() or not scene.get_node("Hail").bodies.is_empty():
+	if not live_emergence and (scene.get_node("Clouds").any_active() or not scene.get_node("Hail").bodies.is_empty()):
 		return "Stop playback and wait for airborne hail before moving the ensemble."
-	if scene.take_capture.active or scene.auto_flight.active or scene.offline_export.active or scene.recorder.state != scene.recorder.State.IDLE:
+	if live_emergence and (scene.get_node("Hail").preview_paused or scene.get_node("Hail").replaying or scene.take_capture.paused or conductor.paused):
+		return "Resume playback/capture and stop replay before ensemble emergence."
+	if (scene.take_capture.active and not live_emergence) or scene.auto_flight.active or scene.offline_export.active or scene.recorder.state != scene.recorder.State.IDLE:
 		return "Stop capture, recording, flight and offline export before moving the ensemble."
 	return ""
 
@@ -361,7 +363,7 @@ static func undo(scene: Node, conductor: Node) -> String:
 
 
 static func move_ensemble(scene: Node, conductor: Node, rising: bool) -> String:
-	var error := guard(scene, conductor)
+	var error := guard(scene, conductor, true)
 	if not error.is_empty():
 		return error
 	var selected := members(scene, conductor, true)
@@ -379,6 +381,9 @@ static func move_ensemble(scene: Node, conductor: Node, rising: bool) -> String:
 		return "All assigned instruments are already at their %s targets." % ("surface" if rising else "submerged")
 	var snapshot := _snapshot(conductor, selected.items)
 	var failed := {"value": false}
+	var preserved := {"value": false}
+	var preserve_clouds: bool = scene.take_capture.active or selected.items.any(func(member):
+		return member.musicians.any(func(musician): return musician.active or is_instance_valid(musician.conductor_owner)))
 	var callbacks: Array = []
 	for item in moving:
 		var assigned: Dictionary = item
@@ -397,6 +402,9 @@ static func move_ensemble(scene: Node, conductor: Node, rising: bool) -> String:
 						conductor._status("Ensemble raised, but a musician's reference changed; refit its cloud.")
 						scene.status.text = conductor.status
 						return
+					if preserve_clouds or musician.active or is_instance_valid(musician.conductor_owner) or scene.take_capture.active:
+						preserved.value = true
+						continue
 					var fit_error: String = musician.fit_above_instrument()
 					if not fit_error.is_empty():
 						failed.value = true
@@ -404,7 +412,8 @@ static func move_ensemble(scene: Node, conductor: Node, rising: bool) -> String:
 						scene.status.text = conductor.status
 						return
 			if not failed.value and moving.all(func(member): return is_instance_valid(member.instrument) and not member.instrument.emergence.is_active()):
-				conductor._status("Ensemble %s." % ("raised and musician clouds recalibrated" if rising else "lowered below water"))
+				var result := "raised; playing/captured clouds kept unchanged" if preserved.value else "raised and musician clouds recalibrated"
+				conductor._status("Ensemble %s." % (result if rising else "lowered below water"))
 				scene.status.text = conductor.status
 		item.instrument.emergence.finished.connect(callback, CONNECT_ONE_SHOT)
 		callbacks.append({"node": item.instrument.emergence, "callback": callback})
@@ -415,7 +424,7 @@ static func move_ensemble(scene: Node, conductor: Node, rising: bool) -> String:
 			for entry in callbacks:
 				if entry.node.finished.is_connected(entry.callback):
 					entry.node.finished.disconnect(entry.callback)
-			var rollback := _restore(scene, snapshot)
+			var rollback := _restore(scene, snapshot, false)
 			return "Ensemble motion failed: %s%s" % [error, "; rollback failed: " + rollback if not rollback.is_empty() else ""]
 	return ""
 
@@ -723,20 +732,20 @@ static func _same_snapshot(first: Dictionary, second: Dictionary) -> bool:
 	return copies[0] == copies[1]
 
 
-static func _restore(scene: Node, snapshot: Dictionary) -> String:
+static func _restore(scene: Node, snapshot: Dictionary, restore_clouds: bool = true) -> String:
 	var instruments = scene.get_node("Instruments")
 	var clouds = scene.get_node("Clouds")
 	for id in snapshot.instruments:
 		if instruments.get_instrument(id) != snapshot.instruments[id].node:
 			return "An arranged instrument was removed or replaced; undo is unavailable."
-	for id in snapshot.clouds:
+	for id in snapshot.clouds if restore_clouds else {}:
 		var index: int = clouds.find_cloud_index(id)
 		if index < 0 or clouds.objects[index] != snapshot.clouds[id].node:
 			return "An arranged cloud was removed or replaced; undo is unavailable."
 	for id in snapshot.instruments:
 		snapshot.instruments[id].node.global_transform = snapshot.instruments[id].pose
 		snapshot.instruments[id].node.emergence.restore_settings(snapshot.instruments[id].emergence, false)
-	for id in snapshot.clouds:
+	for id in snapshot.clouds if restore_clouds else {}:
 		var index: int = clouds.find_cloud_index(id)
 		var saved: Dictionary = snapshot.clouds[id]
 		for key in ["position", "rotation", "size"]:

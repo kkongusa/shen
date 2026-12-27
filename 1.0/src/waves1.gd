@@ -7,6 +7,7 @@ const WavFile = preload("res://wav_file.gd")
 const AudioLevel = preload("res://audio_level.gd")
 const SettingsFile = preload("res://settings_file.gd")
 const SwarmMidiCue = preload("res://swarm_midi_cue.gd")
+const TakeFile = preload("res://take_file.gd")
 const MAX_BASS_NOTE := 60
 const DECAY_SECONDS := 0.75
 const ANALYSIS_INTERVAL := 1.0 / 30.0
@@ -272,7 +273,13 @@ func _start_take(path: String) -> void:
 		_recording_status_changed("Take failed: " + error)
 
 func _select_take(path: String) -> void:
+	var take := TakeFile.new()
+	var error := take.load_take(path, self, false)
+	if not error.is_empty():
+		_recording_status_changed("Cannot open take: " + error)
+		return
 	selected_take = path
+	score_render.button_pressed = take.data.get("score_camera", {}).get("start") != null
 	offline_options.popup_centered()
 
 func _start_offline_export(path: String) -> void:

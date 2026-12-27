@@ -1243,10 +1243,14 @@ independent of arrangement. One click starts the existing emergence animation on
 every unique assigned instrument, using its own duration, playing clearance and
 submerged margin; instruments already at the requested target are skipped. No
 MIDI file is required. Every instrument is checked before any starts. Horizontal
-positions and the conductor cloud remain unchanged; musician clouds remain above
-water and are refitted/recalibrated after rising. Status reports motion and
-completion. Stop playback and wait for hail/motion; capture, flight, rendering and
-temporary previews block starting these group commands.
+positions and the conductor cloud remain unchanged. During MIDI playback or an
+unpaused take capture, musician clouds and their launch maps stay fixed, including
+after rising; existing hail is not moved or retargeted. Lowering instruments can
+therefore let hail fall into the water, producing splash sounds and ripples.
+Without playback/capture, rising refits/recalibrates the musician clouds as before.
+Status reports whether clouds were preserved. Pause, another active emergence,
+flight, rendering/replay, real-time recording and temporary previews still block
+starting these group commands.
 
 For placement, the conductor tab provides **Quick camera view**: **Front**,
 **Top**, **Left side**, **Right side**, and **Isometric**. Choosing a view moves
@@ -2096,35 +2100,57 @@ For smoother results, choose **Offline**:
    and choose the MP4 destination. Wait for **Saved**; **Cancel export** requests
    cancellation. A separate Godot window may appear during rendering.
 
-By default this faithfully replays what was captured, including any slowdown
-that occurred during an overloaded preview. To render a conductor at the MIDI
+Takes with a captured conductor start default to **Render conductor score
+deterministically**. This re-simulates hail rather than reproducing preview
+stalls. Other takes default to faithful replay. Uncheck the option only to
+reproduce the captured motion and mixed WAV, including any slowdown that occurred
+during an overloaded preview. To render a conductor at the MIDI
 score's original tempo **with camera movement**, first configure the scene and
 exactly one conductor with its score and musician routes. Start **Capture take**,
-play the conductor once, and move the camera while it plays. Stop the take when
-you have finished the shot. Then choose **Render take** and enable **Render
+play the conductor (with or without looping), and move the camera while it plays.
+Stop the take when you have finished the shot. Then choose **Render take** and enable **Render
 conductor score deterministically**. Camera position, orientation and field of
 view are recorded against the simulation timeline and interpolated during export,
 including movement before the conductor starts and after it finishes. If capture
-starts mid-score, export
-still plays the entire score and holds the initial captured camera until the
-recorded movement begins. A take stopped before the score ends holds its final
-camera position for the remainder. If the preview runs slowly, the same camera
+starts mid-score, export includes the score prefix and holds the initial captured
+camera until the recorded movement begins. For non-looping scores, a take stopped
+before the score ends holds its final camera position for the remainder.
+If the preview runs slowly, the same camera
 motion can play faster than wall-clock capture because it follows score time.
 
-The renderer re-simulates one complete score pass at 60 physics steps per second.
-It generates sound from actual simulated instrument impacts and honors musician
-timing offsets. Missing, unplayable or incorrectly struck notes and interrupted
-playback are reported as errors.
+The renderer re-simulates music at 60 physics steps per second. Non-looping scores
+still render one complete pass. For looping scores it repeats the MIDI on the same
+continuous timeline through the take's final captured simulation time, including a
+partial final cycle. Camera and emergence timing do not reset at loop boundaries.
+It stops launching new hail at that endpoint, then lets already-launched hail land
+and instrument audio tails finish. Set looping before capture; click **Stop take**
+before stopping the conductor. Captures begun mid-score retain the complete score
+prefix, including earlier cycles. Older takes containing only the previous
+"conductor looped during capture" warning can now render without recapture.
+It generates sound from actual simulated impacts and honors musician timing
+offsets. New takes also record individual and ensemble rise/lower commands against
+score time. The renderer replays the emergence, leaving musician clouds fixed,
+and regenerates physical hail-to-water splash sounds, ripples and emergence water
+effects. Use **Rise ensemble / Lower ensemble** while the conductor plays during
+capture; both faithful replay and deterministic score rendering preserve this
+realism. Actual water impacts associated with captured emergence are intentional,
+not wrong musical pitches; other wrong pitches and expired/missing notes still
+fail validation.
 Fire, embers, torch flicker, weather and swarm motion use fixed simulation time
 in this mode, so slow rendering does not speed up their animation in the MP4.
 For unambiguous camera timing, don't restart the conductor or move the camera
-while the conductor alone is paused. Stop the take before a second loop begins.
+while the conductor alone is paused.
 Configure the conductor before capture; changes made after capture begins are
 not part of its initial scene. In these ambiguous cases the deterministic export
 reports an error rather than silently discarding the camera motion.
 
-This mode uses the initial scene; it does not replay manual actions, later scene
-edits, or the take's mixed WAV. Older takes with camera movement lack the required
+This mode uses the initial scene plus captured camera movement and emergence; it
+does not replay other manual actions, later scene edits, or the take's mixed WAV.
+Configure instruments and musician clouds before capture. Don't cancel an
+emergence or let it advance while only the conductor is paused: such a take remains
+usable for faithful replay, but deterministic export reports the timing ambiguity.
+Older takes cannot reproduce emergence in score mode because they lack its command
+track; use faithful replay or capture again. Older takes with camera movement lack the required
 score-timing track and must be captured again; static-camera older takes remain
 usable. Keep the conductor's MIDI file accessible at its saved path. Rendering may
 take longer than real time. It first writes a temporary uncompressed-audio MJPEG AVI

@@ -242,6 +242,22 @@ func _run() -> void:
 			check(absf(float(melody_impacts[pair[0]][1]) - float(drum_impacts[pair[1]][1]) + 0.2) <= melody.step * 2.0 + 0.0001, "timing offset is preserved across loop cycles")
 	else:
 		check(false, "loop playback produces the next cycle's impacts")
+	controller.stop()
+	melody_impacts.clear()
+	drum_impacts.clear()
+	check(controller.play().is_empty(), "start a bounded conductor loop")
+	melody.performance_launch_until = 1.75
+	drums.performance_launch_until = 1.75
+	deadline = Time.get_ticks_msec() + 15000
+	while controller.active and Time.get_ticks_msec() < deadline:
+		await physics_frame
+		await process_frame
+	check(not controller.active and melody.missed == 0 and drums.missed == 0, "bounded loop finishes without expiring launched stones")
+	for pair in [[melody, melody_impacts], [drums, drum_impacts]]:
+		check(pair[1].size() > pair[0].performance_notes.size(), "bounded playback includes repeated notes")
+		for event in pair[1]:
+			check(float(event[0]) - pair[0].flight_time <= 1.75 + 0.000001, "no notes launch after the loop cutoff")
+	check(controller.play().is_empty() and melody.performance_launch_until == INF and drums.performance_launch_until == INF, "the next live loop resets its render-only cutoff")
 	clouds.delete_cloud(drum_index)
 	check(not controller.active and not melody.active and melody.conductor_owner == null, "removing a musician stops and releases the whole ensemble")
 	check(controller.play().contains("missing"), "a missing assigned cloud is reported")

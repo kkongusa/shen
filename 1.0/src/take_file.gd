@@ -94,6 +94,10 @@ func load_take(path: String, scene: Node, require_audio: bool = true) -> String:
 		error = _validate_score_camera(take.score_camera, take.settings)
 		if not error.is_empty():
 			return error
+	if take.has("score_emergence"):
+		error = validate_score_emergence(take.score_emergence, take.settings, take.get("score_camera", {}))
+		if not error.is_empty():
+			return error
 	data = take
 	audio_path = selected_audio
 	cursor = 0
@@ -104,6 +108,30 @@ func load_take(path: String, scene: Node, require_audio: bool = true) -> String:
 		performance = PerformanceTake.new()
 		performance.frames = take.performance
 		performance.impacts = take.get("impact_events", [])
+	return ""
+
+
+static func validate_score_emergence(events: Variant, settings: Dictionary, camera_track: Dictionary) -> String:
+	if not events is Array or events.size() > 10000 or camera_track.get("samples", []).is_empty():
+		return "Invalid score emergence track."
+	var ids := {}
+	for instrument in settings.get("instruments", []):
+		ids[instrument.id] = true
+	var previous := -1.0
+	var last_time: float = camera_track.samples.back().time
+	for event in events:
+		if not event is Dictionary or not _number(event.get("time"), 0.0, last_time + 0.001) or float(event.time) < previous:
+			return "Invalid or unordered score emergence time."
+		if not event.get("instrument_id") is String or not ids.has(event.instrument_id) or not _array(event.get("position"), 3, -1000000.0, 1000000.0):
+			return "Invalid score emergence instrument or position."
+		if not _number(event.get("ripple_clock", 0.0), -86400.0, 0.3):
+			return "Invalid score emergence splash timing."
+		var error := preload("res://instrument_emergence.gd").validate_settings(event.get("emergence"))
+		if not error.is_empty():
+			return "Score emergence: " + error
+		if event.emergence.state not in ["rising", "lowering"]:
+			return "Score emergence requires a rise/lower motion."
+		previous = float(event.time)
 	return ""
 
 
@@ -150,7 +178,12 @@ func score_camera_error() -> String:
 	var track: Dictionary = data.get("score_camera", {})
 	if track.is_empty():
 		return "This older take contains camera movement without score timing. Capture a new take while the conductor plays." if _camera_moved(data.samples) else ""
-	if not track.issue.is_empty():
+	var legacy_loop_warning := false
+	if track.issue == "The conductor looped during capture; record one score pass with looping disabled." and track.start != null:
+		for cloud in data.settings.get("clouds", []):
+			if cloud.id == track.conductor_id and cloud.get("conductor", {}).get("loop", false):
+				legacy_loop_warning = true
+	if not track.issue.is_empty() and not legacy_loop_warning:
 		return "Cannot synchronize the captured camera: " + track.issue
 	if track.start == null and _camera_moved(track.samples):
 		return "The conductor did not play during capture, so the camera movement cannot be synchronized. Capture a new take while it plays."
@@ -221,11 +254,11 @@ func _validate_score_camera(track: Variant, settings: Dictionary) -> String:
 	return ""
 
 
-func _number(value: Variant, minimum: float, maximum: float) -> bool:
+static func _number(value: Variant, minimum: float, maximum: float) -> bool:
 	return (typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT) and is_finite(float(value)) and float(value) >= minimum and float(value) <= maximum
 
 
-func _array(value: Variant, length: int, minimum: float, maximum: float) -> bool:
+static func _array(value: Variant, length: int, minimum: float, maximum: float) -> bool:
 	if typeof(value) != TYPE_ARRAY or value.size() != length:
 		return false
 	for item in value:

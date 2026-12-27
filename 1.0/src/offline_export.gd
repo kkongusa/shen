@@ -162,7 +162,8 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 	cancelling = false
 	last_progress = ""
 	last_check_usec = 0
-	_emit_status(("Starting paused offline export..." if paused else "Starting offline export...") + (" " + watchdog_error if not watchdog_error.is_empty() else ""))
+	var mode := "deterministic score render" if score_mode else "faithful take replay"
+	_emit_status(("Starting paused %s..." if paused else "Starting %s...") % mode + (" " + watchdog_error if not watchdog_error.is_empty() else ""))
 	return ""
 
 

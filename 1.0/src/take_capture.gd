@@ -34,6 +34,8 @@ var score_conductor: Node
 var score_conductor_settings: Dictionary = {}
 var score_camera: Dictionary = {}
 var score_time := 0.0
+var score_emergence: Array = []
+var emergence_connections: Array = []
 
 
 func start(path: String, scene: Node) -> String:
@@ -93,6 +95,7 @@ func start(path: String, scene: Node) -> String:
 	flight.about_to_start.connect(_flight_transition)
 	flight.about_to_stop.connect(_flight_transition)
 	_start_score_camera()
+	_connect_emergence()
 	_capture_until(start_usec)
 	performance.capture(0.0, app)
 	_weather_event(0.0)
@@ -123,10 +126,10 @@ func _physics_process(delta: float) -> void:
 		if not score_camera.is_empty() and not app.preview_paused:
 			if not is_instance_valid(score_conductor):
 				score_camera.issue = "The conductor was removed during capture."
+			elif score_conductor.active and score_conductor.paused and app.get_node("Instruments").objects.any(func(instrument): return instrument.emergence.is_active()):
+				score_camera.issue = "An instrument moved while only the conductor was paused; use faithful take replay."
 			elif not score_conductor.active or not score_conductor.paused:
 				score_time += delta
-				if score_conductor.active and score_conductor.looping and score_conductor.members[0].clock >= score_conductor.duration:
-					score_camera.issue = "The conductor looped during capture; record one score pass with looping disabled."
 				if flight.active and flight.ensemble_mode:
 					_capture_score_camera(Time.get_ticks_usec())
 
@@ -180,8 +183,12 @@ func stop() -> void:
 		}
 		if not score_camera.is_empty():
 			data["score_camera"] = score_camera
+			data["score_emergence"] = score_emergence
+			error = TakeFile.validate_score_emergence(score_emergence, settings, score_camera)
 		var content := JSON.stringify(data, "\t") + "\n"
-		if content.to_utf8_buffer().size() > TakeFile.MAX_FILE_SIZE:
+		if not error.is_empty():
+			error = "Cannot save captured emergence: " + error
+		elif content.to_utf8_buffer().size() > TakeFile.MAX_FILE_SIZE:
 			error = "Take file exceeds the 128 MiB limit."
 		else:
 			var file := FileAccess.open(temporary_json, FileAccess.WRITE)
@@ -238,6 +245,7 @@ func _start_score_camera() -> void:
 	score_conductor = null
 	score_conductor_settings = {}
 	score_time = 0.0
+	score_emergence.clear()
 	var index := -1
 	for i in settings.get("clouds", []).size():
 		if settings.clouds[i].get("conductor", {}).get("enabled", false):
@@ -254,6 +262,34 @@ func _start_score_camera() -> void:
 	_capture_score_camera(start_usec)
 	if score_conductor.active:
 		_score_started()
+
+
+func _connect_emergence() -> void:
+	if score_camera.is_empty():
+		return
+	for instrument in app.get_node("Instruments").objects:
+		var receiver: Node3D = instrument
+		var started := func(_action: String): _record_emergence(receiver)
+		var finished := func(_action: String, completed: bool, message: String):
+			if not completed:
+				score_camera.issue = "Captured instrument emergence was interrupted: " + message
+		receiver.emergence.started.connect(started)
+		receiver.emergence.finished.connect(finished)
+		emergence_connections.append({"node": receiver.emergence, "started": started, "finished": finished})
+		if receiver.emergence.is_active():
+			_record_emergence(receiver)
+
+
+func _record_emergence(receiver: Node3D) -> void:
+	if not active:
+		return
+	if paused:
+		score_camera.issue = "An instrument emerged while capture was paused; use faithful take replay."
+		return
+	var position := receiver.global_position
+	score_emergence.append({"time": score_time, "instrument_id": receiver.instrument_id,
+		"position": [position.x, position.y, position.z], "emergence": receiver.emergence.settings_snapshot(),
+		"ripple_clock": receiver.emergence.ripple_clock})
 
 
 func _score_started() -> void:
@@ -301,6 +337,13 @@ func _capture_score_camera(timestamp: int) -> void:
 
 
 func _disconnect_score_camera() -> void:
+	for connection in emergence_connections:
+		if is_instance_valid(connection.node):
+			if connection.node.started.is_connected(connection.started):
+				connection.node.started.disconnect(connection.started)
+			if connection.node.finished.is_connected(connection.finished):
+				connection.node.finished.disconnect(connection.finished)
+	emergence_connections.clear()
 	if is_instance_valid(score_conductor):
 		if score_conductor.playback_started.is_connected(_score_started):
 			score_conductor.playback_started.disconnect(_score_started)

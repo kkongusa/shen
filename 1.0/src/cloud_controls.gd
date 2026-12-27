@@ -783,7 +783,7 @@ func update_controls() -> void:
 	conductor_pause.disabled = current == null or not current.active or app.preview_paused
 	conductor_stop.disabled = current == null or not current.active
 	staging_button.disabled = current == null or not current.enabled
-	var motion_locked: bool = current == null or not Stage.guard(app, current).is_empty()
+	var motion_locked: bool = current == null or not Stage.guard(app, current, true).is_empty()
 	if not motion_locked:
 		motion_locked = Stage.members(app, current, true).has("error")
 	conductor_rise.disabled = motion_locked
