@@ -199,6 +199,15 @@ func _append(configuration: Dictionary) -> int:
 	return objects.size() - 1
 
 
+static func canopy_render_size(core: Vector3, natural: bool) -> Vector3:
+	if not natural:
+		return core
+	# Keep the fitted launch rectangle within the dense central lobe, not the wispy skirt.
+	var width := core.x * 2.9
+	var depth := core.z * 2.9
+	return Vector3(width, maxf(core.y, minf(90.0, sqrt(width * depth) * 0.24)), depth)
+
+
 func update_cloud(index: int) -> void:
 	var data: Dictionary = configurations[index]
 	var cloud: Node3D = objects[index]
@@ -206,9 +215,10 @@ func update_cloud(index: int) -> void:
 	var angles: Array = data.get("rotation", [0.0, 0.0, 0.0])
 	cloud.rotation = Vector3(angles[0], angles[1], angles[2])
 	var volume: MeshInstance3D = cloud.get_node("Volume")
-	volume.mesh.size = Vector3(data.size[0], data.size[1], data.size[2])
+	volume.mesh.size = canopy_render_size(Vector3(data.size[0], data.size[1], data.size[2]), data.get("natural_canopy", false))
 	volume.material_override.set_shader_parameter("cloud_size", volume.mesh.size)
 	volume.material_override.set_shader_parameter("rain_canopy", data.get("rain_canopy", false))
+	volume.material_override.set_shader_parameter("natural_canopy", data.get("natural_canopy", false))
 	var color := Color(data.light_color[0], data.light_color[1], data.light_color[2])
 	for field in ["density", "seed", "light_energy", "light_range"]:
 		volume.material_override.set_shader_parameter(field, data[field])
@@ -342,6 +352,7 @@ func _process(delta: float) -> void:
 				var data: Dictionary = configurations[index]
 				if data.get("rain_canopy", false) and not assigned.has(data.id):
 					data.erase("rain_canopy")
+					data.erase("natural_canopy")
 					update_cloud(index)
 	if rain.enabled and not get_parent().preview_paused and not get_parent().get_node("Hail").replaying:
 		rain.clock = fposmod(rain.clock + delta, 86400.0)
@@ -395,7 +406,7 @@ func _update_rain(cloud: Node3D, data: Dictionary) -> void:
 			cloud.remove_child(drops)
 			drops.queue_free()
 		return
-	var size := Vector3(data.size[0], data.size[1], data.size[2])
+	var size: Vector3 = cloud.get_node("Volume").mesh.size
 	var water: Node3D = get_parent().ocean.get_node("Water")
 	var vertical_extent := cloud.global_basis.transposed().y.abs().dot(size * 0.5)
 	var height := clampf(cloud.global_position.y + vertical_extent - water.global_position.y, 1.0, MAX_RAIN_FALL)
@@ -417,8 +428,10 @@ func _update_rain(cloud: Node3D, data: Dictionary) -> void:
 		drops.multimesh = MultiMesh.new()
 		drops.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		drops.multimesh.mesh = mesh
-		drops.custom_aabb = AABB(Vector3.ONE * -MAX_RAIN_FALL * 2.0, Vector3.ONE * MAX_RAIN_FALL * 4.0)
 		cloud.add_child(drops)
+	var fall := cloud.global_basis.inverse() * (Vector3.DOWN * height)
+	var half_size := size * 0.5 + Vector3.ONE
+	drops.custom_aabb = AABB(-half_size, half_size * 2.0).merge(AABB(fall - half_size, half_size * 2.0))
 	if drops.multimesh.instance_count != count:
 		drops.multimesh.instance_count = count
 		for index in count:
@@ -427,6 +440,7 @@ func _update_rain(cloud: Node3D, data: Dictionary) -> void:
 	material.set_shader_parameter("cloud_size", size)
 	material.set_shader_parameter("rain_lifetime", lifetime)
 	material.set_shader_parameter("rain_seed", data.seed)
+	material.set_shader_parameter("natural_canopy", data.get("natural_canopy", false))
 	_update_rain_clock(cloud)
 
 

@@ -288,6 +288,7 @@ func record_canopy_fit(data: Dictionary) -> void:
 			for field in ["position", "size", "rotation"]:
 				saved[field] = data[field].duplicate()
 			saved.rain_canopy = data.rain_canopy
+			saved.natural_canopy = data.get("natural_canopy", false)
 			return
 	score_camera.issue = "A Rain Canopy was added after capture began."
 

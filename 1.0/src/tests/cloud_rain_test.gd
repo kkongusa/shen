@@ -356,6 +356,48 @@ func _run() -> void:
 	clouds.configurations[0].seed = 1
 	clouds.update_cloud(0)
 	clouds.set_rain_time(0.7)
+	var natural: Dictionary = clouds.configurations[0]
+	natural.rain_canopy = true
+	natural.natural_canopy = true
+	clouds.update_cloud(0)
+	var natural_size: Vector3 = first.get_node("Volume").mesh.size
+	camera.size = natural_size.x * 1.2
+	var top := await image()
+	var center := camera.unproject_position(first.global_position)
+	var x_axis := camera.unproject_position(first.to_global(Vector3(natural_size.x * 0.5, 0, 0))) - center
+	var z_axis := camera.unproject_position(first.to_global(Vector3(0, 0, natural_size.z * 0.5))) - center
+	var rain_levels := Vector3.ZERO
+	var sampled_pixels := Vector3.ZERO
+	for y in top.get_height():
+		for x in top.get_width():
+			var offset := Vector2(x + 0.5, y + 0.5) - center
+			var nx := absf(offset.dot(x_axis) / x_axis.length_squared())
+			var nz := absf(offset.dot(z_axis) / z_axis.length_squared())
+			if nz > 0.22:
+				continue
+			var band := 0 if nx < 0.29 else (1 if nx < 0.60 else (2 if nx < 0.90 else -1))
+			if band >= 0:
+				rain_levels[band] += top.get_pixel(x, y).g
+				sampled_pixels[band] += 1.0
+	rain_levels /= sampled_pixels
+	print("Natural canopy rain per pixel (core, skirt, edge): ", rain_levels)
+	check(rain_levels.y > 0.00001 and rain_levels.y < rain_levels.x and rain_levels.z < rain_levels.y * 0.55,
+		"natural rain extends beyond the hail core and tapers toward the edge")
+	clouds.apply_rain({"enabled": false, "intensity": 100.0, "clock": 0.7})
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.global_position = first.global_position + Vector3.UP * 85.0
+	camera.look_at(first.global_position, Vector3.FORWARD)
+	first.get_node("Volume").show()
+	var cloud_image := await image()
+	var core := Vector2i(camera.unproject_position(first.to_global(natural_size * Vector3(0.145, -0.12, 0.145))))
+	var corner := Vector2i(camera.unproject_position(first.to_global(natural_size * Vector3(0.39, -0.12, 0.39))))
+	check(cloud_image.get_pixelv(core).get_luminance() > 0.03 and cloud_image.get_pixelv(corner).get_luminance() < 0.01,
+		"natural cloud covers the launch core but does not fill its bounding-box corners")
+	first.get_node("Volume").hide()
+	natural.erase("rain_canopy")
+	natural.erase("natural_canopy")
+	clouds.update_cloud(0)
+	clouds.apply_rain({"enabled": true, "intensity": 100.0, "clock": 0.7})
 	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	camera.global_transform = saved_camera
 	clouds.move_cloud(0, Vector3(200, 15, 20))

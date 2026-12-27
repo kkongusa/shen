@@ -749,7 +749,8 @@ static func _snapshot(conductor: Node, items: Array) -> Dictionary:
 		var data: Dictionary = conductor.manager.configurations[index]
 		result.clouds[data.id] = {"node": cloud, "position": data.position.duplicate(), "rotation": data.rotation.duplicate(), "size": data.size.duplicate(),
 			"map": musician.launch_map.duplicate(), "origin": musician.launch_origin, "basis": musician.launch_basis, "fit": musician.fit_centered,
-			"figurine": data.figurine.duplicate(true), "target": musician.target_id, "rain_canopy": data.get("rain_canopy", false)}
+			"figurine": data.figurine.duplicate(true), "target": musician.target_id, "rain_canopy": data.get("rain_canopy", false),
+			"natural_canopy": data.get("natural_canopy", false)}
 	return result
 
 
@@ -780,10 +781,11 @@ static func _restore(scene: Node, snapshot: Dictionary, restore_clouds: bool = t
 		var saved: Dictionary = snapshot.clouds[id]
 		for key in ["position", "rotation", "size"]:
 			clouds.configurations[index][key] = saved[key].duplicate()
-		if saved.rain_canopy:
-			clouds.configurations[index].rain_canopy = true
-		else:
-			clouds.configurations[index].erase("rain_canopy")
+		for key in ["rain_canopy", "natural_canopy"]:
+			if saved[key]:
+				clouds.configurations[index][key] = true
+			else:
+				clouds.configurations[index].erase(key)
 		var musician: Node = clouds.emitters[index]
 		if musician.target_id == saved.target:
 			musician.launch_map = saved.map.duplicate()

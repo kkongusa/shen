@@ -61,6 +61,8 @@ var conductor_pause: Button
 var conductor_stop: Button
 var conductor_rise: Button
 var conductor_lower: Button
+var canopy_profile: OptionButton
+var canopy_height: SpinBox
 var conductor_camera_view: OptionButton
 var conductor_camera_apply: Button
 var conductor_camera_restore: Button
@@ -311,6 +313,22 @@ func _build_conductor_tab() -> void:
 	layout.add_child(emergence)
 	conductor_rise = _button(emergence, "Rise ensemble", func(): _move_ensemble(true))
 	conductor_lower = _button(emergence, "Lower ensemble", func(): _move_ensemble(false))
+	var canopy_tools := _row(layout, "Rain Canopy")
+	canopy_profile = OptionButton.new()
+	canopy_profile.add_item("Compact")
+	canopy_profile.add_item("Natural cloud")
+	canopy_tools.add_child(canopy_profile)
+	var height_label := Label.new()
+	height_label.text = "Height offset (m)"
+	canopy_tools.add_child(height_label)
+	canopy_height = SpinBox.new()
+	canopy_height.min_value = -clouds.CloudConductor.MAX_CANOPY_HEIGHT_OFFSET
+	canopy_height.max_value = clouds.CloudConductor.MAX_CANOPY_HEIGHT_OFFSET
+	canopy_height.step = 0.5
+	canopy_height.tooltip_text = "Raise or lower all assigned canopies relative to their auto-fit height, without moving instruments. The hail release plane stays at least 1 m above the highest key or water."
+	canopy_tools.add_child(canopy_height)
+	canopy_profile.item_selected.connect(func(_index): _edit_canopy_appearance())
+	canopy_height.value_changed.connect(func(_value): _edit_canopy_appearance())
 	var camera_tools := _row(layout, "Quick camera view")
 	conductor_camera_view = OptionButton.new()
 	for label in Stage.QUICK_VIEW_LABELS:
@@ -375,6 +393,12 @@ func _play_conductor() -> void:
 	if error.is_empty():
 		app._stop_music()
 	_report_conductor(error)
+
+
+func _edit_canopy_appearance() -> void:
+	var current := conductor()
+	if current != null:
+		_report_conductor(current.set_canopy_appearance(canopy_profile.selected == 1, canopy_height.value))
 
 
 func _parse_route_list(text: String, maximum: int, melodic: bool = false) -> Dictionary:
@@ -448,7 +472,7 @@ func _refresh_conductor_routes() -> void:
 					break
 			if not found:
 				descriptions.append({"id": route.cloud_id, "instrument": target, "label": "Unavailable route: " + route.cloud_id, "kit": false})
-	var signature := JSON.stringify([selected, descriptions, current.settings_snapshot() if current != null else {}, current.active if current != null else false])
+	var signature := JSON.stringify([selected, descriptions, [current.enabled, current.routes, current.active] if current != null else []])
 	if signature == conductor_signature:
 		return
 	conductor_signature = signature
@@ -561,6 +585,14 @@ func _process(_delta: float) -> void:
 	var current := conductor()
 	if current != null and current.active and not current.members.is_empty():
 		conductor_status.text = current.selected_path.get_file() + "\n" + current.status + "\n" + current.members[0].progress_text()
+	if dialog.visible and tabs.get_current_tab_control().name == "Conductor":
+		_update_canopy_lock(current)
+
+
+func _update_canopy_lock(current: Node) -> void:
+	var locked: bool = current == null or not current.canopy_appearance_guard().is_empty()
+	canopy_profile.disabled = locked
+	canopy_height.editable = not locked
 
 
 func _button(parent: Node, title: String, action: Callable) -> Button:
@@ -794,6 +826,9 @@ func update_controls() -> void:
 		motion_locked = Stage.members(app, current, true).has("error")
 	conductor_rise.disabled = motion_locked
 	conductor_lower.disabled = motion_locked
+	_update_canopy_lock(current)
+	canopy_profile.select(1 if current != null and current.natural_canopy else 0)
+	canopy_height.set_value_no_signal(current.canopy_height_offset if current != null else 0.0)
 	var camera_locked := not _ensemble_camera_guard().is_empty()
 	var view_locked: bool = camera_locked or current == null or Stage.members(app, current, true).has("error")
 	conductor_camera_view.disabled = view_locked

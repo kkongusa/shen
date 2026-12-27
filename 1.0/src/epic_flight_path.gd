@@ -138,7 +138,7 @@ func build_epic(scene: Node, settings: Dictionary, clearance: float, ignore_obst
 		var cloud_box: AABB = volume.global_transform * volume.mesh.get_aabb()
 		if canopy.groups.has(cloud_index):
 			var group: Dictionary = canopy.groups[cloud_index]
-			cloud_box = AABB(group.position - group.size * 0.5, group.size)
+			cloud_box = group.flight_bounds
 		obstacles.append(cloud_box.grow(clearance))
 		var label := "Cloud %d" % (cloud_index + 1)
 		obstacle_labels.append(label)

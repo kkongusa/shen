@@ -293,6 +293,8 @@ func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: Str
 	check(conductor.load_file(midi_path).is_empty() and conductor.set_loop(true).is_empty(), "configure the existing looping score")
 	var clouds = scene.get_node("Clouds")
 	var shared := "--canopy" in OS.get_cmdline_user_args()
+	if shared:
+		check(conductor.set_canopy_appearance(true, 4.0).is_empty(), "set natural canopy and altitude before capture")
 	var melody: Node = clouds.emitters[1]
 	var mallet: Node3D = melody.instrument
 	var original_map: Dictionary = melody.launch_map.duplicate()
@@ -402,6 +404,8 @@ func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: Str
 	if shared:
 		check(take.data.settings.clouds[0].conductor.routes.size() == 2 and take.data.settings.clouds[1].size[0] > 80.0,
 			"take retains shared routes and the fitted canopy footprint")
+		check(take.data.settings.clouds[1].natural_canopy and take.data.settings.clouds[0].conductor.canopy_height_offset == 4.0,
+			"deterministic export receives the natural profile and height offset")
 	else:
 		var saved_map: Dictionary = take.data.settings.clouds[1].midi.launch_map
 		check(saved_map.size() == playing_points.size() and playing_points.keys().all(func(note):

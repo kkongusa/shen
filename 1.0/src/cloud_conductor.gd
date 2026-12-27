@@ -8,6 +8,7 @@ const MidiFile = preload("res://midi_file.gd")
 const Stage = preload("res://ensemble_stage.gd")
 const DEFAULTS := {"enabled": false, "file": "", "loop": false, "routes": [], "staging": Stage.DEFAULTS}
 const MAX_TIMING_OFFSET_MS := 1000
+const MAX_CANOPY_HEIGHT_OFFSET := 80.0
 
 var cloud: Node3D
 var manager: Node
@@ -26,12 +27,19 @@ var canopy_lanes: Array[Node] = []
 var member_routes: Array = []
 var status := "Choose a MIDI file and select musician clouds."
 var staging_settings: Dictionary = Stage.DEFAULTS.duplicate(true)
+var natural_canopy := false
+var canopy_height_offset := 0.0
 var arrangement_undo := {}
 
 
 static func validate_settings(data: Variant) -> String:
 	if not data is Dictionary or not data.get("enabled") is bool or not data.get("loop") is bool:
 		return "Invalid cloud conductor settings."
+	var height: Variant = data.get("canopy_height_offset", 0.0)
+	if not data.get("natural_canopy", false) is bool:
+		return "Invalid conductor Rain Canopy profile."
+	if not (height is int or height is float) or not is_finite(float(height)) or absf(float(height)) > MAX_CANOPY_HEIGHT_OFFSET:
+		return "Invalid conductor Rain Canopy height offset."
 	if data.has("staging"):
 		var error := Stage.validate(data.staging)
 		if not error.is_empty():
@@ -74,7 +82,8 @@ static func validate_settings(data: Variant) -> String:
 
 
 func settings_snapshot() -> Dictionary:
-	return {"enabled": enabled, "file": selected_path, "loop": looping, "routes": routes.duplicate(true), "staging": staging_settings.duplicate(true)}
+	return {"enabled": enabled, "file": selected_path, "loop": looping, "routes": routes.duplicate(true), "staging": staging_settings.duplicate(true),
+		"natural_canopy": natural_canopy, "canopy_height_offset": canopy_height_offset}
 
 
 func apply_settings(data: Dictionary) -> String:
@@ -84,6 +93,8 @@ func apply_settings(data: Dictionary) -> String:
 	enabled = data.enabled
 	looping = data.loop
 	routes = _normalized_routes(data.routes)
+	natural_canopy = data.get("natural_canopy", false)
+	canopy_height_offset = float(data.get("canopy_height_offset", 0.0))
 	staging_settings = data.get("staging", Stage.DEFAULTS).duplicate(true)
 	staging_settings.merge(Stage.DEFAULTS, false)
 	arrangement_undo.clear()
@@ -100,6 +111,38 @@ func set_staging(value: Dictionary) -> String:
 	if not error.is_empty():
 		return error
 	staging_settings = value.duplicate(true)
+	_save()
+	return ""
+
+
+func has_canopy_routes() -> bool:
+	return routes.any(func(route): return not route.get("instrument_id", "").is_empty())
+
+
+func canopy_appearance_guard() -> String:
+	var scene := manager.get_parent()
+	var error := Stage.guard(scene, self)
+	if not error.is_empty():
+		return error
+	if scene.preview_paused or scene.get_node("Hail").replaying:
+		return "Resume preview and stop replay before editing the Rain Canopy."
+	if not has_canopy_routes():
+		return "Assign Rain Canopy instruments first."
+	return ""
+
+
+func set_canopy_appearance(natural: bool, height_offset: float) -> String:
+	var error := canopy_appearance_guard()
+	if not error.is_empty():
+		return error
+	if not is_finite(height_offset) or absf(height_offset) > MAX_CANOPY_HEIGHT_OFFSET:
+		return "Invalid conductor Rain Canopy height offset."
+	var plan := _canopy_plan({}, natural, height_offset)
+	if plan.has("error"):
+		return plan.error
+	natural_canopy = natural
+	canopy_height_offset = height_offset
+	fit_canopies(plan)
 	_save()
 	return ""
 
@@ -192,6 +235,10 @@ func route_instrument(route: Dictionary) -> Node3D:
 
 
 func canopy_plan(playing_poses: Dictionary = {}) -> Dictionary:
+	return _canopy_plan(playing_poses, natural_canopy, canopy_height_offset)
+
+
+func _canopy_plan(playing_poses: Dictionary, natural: bool, height_offset: float) -> Dictionary:
 	var groups := {}
 	for route in routes:
 		var id: String = route.get("instrument_id", "")
@@ -227,9 +274,18 @@ func canopy_plan(playing_poses: Dictionary = {}) -> Dictionary:
 				index + 1, width, depth, manager.MAX_FOOTPRINT_SIZE]}
 		var center := bounds.get_center()
 		var water: Node3D = manager.get_parent().ocean.get_node("Water")
-		center.y = maxf(bounds.end.y, water.global_position.y) + maxf(1.0, manager.emitters[index].drop_height) + thickness * 0.12
+		var core_size := Vector3(width, thickness, depth)
+		var render_size: Vector3 = manager.canopy_render_size(core_size, natural)
+		var base_clearance := render_size.y * 0.25 if natural else 0.0
+		var drop_height: float = maxf(1.0, manager.emitters[index].drop_height + base_clearance + height_offset)
+		center.y = maxf(bounds.end.y, water.global_position.y) + drop_height + render_size.y * 0.12
 		group.position = center
-		group.size = Vector3(width, thickness, depth)
+		group.size = render_size
+		group.core_size = core_size
+		group.natural = natural
+		# Keep the camera out of the hail core without treating the whole rain skirt as a solid box.
+		var core_center := center - Vector3.UP * (render_size.y - core_size.y) * 0.12
+		group.flight_bounds = AABB(core_center - core_size * 0.5, core_size)
 	return {"groups": groups}
 
 
@@ -271,13 +327,18 @@ func fit_canopies(plan: Dictionary) -> void:
 	for index in plan.groups:
 		var group: Dictionary = plan.groups[index]
 		var position: Vector3 = manager.to_local(group.position)
-		var size: Vector3 = group.size
+		var size: Vector3 = group.core_size
 		var data: Dictionary = manager.configurations[index]
 		var location := [position.x, position.y, position.z]
 		var dimensions := [size.x, size.y, size.z]
-		if data.position == location and data.size == dimensions and data.rotation == [0.0, 0.0, 0.0] and data.get("rain_canopy", false):
+		if data.position == location and data.size == dimensions and data.rotation == [0.0, 0.0, 0.0] \
+				and data.get("rain_canopy", false) and data.get("natural_canopy", false) == group.natural:
 			continue
 		data.rain_canopy = true
+		if group.natural:
+			data.natural_canopy = true
+		else:
+			data.erase("natural_canopy")
 		data.position = location
 		data.size = dimensions
 		data.rotation = [0.0, 0.0, 0.0]

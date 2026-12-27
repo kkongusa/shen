@@ -1,10 +1,13 @@
 shader_type spatial;
 render_mode unshaded, cull_front, depth_draw_never, depth_test_disabled, shadows_disabled, fog_disabled;
 
+#include "res://canopy_shape.gdshaderinc"
+
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
 uniform vec3 cloud_size = vec3(22.0, 12.0, 16.0);
 uniform float density = 0.6;
 uniform bool rain_canopy = false;
+uniform bool natural_canopy = false;
 uniform float seed = 0.0;
 uniform vec3 light_color : source_color = vec3(1.0, 0.87, 0.68);
 uniform float light_energy = 2.0;
@@ -47,11 +50,14 @@ float cloud_density(vec3 local) {
 	body = max(body, puff(p, vec3(0.22, 0.17, 0.04), vec3(0.53, 0.67, 0.55)));
 	body = max(body, puff(p, vec3(0.51, -0.13, -0.13), vec3(0.38, 0.43, 0.44)));
 	body = max(body, puff(p, vec3(-0.10, -0.16, -0.43), vec3(0.48, 0.43, 0.40)));
+	if (natural_canopy) {
+		body = max(body, puff(p, canopy_core_center, canopy_core_radius));
+	}
 	float detail = noise(p * 4.0 + offset) * 0.55
 		+ noise(p * 9.0 - offset) * 0.30
 		+ noise(p * 19.0 + offset) * 0.15;
 	float cloud = smoothstep(0.0, 0.12, body - (1.0 - detail) * 0.23);
-	if (rain_canopy) {
+	if (rain_canopy && !natural_canopy) {
 		// Keep the launch footprint filled, including instruments near its corners.
 		float edge = max(abs(p.x), abs(p.z));
 		float ceiling = 0.61 + detail * 0.25;

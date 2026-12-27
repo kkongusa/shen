@@ -1134,12 +1134,23 @@ counts toward the shared hail budget. Do not also select the ordinary
 The conductor owns these assignments. The canopy refits after idle placement
 edits and before **Play ensemble** or ensemble flight. It moves and resizes to
 cover the assigned playing surfaces; every note starts directly above its key
-or pad with no sideways velocity. The visible canopy fills the fitted footprint,
-including its corners. Terrain and nearby objects don't limit fitting, but the
-footprint cannot exceed 360 m on either side. Timing is recalculated for each
-drop. During playback the footprint and launch maps stay fixed, so lowering an instrument
-lets its hail fall into the water. Stop playback to refit after moving the
-instruments. Rain Canopy assignments are saved in scene settings and takes.
+or pad with no sideways velocity. In the conductor's **Rain Canopy** controls,
+**Compact** (the default) fills the fitted footprint, including its corners.
+**Natural cloud** adds taller, rounded lobes and a wider skirt around the
+hail-producing core. With cloud rain enabled in the gear menu, the skirt
+produces only visual rain, which fades out toward the cloud's edges.
+Ensemble flights avoid the hail core but may pass through the outer cloud.
+
+Use **Height offset (m)** to raise or lower the conductor's assigned canopies
+relative to their automatic height without moving the instruments. Change the
+profile or height between performances. The canopy will not release hail less
+than 1 m above its highest playing surface or the water, and playback rejects
+settings that would require more than six seconds of hail flight. Terrain
+and nearby objects don't limit fitting, but the fitted core cannot exceed
+360 m on either side. During playback the footprint and launch maps stay fixed,
+so lowering an instrument lets its hail fall into the water. Stop playback to
+refit after moving the instruments. Assignments, profile and height are saved
+in scene settings and takes.
 
 ##### Arranging an ensemble and choosing static camera views
 

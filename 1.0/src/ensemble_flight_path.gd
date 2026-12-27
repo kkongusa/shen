@@ -134,7 +134,7 @@ func build(scene: Node, settings: Dictionary, clearance: float) -> String:
 		var index_in_manager: int = clouds.objects.find(cloud)
 		if canopy.groups.has(index_in_manager):
 			var group: Dictionary = canopy.groups[index_in_manager]
-			box = AABB(group.position - group.size * 0.5, group.size)
+			box = group.flight_bounds
 		obstacles.append(box.grow(clearance))
 		if cloud == conductor.cloud:
 			cluster = cluster.merge(box)

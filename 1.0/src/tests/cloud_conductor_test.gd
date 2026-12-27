@@ -363,10 +363,45 @@ func _check_canopy(scene: Node, controller: Node, index: int, mallet: Node3D, ki
 			var local := volume.to_local(point)
 			return absf(local.x) <= 0.425 * size.x and absf(local.z) <= 0.425 * size.z),
 		"piano launch columns are inside the canopy's filled visual footprint")
+	var controls = scene.cloud_controls
+	controls._select(clouds.objects.find(controller.cloud))
+	var instrument_position := piano.global_position
+	var compact_position: Vector3 = clouds.objects[index].global_position
+	var compact_size: Vector3 = volume.mesh.size
+	controls.canopy_profile.select(1)
+	controls.canopy_profile.item_selected.emit(1)
+	var natural_position: Vector3 = clouds.objects[index].global_position
+	check(controller.natural_canopy and natural_position.y > compact_position.y and volume.mesh.size.y > compact_size.y
+		and volume.mesh.size.x > compact_size.x and volume.mesh.size.z > compact_size.z, "Conductor tab grows a natural canopy around the fitted core")
+	controls.canopy_height.value = 12.0
+	check(clouds.objects[index].global_position.is_equal_approx(natural_position + Vector3.UP * 12.0)
+		and piano.global_position == instrument_position, "height edit lifts the canopy without moving instruments")
+	controls.canopy_height.value = -5.0
+	check(clouds.objects[index].global_position.is_equal_approx(natural_position - Vector3.UP * 5.0), "height edit lowers the canopy")
+	controls.canopy_profile.select(0)
+	controls.canopy_profile.item_selected.emit(0)
+	check(not controller.natural_canopy and volume.mesh.size.is_equal_approx(compact_size), "switching back restores the compact shape")
+	controls.canopy_profile.select(1)
+	controls.canopy_profile.item_selected.emit(1)
+	var saved: Dictionary = scene.SettingsFile.new()._snapshot(scene)
+	check(scene.SettingsFile.new()._validate(saved, scene).is_empty() and saved.clouds[index].natural_canopy
+		and saved.clouds[controls.selected].conductor.canopy_height_offset == -5.0, "scene saves the profile and signed height")
+	clouds.apply_rain({"enabled": true, "intensity": 100.0, "clock": 0.0})
 	error = controller.play()
 	check(error.is_empty(), "start multicast canopy: " + error)
 	if not error.is_empty():
 		return
+	check(not controller.set_canopy_appearance(false, 0.0).is_empty(), "geometry cannot change in the middle of playback")
+	var natural_size: Vector3 = volume.mesh.size
+	for score in controller.members:
+		for drop in score.trajectory_plan.paths.values():
+			var local: Vector3 = volume.to_local(drop.position) / natural_size * 2.0
+			check(Vector2(drop.position.x, drop.position.z) == Vector2(drop.target.x, drop.target.z)
+				and drop.velocity == Vector3.ZERO and maxf(absf(local.x), absf(local.z)) <= 0.29 and is_equal_approx(local.y, -0.24),
+				"all natural-canopy hail drops vertically from the dense lobe, not the rain skirt")
+	var rain: MultiMeshInstance3D = clouds.objects[index].get_node("Rain")
+	check(rain.material_override.get_shader_parameter("cloud_size") == natural_size
+		and rain.material_override.get_shader_parameter("natural_canopy") == true, "natural rain samples the expanded visual cloud")
 	var mallet_score: Node = controller.members[0]
 	var piano_score: Node = controller.members[2]
 	deadline = Time.get_ticks_msec() + 20000
