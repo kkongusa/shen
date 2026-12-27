@@ -1626,7 +1626,7 @@ Controls:
   Like other panel edits, apply the configuration to use the new value.
 - **Cloud MIDI on arrival** optionally links one existing cloud's MIDI transport.
   First configure that cloud and its MIDI/reference instrument under **Clouds...**,
-  then select the cloud here. **Start cloud MIDI within (m)** is the distance from
+  then select the cloud here. **Arrival cue distance (m)** is the distance from
   the swarm's member centroid to the **word center**, not the distance to the
   cloud object. The default is **20 m** (range 1–1000 m). Apply the configuration
   before starting. During the outbound launch, the first entry into this radius
@@ -1634,6 +1634,16 @@ Controls:
   immediately. **Already airborne** triggers immediately regardless of distance.
   If the actual moving centroid never enters the radius by the end of launch,
   the cue reports that it was missed; increase the distance if necessary.
+- **Ensemble cue on arrival** is an alternative to **Cloud MIDI on arrival**.
+  Choose an enabled conductor and select **Raise**, **Lower**, or
+  **Raise then play**, then **Apply configuration**. The cue uses the conductor's
+  existing instrument assignments and emergence settings. **Raise then play**
+  starts the score only after all instruments reach their playing positions;
+  it plays without moving them if they are already there. An interrupted rise
+  reports the instrument and does not start MIDI. A cue already sent to the
+  conductor continues independently of the swarm. For a take, calibrate ordinary
+  musician clouds at the intended playing height before submerging. Use faithful
+  take replay to preserve the captured swarm and ensemble choreography together.
 
 The cue starts the cloud's existing MIDI/hail transport, not direct MIDI audio.
 A configured conductor cloud can be selected to start its whole ensemble.
@@ -1655,8 +1665,8 @@ For show integration, the swarm emits `launch_proximity_reached` once per
 started show when it reaches the configured distance (immediately for an
 airborne start), and `launch_proximity_missed` if launch ends outside it.
 These events can be observed without linking a cloud; the scene coordinates
-the optional cloud MIDI action separately. Preview scrubbing and take replay do
-not emit these events. The distance remains the **Start cloud MIDI within (m)**
+the optional arrival action separately. Preview scrubbing and take replay do
+not emit these events. The distance remains the **Arrival cue distance (m)**
 setting, including when no cloud is selected.
 
 The swarm and each cloud's MIDI emitter expose an initial shared show-action
@@ -1666,8 +1676,10 @@ request was accepted, not that playback or movement has finished; unknown or
 failed actions report an error. Results are emitted synchronously, so connect
 before requesting an action. The swarm supports `start`, `resume`, `pause`,
 `disperse` and `return`; the cloud MIDI emitter currently supports `play`.
-The swarm MIDI cue coordinator connects the proximity signal directly to the
-selected emitter's `play` show action, and updates the binding if clouds change.
+The arrival coordinator connects the proximity signal to either the selected
+emitter's `play` action or the conductor's `raise`, `lower`, or `raise_then_play`
+action. The conductor separately emits `show_action_finished` when the requested
+movement (and MIDI start, if requested) finishes or fails.
 This is a starting point for show composition, not yet a full show DSL.
 
 Launches and returns follow a shared curved, leader-style route. Members leave

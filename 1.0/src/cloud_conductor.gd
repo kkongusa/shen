@@ -3,6 +3,8 @@ extends Node
 signal status_changed
 signal playback_started
 signal playback_ended(completed: bool, message: String)
+signal show_action_result(action: String, request_id: String, error: String)
+signal show_action_finished(action: String, request_id: String, error: String)
 
 const MidiFile = preload("res://midi_file.gd")
 const Stage = preload("res://ensemble_stage.gd")
@@ -30,6 +32,7 @@ var staging_settings: Dictionary = Stage.DEFAULTS.duplicate(true)
 var natural_canopy := false
 var canopy_height_offset := 0.0
 var arrangement_undo := {}
+var ensemble_cue_pending := false
 
 
 static func validate_settings(data: Variant) -> String:
@@ -157,6 +160,41 @@ func _save() -> void:
 func _status(message: String) -> void:
 	status = message
 	status_changed.emit()
+
+
+func request_show_action(action: String, request_id: String = "") -> void:
+	var error := ""
+	if action not in ["raise", "lower", "raise_then_play"]:
+		error = "Unknown ensemble show action: " + action
+	elif ensemble_cue_pending:
+		error = "This conductor already has an ensemble cue in progress."
+	elif action == "raise_then_play" and (active or path.is_empty()):
+		error = "Stop conductor playback and choose a valid MIDI score before using Raise then play."
+	else:
+		var settings := settings_snapshot()
+		ensemble_cue_pending = true
+		error = Stage.move_ensemble(manager.get_parent(), self, action != "lower", _finish_show_action.bind(action, request_id, settings))
+		if not error.is_empty():
+			ensemble_cue_pending = false
+	show_action_result.emit(action, request_id, error)
+
+
+func _finish_show_action(error: String, action: String, request_id: String, settings: Dictionary) -> void:
+	ensemble_cue_pending = false
+	if error.is_empty() and action == "raise_then_play":
+		if settings_snapshot() != settings:
+			error = "The conductor settings changed during the rise; MIDI was not started."
+		else:
+			var selected := Stage.members(manager.get_parent(), self, true)
+			error = selected.get("error", "")
+			if error.is_empty():
+				for item in selected.items:
+					if not item.instrument.emergence.is_at_surface_target():
+						error = "%s did not reach its playing position; MIDI was not started." % item.instrument.instrument_label
+						break
+			if error.is_empty():
+				error = play()
+	show_action_finished.emit(action, request_id, error)
 
 
 func set_enabled(value: bool) -> String:

@@ -387,7 +387,7 @@ static func undo(scene: Node, conductor: Node) -> String:
 	return error
 
 
-static func move_ensemble(scene: Node, conductor: Node, rising: bool) -> String:
+static func move_ensemble(scene: Node, conductor: Node, rising: bool, on_finished: Callable = Callable()) -> String:
 	var error := guard(scene, conductor, true)
 	if not error.is_empty():
 		return error
@@ -403,9 +403,12 @@ static func move_ensemble(scene: Node, conductor: Node, rising: bool) -> String:
 		if not (emergence.is_at_surface_target() if rising else emergence.is_at_submerged_target()):
 			moving.append(item)
 	if moving.is_empty():
+		if on_finished.is_valid():
+			on_finished.call_deferred("")
+			return ""
 		return "All assigned instruments are already at their %s targets." % ("surface" if rising else "submerged")
 	var snapshot := _snapshot(conductor, selected.items)
-	var failed := {"value": false}
+	var motion := {"remaining": moving.size(), "error": ""}
 	var preserved := {"value": false}
 	var preserve_clouds: bool = scene.take_capture.active or selected.items.any(func(member):
 		return member.musicians.any(func(musician): return musician.active or is_instance_valid(musician.conductor_owner)))
@@ -415,31 +418,34 @@ static func move_ensemble(scene: Node, conductor: Node, rising: bool) -> String:
 		var callback := func(_action: String, completed: bool, message: String):
 			if not is_instance_valid(conductor) or not is_instance_valid(scene):
 				return
+			var problem := ""
 			if not completed:
-				failed.value = true
-				conductor._status("Ensemble motion interrupted: " + message)
-				scene.status.text = conductor.status
-				return
-			if rising:
+				problem = "Ensemble motion interrupted: %s: %s" % [assigned.instrument.instrument_label, message]
+			elif rising:
 				for musician in assigned.musicians:
 					if not is_instance_valid(musician) or not conductor.manager.emitters.has(musician) or musician.instrument != assigned.instrument:
-						failed.value = true
-						conductor._status("Ensemble raised, but a musician's reference changed; refit its cloud.")
-						scene.status.text = conductor.status
-						return
+						problem = "%s's musician cloud reference changed; refit its cloud." % assigned.instrument.instrument_label
+						break
 					if preserve_clouds or musician.active or is_instance_valid(musician.conductor_owner) or scene.take_capture.active:
 						preserved.value = true
 						continue
 					var fit_error: String = musician.fit_above_instrument()
 					if not fit_error.is_empty():
-						failed.value = true
-						conductor._status("Ensemble cloud refit failed: " + fit_error)
-						scene.status.text = conductor.status
-						return
-			if not failed.value and moving.all(func(member): return is_instance_valid(member.instrument) and not member.instrument.emergence.is_active()):
+						problem = "%s's cloud refit failed: %s" % [assigned.instrument.instrument_label, fit_error]
+						break
+			motion.remaining -= 1
+			if not problem.is_empty() and motion.error.is_empty():
+				motion.error = problem
+				conductor._status(problem)
+				scene.status.text = conductor.status
+				if on_finished.is_valid():
+					on_finished.call_deferred(problem)
+			elif motion.remaining == 0 and motion.error.is_empty():
 				var result := "raised; playing/captured clouds kept unchanged" if preserved.value else "raised and musician clouds recalibrated"
 				conductor._status("Ensemble %s." % (result if rising else "lowered below water"))
 				scene.status.text = conductor.status
+				if on_finished.is_valid():
+					on_finished.call_deferred("")
 		item.instrument.emergence.finished.connect(callback, CONNECT_ONE_SHOT)
 		callbacks.append({"node": item.instrument.emergence, "callback": callback})
 	conductor._status("%s %d assigned instruments..." % ["Raising" if rising else "Lowering", moving.size()])

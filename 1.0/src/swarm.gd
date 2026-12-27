@@ -18,7 +18,9 @@ const DEFAULTS := {
 	"hold": 5.0, "wander": 5.0, "return": 5.0, "loops": 1, "start": "home",
 	"mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "motion_version": 2, "blink_version": 2,
 	"midi_cloud_id": "", "midi_trigger_distance": 20.0,
+	"ensemble_conductor_id": "", "ensemble_action": "raise_then_play",
 }
+const ENSEMBLE_ACTIONS := {"raise_then_play": "Raise then play", "raise": "Raise", "lower": "Lower"}
 const RANGES := {
 	"count": [32.0, 1000.0], "width": [2.0, 500.0], "height": [2.0, 200.0],
 	"home_spread": [0.1, 50.0], "size": [0.05, 3.0], "brightness": [0.0, 12.0],
@@ -30,6 +32,7 @@ const RANGES := {
 }
 const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor"]
 const APPEARANCE := ["profile", "color", "color2", "brightness", "size", "blink_rate", "blink_version"]
+const ARRIVAL_SETTINGS := ["midi_cloud_id", "midi_trigger_distance", "ensemble_conductor_id", "ensemble_action"]
 const FLIGHT_SPREAD := 0.22
 const STAGGER := 0.08
 const CLOUD_SPEED_SHARE := 0.1
@@ -82,9 +85,14 @@ static func validate(data: Variant) -> String:
 		var value: Variant = data.get(key, DEFAULTS[key] if key in ["blink_rate", "midi_trigger_distance"] else null)
 		if not _number(value, RANGES[key][0], RANGES[key][1]):
 			return "Invalid swarm " + key
-	var cloud_id: Variant = data.get("midi_cloud_id", "")
-	if not cloud_id is String or cloud_id.length() > 64 or "\n" in cloud_id or "\r" in cloud_id:
-		return "Invalid swarm MIDI cloud identity."
+	for key in ["midi_cloud_id", "ensemble_conductor_id"]:
+		var id: Variant = data.get(key, "")
+		if not id is String or id.length() > 64 or "\n" in id or "\r" in id:
+			return "Invalid swarm arrival target: " + key
+	if data.get("ensemble_action", DEFAULTS.ensemble_action) not in ENSEMBLE_ACTIONS:
+		return "Invalid swarm ensemble arrival action."
+	if not data.get("midi_cloud_id", "").is_empty() and not data.get("ensemble_conductor_id", "").is_empty():
+		return "Choose either Cloud MIDI or an ensemble cue on arrival, not both."
 	for key in ["count", "seed", "loops"]:
 		if float(data[key]) != floorf(float(data[key])):
 			return "Swarm %s must be an integer." % key
@@ -171,8 +179,8 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 	state.motion_version = int(data.get("motion_version", 1 if replay else 2))
 	state.blink_version = int(data.get("blink_version", 1 if replay else 2))
 	state.blink_rate = data.get("blink_rate", DEFAULTS.blink_rate)
-	state.midi_cloud_id = data.get("midi_cloud_id", "")
-	state.midi_trigger_distance = data.get("midi_trigger_distance", DEFAULTS.midi_trigger_distance)
+	for key in ARRIVAL_SETTINGS:
+		state[key] = data.get(key, DEFAULTS[key])
 	proximity_armed = false
 	proximity_pending_completion = false
 	replaying = replay
@@ -187,7 +195,7 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 func _configuration() -> Dictionary:
 	var result := {}
 	for key in DEFAULTS:
-		if key not in TRANSPORT and key not in APPEARANCE and key not in ["midi_cloud_id", "midi_trigger_distance"]:
+		if key not in TRANSPORT and key not in APPEARANCE and key not in ARRIVAL_SETTINGS:
 			result[key] = state[key]
 	return result
 

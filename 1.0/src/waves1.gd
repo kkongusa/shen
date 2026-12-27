@@ -154,7 +154,7 @@ func _ready() -> void:
 	_update_recording_controls()
 	$Clouds.playback_changed.connect(xylophone_controls.update_controls)
 	swarm_midi_cue = SwarmMidiCue.new()
-	swarm_midi_cue.initialize(swarm, $Clouds, _on_swarm_midi_action_result, _on_swarm_midi_cloud_missing, _on_swarm_launch_proximity_missed)
+	swarm_midi_cue.initialize(swarm, $Clouds, _on_swarm_midi_action_result, _on_swarm_midi_cloud_missing, _on_swarm_launch_proximity_missed, _on_swarm_ensemble_finished)
 	music.finished.connect(_stop)
 	mode_selector.add_item("MIDI notes + matching WAV", Mode.MIDI)
 	mode_selector.add_item("Audio reactive (WAV only)", Mode.AUDIO)
@@ -168,14 +168,17 @@ func _ready() -> void:
 		general_settings.initialize()
 
 func _swarm_midi_message(text: String) -> void:
-	status.text = "Swarm MIDI: " + text
+	status.text = ("Swarm MIDI: " if swarm.state.ensemble_conductor_id.is_empty() else "Swarm ensemble: ") + text
 	swarm_midi_cue_status.emit(text)
 
 func _on_swarm_midi_action_result(action: String, request_id: String, error: String, cloud_id: String) -> void:
-	if action != "play" or request_id != SwarmMidiCue.REQUEST_ID:
+	if request_id != SwarmMidiCue.REQUEST_ID:
 		return
 	if not error.is_empty():
 		_swarm_midi_message(error)
+		return
+	if action != "play":
+		_swarm_midi_message("Ensemble cue accepted: " + swarm.ENSEMBLE_ACTIONS[action] + ".")
 		return
 	_stop_music()
 	var index: int = $Clouds.find_cloud_index(cloud_id)
@@ -185,10 +188,23 @@ func _on_swarm_midi_action_result(action: String, request_id: String, error: Str
 		_swarm_midi_message("MIDI started, but the selected cloud no longer exists.")
 
 func _on_swarm_midi_cloud_missing() -> void:
-	_swarm_midi_message("The selected cloud no longer exists. Choose another cloud and apply the configuration.")
+	var label := "cloud" if swarm.state.ensemble_conductor_id.is_empty() else "conductor"
+	_swarm_midi_message("The selected %s no longer exists. Choose another and apply the configuration." % label)
 
 func _on_swarm_launch_proximity_missed() -> void:
-	_swarm_midi_message("The swarm did not reach the MIDI start distance during its launch.")
+	_swarm_midi_message("The swarm did not reach the %s distance during its launch." % (
+		"MIDI start" if swarm.state.ensemble_conductor_id.is_empty() else "ensemble cue"))
+
+func _on_swarm_ensemble_finished(action: String, request_id: String, error: String, cloud_id: String) -> void:
+	if request_id != SwarmMidiCue.REQUEST_ID:
+		return
+	if not error.is_empty():
+		_swarm_midi_message(error)
+	elif action == "raise_then_play":
+		_stop_music()
+		_swarm_midi_message("Ensemble surfaced; started MIDI for conductor cloud %d." % ($Clouds.find_cloud_index(cloud_id) + 1))
+	else:
+		_swarm_midi_message("Ensemble %s." % ("raised" if action == "raise" else "lowered"))
 
 func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed):

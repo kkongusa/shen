@@ -49,7 +49,7 @@ func _run() -> void:
 		"midi_cloud_id": id, "midi_trigger_distance": 20.0,
 	}).is_empty(), "configure a cloud-linked swarm with a 20 m trigger")
 	panel.pressed.emit()
-	check(panel._selected_cloud() == id and is_equal_approx(panel.fields.midi_trigger_distance.value, 20.0), "native panel selects the linked cloud and threshold")
+	check(panel._selected_cloud(panel.midi_cloud) == id and is_equal_approx(panel.fields.midi_trigger_distance.value, 20.0), "native panel selects the linked cloud and threshold")
 	panel.fields.midi_trigger_distance.value = 15.0
 	panel.actions.apply.pressed.emit()
 	check(swarm.state.midi_cloud_id == id and is_equal_approx(swarm.state.midi_trigger_distance, 15.0), "native Apply saves the chosen cloud and staged threshold")
@@ -180,7 +180,7 @@ func _run() -> void:
 	advance_to(swarm, 0.0)
 	check(not swarm.proximity_armed and scene.status.text.contains("no longer exists") and panel.message.text.contains("no longer exists") and swarm.state.running, "missing cloud reports an error without stopping the swarm")
 	panel.pressed.emit()
-	check(panel._selected_cloud() == "missing-cloud" and panel.midi_cloud.text.contains("Missing cloud"), "native panel preserves and identifies missing saved links")
+	check(panel._selected_cloud(panel.midi_cloud) == "missing-cloud" and panel.midi_cloud.text.contains("Missing cloud"), "native panel preserves and identifies missing saved links")
 	panel.dialog.hide()
 	check(swarm.configure({"midi_cloud_id": id}).is_empty(), "restore the existing cloud association")
 	scene.music.stream = load("res://demo.wav")
@@ -228,6 +228,7 @@ func _run() -> void:
 	check(score.active and cue_distance <= 20.5, "normal live launch starts the selected MIDI at the configured actual distance (%.2f m)" % cue_distance)
 	score.stop()
 	swarm.set_process(false)
+	await _check_ensemble_cue(scene, index, prefix)
 	check(swarm.configure({"start": "airborne"}).is_empty(), "select an airborne start for the take")
 	check(swarm.configure({"midi_cloud_id": id}).is_empty(), "prepare the linked airborne take")
 	swarm.set_process(true)
@@ -268,3 +269,98 @@ func _run() -> void:
 		print("TEST OUTPUT ", prefix)
 	print("Swarm cloud MIDI association, distance cue, persistence and take replay: ", "PASS" if failures == 0 else "FAIL")
 	quit(0 if failures == 0 else 1)
+
+
+func _check_ensemble_cue(scene: Node, musician_index: int, prefix: String) -> void:
+	var clouds = scene.get_node("Clouds")
+	var swarm: Node = scene.swarm
+	var panel = scene.swarm_controls
+	var instrument: Node3D = scene.xylophone
+	var index: int = clouds.create_cloud()
+	var conductor: Node = clouds.conductors[index]
+	var id: String = clouds.configurations[index].id
+	var musician_id: String = clouds.configurations[musician_index].id
+	check(conductor.set_enabled(true).is_empty() and conductor.load_file(ProjectSettings.globalize_path("res://demo.mid")).is_empty()
+		and conductor.set_route(musician_id, [], [], true, 0, instrument.instrument_id).is_empty(), "configure a conductor for the ensemble cue")
+	check(not swarm.configure({"ensemble_conductor_id": id}).is_empty(), "reject simultaneous MIDI-only and ensemble cues")
+	panel._load()
+	panel.ensemble_conductor.select(1)
+	panel.ensemble_conductor.item_selected.emit(1)
+	panel.start_mode.select(1)
+	panel._action("apply")
+	check(swarm.state.ensemble_conductor_id == id and swarm.state.midi_cloud_id.is_empty()
+		and swarm.settings_snapshot().ensemble_action == "raise_then_play", "panel applies the conductor cue and clears the MIDI-only link")
+	instrument.emergence.duration = 0.5
+	check(instrument.emergence.prepare_submerged().is_empty(), "submerge the ensemble for the arrival cue")
+	check(swarm.command("start").is_empty(), "arm Raise then play")
+	advance_to(swarm, 0.0)
+	check(instrument.emergence.is_active() and not conductor.active, "arrival starts the rise, not MIDI")
+	instrument.emergence.cancel("Interrupted for test.")
+	await process_frame
+	check(not conductor.active and scene.status.text.contains(instrument.instrument_label)
+		and scene.status.text.contains("Interrupted for test"), "an interrupted rise reports the instrument and never starts MIDI")
+	check(instrument.emergence.prepare_submerged().is_empty(), "reset the ensemble below water")
+	var path := prefix + "-ensemble.json"
+	check(scene.take_capture.start(path, scene).is_empty(), "start a faithful ensemble take")
+	check(swarm.command("start").is_empty(), "arm the cue during capture")
+	advance_to(swarm, 0.0)
+	check(not conductor.active, "the score waits for emergence during capture")
+	var deadline := Time.get_ticks_msec() + 10000
+	while (not conductor.active or scene.get_node("Hail").bodies.is_empty()) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(conductor.active and instrument.emergence.is_at_surface_target(), "the surfaced instrument starts the score")
+	await create_timer(2.0).timeout
+	scene.take_capture.stop()
+	conductor.stop()
+	var take = preload("res://take_file.gd").new()
+	var error: String = take.load_take(path, scene)
+	check(error.is_empty(), "load the faithful ensemble take: " + error)
+	if error.is_empty():
+		check(take.data.settings.swarm.ensemble_conductor_id == id and not take.data.impact_events.is_empty()
+			and take.data.get("score_emergence", []).size() > 0, "the take captures the conductor target, emergence and physical impacts")
+		var replay = load("res://waves1.tscn").instantiate()
+		replay.use_preferences = false
+		root.add_child(replay)
+		await process_frame
+		check(scene.SettingsFile.new()._apply(replay, take.data.settings, {}, {}).is_empty()
+			and take.apply_at(0.0, replay).is_empty() and take.apply_at(float(take.data.duration), replay).is_empty()
+			and not replay.get_node("Clouds").any_active(), "faithful seeking does not re-trigger the ensemble cue")
+		replay.queue_free()
+		await process_frame
+		if "--render-ensemble" in OS.get_cmdline_user_args():
+			var output := prefix + "-ensemble.mp4"
+			var exporter: Node = scene.offline_export
+			var messages: Array[String] = []
+			var report := func(message: String): messages.append(message)
+			exporter.status_changed.connect(report)
+			error = exporter.start(path, output, 320, 180, 30, scene)
+			check(error.is_empty(), "start faithful MP4 export: " + error)
+			while exporter.active:
+				await process_frame
+			check(FileAccess.file_exists(output) and FileAccess.get_file_as_bytes(output).size() > 1024,
+				"faithful MP4 includes the captured opening: " + (messages.back() if not messages.is_empty() else ""))
+			exporter.status_changed.disconnect(report)
+			if FileAccess.file_exists(output):
+				DirAccess.remove_absolute(output)
+		DirAccess.remove_absolute(take.audio_path)
+		DirAccess.remove_absolute(path)
+	check(swarm.configure({"ensemble_action": "lower"}).is_empty() and swarm.command("start").is_empty(), "arm Lower on arrival")
+	advance_to(swarm, 0.0)
+	deadline = Time.get_ticks_msec() + 5000
+	while instrument.emergence.is_active() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(instrument.emergence.is_at_submerged_target() and not conductor.active, "Lower submerges the instruments without starting MIDI")
+	check(swarm.configure({"ensemble_action": "raise"}).is_empty() and swarm.command("start").is_empty(), "arm Raise on arrival")
+	advance_to(swarm, 0.0)
+	deadline = Time.get_ticks_msec() + 5000
+	while instrument.emergence.is_active() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(instrument.emergence.is_at_surface_target() and not conductor.active, "Raise surfaces the instruments without starting MIDI")
+	await process_frame
+	check(swarm.configure({"ensemble_action": "raise_then_play"}).is_empty() and swarm.command("start").is_empty(), "arm Raise then play when already surfaced")
+	advance_to(swarm, 0.0)
+	await process_frame
+	check(conductor.active and not instrument.emergence.is_active(), "an already surfaced ensemble starts MIDI without moving")
+	conductor.stop()
+	clouds.delete_cloud(index)
+	check(swarm.configure({"midi_cloud_id": musician_id, "ensemble_conductor_id": ""}).is_empty(), "restore the MIDI-only cue")

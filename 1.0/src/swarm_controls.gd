@@ -10,7 +10,7 @@ const LABELS := {
 	"launch": "Minimum launch time (s)", "formation": "Minimum formation/disperse (s)",
 	"hold": "Word hold time (s)", "wander": "Wandering interval (s)",
 	"return": "Minimum return time (s)", "loops": "Sequence repeats (0 = forever)", "seed": "Variation seed",
-	"midi_trigger_distance": "Start cloud MIDI within (m)",
+	"midi_trigger_distance": "Arrival cue distance (m)",
 }
 
 @onready var app = get_node("../../../../..")
@@ -23,6 +23,8 @@ var actions: Dictionary = {}
 var profile: OptionButton
 var start_mode: OptionButton
 var midi_cloud: OptionButton
+var ensemble_conductor: OptionButton
+var ensemble_action: OptionButton
 var words: TextEdit
 var progress: HSlider
 var message: Label
@@ -81,6 +83,21 @@ func _ready() -> void:
 	midi_cloud = OptionButton.new()
 	midi_cloud.custom_minimum_size.x = 280
 	_row(layout, "Cloud MIDI on arrival").add_child(midi_cloud)
+	ensemble_conductor = OptionButton.new()
+	ensemble_conductor.custom_minimum_size.x = 280
+	_row(layout, "Ensemble cue on arrival").add_child(ensemble_conductor)
+	ensemble_action = OptionButton.new()
+	for label in Swarm.ENSEMBLE_ACTIONS.values():
+		ensemble_action.add_item(label)
+	_row(layout, "Ensemble action").add_child(ensemble_action)
+	midi_cloud.item_selected.connect(func(index):
+		if index > 0:
+			ensemble_conductor.select(0)
+	)
+	ensemble_conductor.item_selected.connect(func(index):
+		if index > 0:
+			midi_cloud.select(0)
+	)
 	words = TextEdit.new()
 	words.custom_minimum_size = Vector2(550, 95)
 	layout.add_child(words)
@@ -127,35 +144,40 @@ func _ready() -> void:
 	pressed.connect(func(): _load(); MenuWindow.open(dialog))
 	app.get_node("Clouds").changed.connect(func():
 		if dialog.visible:
-			_cloud_choices(_selected_cloud())
+			_cloud_choices(midi_cloud, _selected_cloud(midi_cloud))
+			_cloud_choices(ensemble_conductor, _selected_cloud(ensemble_conductor), true)
 	)
 	app.swarm_midi_cue_status.connect(func(text): message.text = text)
 
 
-func _selected_cloud() -> String:
-	return str(midi_cloud.get_selected_metadata()) if midi_cloud.selected >= 0 else ""
+func _selected_cloud(picker: OptionButton) -> String:
+	return str(picker.get_selected_metadata()) if picker.selected >= 0 else ""
 
 
-func _cloud_choices(selected: String) -> void:
-	midi_cloud.clear()
-	midi_cloud.add_item("None (independent playback)")
-	midi_cloud.set_item_metadata(0, "")
+func _cloud_choices(picker: OptionButton, selected: String, conductors_only: bool = false) -> void:
+	picker.clear()
+	picker.add_item("None")
+	picker.set_item_metadata(0, "")
 	var clouds = app.get_node("Clouds")
 	var found := selected.is_empty()
 	for index in clouds.configurations.size():
+		var conductor: Node = clouds.conductors[index]
+		if conductors_only and not conductor.enabled:
+			continue
 		var id: String = clouds.configurations[index].id
-		var path: String = clouds.emitters[index].selected_path
-		midi_cloud.add_item("Cloud %d — %s" % [index + 1, path.get_file() if not path.is_empty() else "no MIDI selected"])
-		var item := midi_cloud.item_count - 1
-		midi_cloud.set_item_metadata(item, id)
+		var path: String = conductor.selected_path if conductors_only else clouds.emitters[index].selected_path
+		var label := "Conductor" if conductors_only else "Cloud"
+		picker.add_item("%s %d - %s" % [label, index + 1, path.get_file() if not path.is_empty() else "no MIDI selected"])
+		var item := picker.item_count - 1
+		picker.set_item_metadata(item, id)
 		if id == selected:
-			midi_cloud.select(item)
+			picker.select(item)
 			found = true
 	if not found:
-		midi_cloud.add_item("Missing cloud: " + selected)
-		var item := midi_cloud.item_count - 1
-		midi_cloud.set_item_metadata(item, selected)
-		midi_cloud.select(item)
+		picker.add_item(("Unavailable conductor: " if conductors_only else "Missing cloud: ") + selected)
+		var item := picker.item_count - 1
+		picker.set_item_metadata(item, selected)
+		picker.select(item)
 
 
 func _row(parent: Node, title: String) -> HBoxContainer:
@@ -180,7 +202,9 @@ func _load() -> void:
 			vectors[key][axis].value = swarm.state[key][axis]
 	profile.select(Swarm.Profiles.PROFILES.keys().find(swarm.state.profile))
 	start_mode.select(0 if swarm.state.start == "home" else 1)
-	_cloud_choices(swarm.state.midi_cloud_id)
+	_cloud_choices(midi_cloud, swarm.state.midi_cloud_id)
+	_cloud_choices(ensemble_conductor, swarm.state.ensemble_conductor_id, true)
+	ensemble_action.select(Swarm.ENSEMBLE_ACTIONS.keys().find(swarm.state.ensemble_action))
 	words.text = "\n".join(swarm.state.words)
 	for index in 2:
 		var values: Array = swarm.state["color" if index == 0 else "color2"]
@@ -208,6 +232,8 @@ func _refresh() -> void:
 	profile.disabled = locked
 	start_mode.disabled = locked
 	midi_cloud.disabled = locked
+	ensemble_conductor.disabled = locked
+	ensemble_action.disabled = locked or ensemble_conductor.selected <= 0
 	words.editable = not locked
 	progress.editable = not locked
 	var phase: Dictionary = swarm.phase_at(swarm.state.elapsed)
@@ -241,7 +267,9 @@ func _action(action: String) -> void:
 		data.words = phrases
 		data.profile = Swarm.Profiles.PROFILES.keys()[profile.selected]
 		data.start = "home" if start_mode.selected == 0 else "airborne"
-		data.midi_cloud_id = _selected_cloud()
+		data.midi_cloud_id = _selected_cloud(midi_cloud)
+		data.ensemble_conductor_id = _selected_cloud(ensemble_conductor)
+		data.ensemble_action = Swarm.ENSEMBLE_ACTIONS.keys()[ensemble_action.selected]
 		for index in 2:
 			var tint := colors[index].color
 			data["color" if index == 0 else "color2"] = [tint.r, tint.g, tint.b]
