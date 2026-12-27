@@ -1119,6 +1119,161 @@ Individual musician loop and custom-silence settings do not apply while
 conducted; their calibration, trajectory mode and velocity settings still do.
 Standalone **MIDI - hail** controls remain available on non-conductor clouds.
 
+##### Arranging an ensemble and choosing static camera views
+
+In an enabled conductor's tab, select **Arrange ensemble / camera views...**.
+Only its assigned instruments and musician clouds are moved; instruments shared
+by multiple assigned clouds are arranged once. No MIDI file is required.
+
+1. Choose **Shallow arc** (default) or **Two rows**. The current conductor
+   position anchors the layout; **Ensemble heading** determines its direction.
+   Piano/mallet instruments occupy the sides and percussion takes central arc
+   slots or the rear row.
+2. Adjust the minimum edge clearances: **Instrument edge gap** defaults to 6 m,
+   **Row edge gap** to 10 m, and **Conductor clearance** to 12 m. Conservative
+   **Spacing bounds** defaults to **Instrument-only**, excluding fitted clouds
+   and figurines. **Cloud-safe** includes their larger envelopes. Both use
+   conservative enclosing horizontal circles, so elongated/off-center instruments
+   can still have larger visible gaps. Instrument gaps accept **0 m** upwards in
+   **0.1 m** increments; instrument-only spacing allows decorative clouds to overlap.
+   The arc tightens/widens as needed so conductor clearance does not mask
+   instrument-gap edits. In two rows, instrument gap applies within each row;
+   use row gap to separate rows. Controls with no applicable neighbors are
+   disabled, and row gap is disabled for the arc.
+   Pitch/roll and scale are retained. **Ensemble heights** can preserve current
+   elevations or place the ensemble at water level with surfaced/submerged
+   instruments. Surface placement uses each instrument's existing playing
+   clearance; submerged placement puts its complete bounds below water using its
+   submerged margin. Musician clouds stay fitted to the eventual surfaced pose,
+   ready for **Rise**; the conductor cloud sits just above mean water.
+   Water-level modes disable additive extra elevation. Terrain or unrelated
+   geometry conflicts require moving the conductor to clear water, not silently
+   lifting instruments away from their water-level targets.
+3. Click **Preview arrangement...**. A visible status appears while measurements
+   and clearance checks run. Review the proposed positions, then click
+   **Apply arrangement**. If ground or unrelated objects conflict, Apply is
+   disabled and an explicit **Extra elevation** recommendation is offered.
+   **Apply recommendation** only prepares another preview; approve that revised
+   arrangement separately. Extra elevation adds to the current heights of the
+   conductor and instruments; it is not an absolute target altitude. A successful
+   Apply consumes this elevation and resets it to **0 m**, so repeating the
+   arrangement with unchanged settings does not keep raising the ensemble.
+   A safe preview temporarily moves the actual scene without creating Undo or
+   consuming extra elevation. **Preview surfaced/submerged** and
+   **Above-/Below-water view** let you inspect both poses and camera angles.
+   Toggle **Instrument/conductor bounds** (cyan/pink) and **Cloud envelopes /
+   spacing circles** (amber/green) to diagnose apparent gaps. Wires remain visible
+   through water; actual underwater visibility uses your ocean clarity settings.
+   Drag the compact review window aside if it obscures the ensemble.
+   **Cancel** or closing the review restores original geometry, emergence states,
+   launch maps and camera/input state; selected arrangement preferences remain
+   saved. Every subsequent preview starts from that
+   original baseline, preventing cumulative elevation drift. **Apply** keeps the
+   approved geometry and selected preview camera. Typed numeric edits are committed
+   before previewing/applying; changing settings requires a new preview.
+   The review keeps **X/Y/Z** world-coordinate fields, a configurable **Nudge
+   step (m)** and **X - / X + / Z - / Z +** controls visible. **Heading / rotation
+   (deg)** turns the layout around the conductor and makes the conductor face the
+   ensemble; **Turn -15 / Turn +15** provide quick adjustments. Confirm numeric
+   edits with Enter or **Update markers** to commit the focused field.
+   The conductor **Y** field is editable in every height mode and changes only
+   the conductor, not the instruments or musician clouds.
+   **Conductor-only height / Y - / Y +** nudges it relative to the instruments,
+   using **Nudge step (m)**. Water-level modes provide the base conductor height;
+   manual Y movement is added on top and retained when switching base modes.
+   Ground/obstruction checks still apply, including when lowering the conductor
+   under water. For whole-group movement, use
+   **Ensemble height offset (m)** or **Y - / Y +** directly in the review.
+   Positive offsets raise and negative offsets lower the conductor, instruments
+   and fitted musician clouds together; buttons use **Nudge step (m)**.
+   This is available in every height mode, including obstructed previews.
+   The offset is relative to the selected base heights (current, surfaced or
+   submerged), plus any Extra elevation. It does not change instrument emergence
+   clearances/margins: subsequent Rise/Lower commands still use their configured
+   water-level targets. Seabed, water/terrain and unrelated-object checks remain
+   active; unsafe lowering shows markers and disables Apply. In current-height
+   mode, water is also a floor; use a water-level base mode for underwater placement.
+   Apply keeps the resulting poses and consumes the preview-only offset; a new
+   water-level arrangement recomputes its base heights. Cancel/Undo restore the
+   original geometry. **Reset placement** removes movement and height offsets and restores the
+   opening heading; it does not reset water-mode or other arrangement settings.
+   Rechecking always starts from the original scene, so repeated moves/turns do
+   not accumulate lift. Water-mode changes and recommendations retain the current
+   movement, heading and inspection camera. Invalid movement keeps the last
+   usable preview and shows an error. Selected arrangement preferences remain saved, but Cancel restores
+   the original instrument/cloud poses, calibration and camera; Apply keeps the
+   final preview and Undo restores the pre-review geometry.
+
+   When obstructed, the review still opens. The real conductor moves to the
+   proposed anchor, but real instruments and musician clouds remain unchanged.
+   Numbered **red bounds** mark the blocked proposed placement and any intersecting
+   unrelated objects. **Orange ground crosses** and vertical lines mark sampled
+   water/seabed/terrain conflicts. The numbered summary identifies the affected
+   instrument, cloud or figurine and additional vertical clearance needed.
+   **Obstructions / ground markers** toggles the overlay; it is visible through
+   water.    The **Views and markers** tab offers above/below-water views, marker toggles
+   and **Inspect view** presets including top, side and isometric angles.
+   Moving/turning keeps the camera and review window fixed; **Frame layout**
+   explicitly refits the current view, including below-water views. The
+   **Details** tab lists numbered conflicts; a fixed status footer reports
+   placement errors and whether the new layout is clear.
+   Inspection works even when Apply is disabled. Cancel removes all markers and restores the
+   previous camera. Water-level terrain conflicts still require adjusting placement,
+   instrument clearance or size; visualization does not bypass safety checks.
+4. Apply refits each musician cloud above its instrument and recalibrates strike
+   positions. MIDI files, routing/timing offsets and figurine offsets/rotations
+   remain unchanged. **Undo last arrangement** restores the last operation's
+   instrument/cloud poses, cloud dimensions and launch maps, not subsequent
+   unrelated MIDI or figurine edits. Undo is session-local and unavailable after
+   importing a scene, removing/replacing a participating object, or changing a
+   musician's launch-map reference.
+
+Arrangement settings are saved with the conductor. Loading settings, starting
+MIDI, or manually tweaking an instrument never automatically reruns arrangement.
+Stop playback and wait for airborne hail before arranging; capture, flight and
+offline export also block it. Arrange before **Capture take**. Ground checks use
+sampled terrain and conservative object bounds; decorative foliage/effects are
+not guaranteed collision-free. A failed application restores the previous
+geometry/calibration rather than leaving a partially arranged ensemble.
+Temporary live previews block playback, emergence, capture, flight, export and
+scene settings save/import until applied or cancelled.
+
+The conductor tab also has **Rise ensemble** and **Lower ensemble** buttons,
+independent of arrangement. One click starts the existing emergence animation on
+every unique assigned instrument, using its own duration, playing clearance and
+submerged margin; instruments already at the requested target are skipped. No
+MIDI file is required. Every instrument is checked before any starts. Horizontal
+positions and the conductor cloud remain unchanged; musician clouds remain above
+water and are refitted/recalibrated after rising. Status reports motion and
+completion. Stop playback and wait for hail/motion; capture, flight, rendering and
+temporary previews block starting these group commands.
+
+For placement, the conductor tab provides **Quick camera view**: **Front**,
+**Top**, **Left side**, **Right side**, and **Isometric**. Choosing a view moves
+the camera immediately; **View** reapplies the selected preset after you move the
+ensemble. **Restore original view** returns to the camera pose, projection/framing
+settings and mouse mode saved before the first preset selection. Switching presets
+does not overwrite that original; restoring starts a new selection cycle.
+The arrangement dialog's static views share the same restore point. The restore
+point survives closing the dialog or selecting another cloud, but is session-local
+and cleared when scene settings are replaced. No MIDI or arrangement Apply is needed.
+Views are ensemble-relative and retain the current perspective projection;
+Isometric uses an equal-axis viewing angle. Side views are raised if necessary
+to clear water, terrain or objects. Presets/restoration stop an active auto-flight
+but do not resume it. Offline rendering, paused capture and temporary arrangement
+previews block these controls.
+
+The same dialog offers **Audience / front-wide**, **Front-left/right
+three-quarter**, **Over conductor's shoulder**, **Elevated overview**, and
+**Selected instrument close-up**. Select an assigned instrument for the close-up,
+then **Place camera at selected view**. Framing uses the current camera FOV,
+viewport aspect, configurable margin and clearance, including cloud figurines.
+If necessary, a shoulder view moves back/up to frame the ensemble safely.
+Insufficient camera far clipping distance is reported rather than producing an
+invisible shot. Camera placement stops an active auto-flight (including its owned
+MIDI playback), but does not start MIDI or move instruments. These are static
+views, separate from **Ensemble cinematic** flight.
+
 ##### Playing a single cloud
 
 The **Choose MIDI...** button inside **Clouds... > MIDI - hail** opens a filesystem picker

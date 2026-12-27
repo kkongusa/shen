@@ -37,6 +37,8 @@ var score_time := 0.0
 
 
 func start(path: String, scene: Node) -> String:
+	if scene.ensemble_preview_active:
+		return "Apply or cancel the temporary ensemble preview before capture."
 	if active:
 		return "A take is already being captured."
 	if scene.preview_paused:

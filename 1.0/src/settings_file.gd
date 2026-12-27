@@ -26,6 +26,8 @@ const CASCADE_RANGES := {
 }
 
 func export_settings(app: Node, path: String) -> String:
+	if app.ensemble_preview_active:
+		return "Apply or cancel the temporary ensemble preview before saving settings."
 	var data := _snapshot(app)
 	var error := _validate(data, app)
 	if not error.is_empty():
@@ -42,6 +44,8 @@ func export_settings(app: Node, path: String) -> String:
 	return ""
 
 func import_settings(app: Node, path: String) -> String:
+	if app.ensemble_preview_active:
+		return "Apply or cancel the temporary ensemble preview before importing settings."
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return "Cannot open file: " + error_string(FileAccess.get_open_error())

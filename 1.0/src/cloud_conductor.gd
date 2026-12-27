@@ -5,7 +5,8 @@ signal playback_started
 signal playback_ended(completed: bool, message: String)
 
 const MidiFile = preload("res://midi_file.gd")
-const DEFAULTS := {"enabled": false, "file": "", "loop": false, "routes": []}
+const Stage = preload("res://ensemble_stage.gd")
+const DEFAULTS := {"enabled": false, "file": "", "loop": false, "routes": [], "staging": Stage.DEFAULTS}
 const MAX_TIMING_OFFSET_MS := 1000
 
 var cloud: Node3D
@@ -22,11 +23,17 @@ var active := false
 var paused := false
 var members: Array[Node] = []
 var status := "Choose a MIDI file and select musician clouds."
+var staging_settings: Dictionary = Stage.DEFAULTS.duplicate(true)
+var arrangement_undo := {}
 
 
 static func validate_settings(data: Variant) -> String:
 	if not data is Dictionary or not data.get("enabled") is bool or not data.get("loop") is bool:
 		return "Invalid cloud conductor settings."
+	if data.has("staging"):
+		var error := Stage.validate(data.staging)
+		if not error.is_empty():
+			return error
 	var file: Variant = data.get("file")
 	if not file is String or "\n" in file or "\r" in file or (not file.is_empty() and (not file.is_absolute_path() or file.begins_with("res://") or file.begins_with("user://") or file.get_extension().to_lower() not in ["mid", "midi"])):
 		return "Use an absolute .mid or .midi path for the conductor."
@@ -58,7 +65,7 @@ static func validate_settings(data: Variant) -> String:
 
 
 func settings_snapshot() -> Dictionary:
-	return {"enabled": enabled, "file": selected_path, "loop": looping, "routes": routes.duplicate(true)}
+	return {"enabled": enabled, "file": selected_path, "loop": looping, "routes": routes.duplicate(true), "staging": staging_settings.duplicate(true)}
 
 
 func apply_settings(data: Dictionary) -> String:
@@ -68,9 +75,23 @@ func apply_settings(data: Dictionary) -> String:
 	enabled = data.enabled
 	looping = data.loop
 	routes = _normalized_routes(data.routes)
+	staging_settings = data.get("staging", Stage.DEFAULTS).duplicate(true)
+	staging_settings.merge(Stage.DEFAULTS, false)
+	arrangement_undo.clear()
 	selected_path = data.file
 	if not selected_path.is_empty():
 		return _read_file(selected_path)
+	return ""
+
+
+func set_staging(value: Dictionary) -> String:
+	var error := Stage.validate(value)
+	if error.is_empty():
+		error = Stage.guard(manager.get_parent(), self)
+	if not error.is_empty():
+		return error
+	staging_settings = value.duplicate(true)
+	_save()
 	return ""
 
 
@@ -181,6 +202,8 @@ func _read_file(filename: String) -> String:
 
 
 func play() -> String:
+	if manager.get_parent().ensemble_preview_active:
+		return "Apply or cancel the temporary ensemble preview before playback."
 	if not enabled:
 		return "Enable this cloud's conductor role first."
 	if active:

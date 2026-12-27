@@ -17,6 +17,8 @@ var watchdog_error := ""
 
 
 func start(take_path: String, output: String, width: int, height: int, fps: int, scene: Node, debug_enabled: bool = false, score_mode: bool = false) -> String:
+	if scene.ensemble_preview_active:
+		return "Apply or cancel the temporary ensemble preview before export."
 	if active:
 		return "An offline export is already running."
 	if not output.to_lower().ends_with(".mp4"):

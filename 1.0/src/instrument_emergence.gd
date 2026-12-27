@@ -64,6 +64,8 @@ func is_at_submerged_target() -> bool:
 
 
 func _guard() -> String:
+	if app.ensemble_preview_active:
+		return "Apply or cancel the temporary ensemble preview before ocean emergence."
 	for key in ["duration", "clearance", "submerged_margin", "droplet_amount"]:
 		var value: float = get(key)
 		if not is_finite(value) or value < RANGES[key][0] or value > RANGES[key][1]:

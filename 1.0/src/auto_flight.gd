@@ -31,6 +31,8 @@ func _ready() -> void:
 
 
 func start(preset: String, seconds: float, speed: float, clearance: float, smooth_dome: bool = false) -> String:
+	if get_parent().ensemble_preview_active:
+		return "Apply or cancel the temporary ensemble preview before flight."
 	if active:
 		return "Stop the current flight first."
 	if not island.is_visible_in_tree():
@@ -56,6 +58,8 @@ func start(preset: String, seconds: float, speed: float, clearance: float, smoot
 
 
 func start_ensemble(candidate) -> String:
+	if get_parent().ensemble_preview_active:
+		return "Apply or cancel the temporary ensemble preview before flight."
 	if active or get_parent().preview_paused:
 		return "Stop the current flight and resume the preview first."
 	if not candidate.recommendation.is_empty():

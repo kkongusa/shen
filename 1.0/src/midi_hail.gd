@@ -292,26 +292,26 @@ func place_above_target(minimum_surface_y: float = -INF) -> String:
 	return calibrate()
 
 
-func fit_above_instrument() -> String:
+func instrument_fit_plan(allow_resting: bool = false) -> Dictionary:
 	if active:
-		return "Stop this cloud before fitting it."
+		return {"error": "Stop this cloud before fitting it."}
 	if not is_instance_valid(instrument) or not manager.get_node("../Instruments").objects.has(instrument) or not instrument.enabled:
-		return "Choose an enabled instrument as the reference."
-	if instrument.emergence != null and not instrument.emergence.is_playable():
-		return "Finish raising the instrument before fitting the cloud."
+		return {"error": "Choose an enabled instrument as the reference."}
+	if instrument.emergence != null and (instrument.emergence.is_active() or (not allow_resting and not instrument.emergence.is_playable())):
+		return {"error": "Finish raising the instrument before fitting the cloud."}
 	var orientation := instrument.global_basis.orthonormalized()
 	var origin: Vector3 = instrument.hail_placement(0.0)
 	var reference := Transform3D(orientation, origin)
 	var geometry: Dictionary = instrument.cloud_fit_profile(reference)
 	if geometry.has("error"):
-		return geometry.error
+		return geometry
 	var bounds: AABB = geometry.bounds
 	var width := bounds.size.x * FIT_FOOTPRINT_SCALE
 	var depth := bounds.size.z * FIT_FOOTPRINT_SCALE
 	if width < 2.0 or depth < 2.0:
-		return "The fitted instrument footprint is smaller than the minimum cloud size."
+		return {"error": "The fitted instrument footprint is smaller than the minimum cloud size."}
 	if width > manager.MAX_FOOTPRINT_SIZE or depth > manager.MAX_FOOTPRINT_SIZE:
-		return "The fitted instrument exceeds the maximum cloud footprint."
+		return {"error": "The fitted instrument exceeds the maximum cloud footprint."}
 	var center := bounds.get_center()
 	origin += orientation * Vector3(center.x, 0.0, center.z)
 	var current_height: float = cloud.get_node("Volume").mesh.size.y
@@ -326,14 +326,22 @@ func fit_above_instrument() -> String:
 	if required_height > current_height:
 		required_height = ceilf(required_height * 2.0) / 2.0
 	if required_height > manager.MAX_HEIGHT:
-		return "The instrument's playing surfaces exceed the maximum cloud height."
+		return {"error": "The instrument's playing surfaces exceed the maximum cloud height."}
+	var minimum_surface: float = (reference * bounds).end.y - lowest_world_offset
+	origin.y = maxf(origin.y, minimum_surface + HailSystem.RADIUS)
+	var location := origin + Vector3.UP * drop_height + orientation.y * required_height * 0.12
+	return {"size": Vector3(width, required_height, depth), "transform": Transform3D(orientation, location), "minimum_surface": minimum_surface}
+
+
+func fit_above_instrument() -> String:
+	var plan := instrument_fit_plan()
+	if plan.has("error"):
+		return plan.error
 	var index: int = manager.objects.find(cloud)
 	fit_centered = true
-	manager.configurations[index].size[0] = width
-	manager.configurations[index].size[1] = required_height
-	manager.configurations[index].size[2] = depth
+	manager.configurations[index].size = [plan.size.x, plan.size.y, plan.size.z]
 	manager.update_cloud(index)
-	return place_above_target((reference * bounds).end.y - lowest_world_offset)
+	return place_above_target(plan.minimum_surface)
 
 
 func _status(message: String) -> void:
@@ -418,6 +426,8 @@ func play_conducted(events: Array[Dictionary], score_duration: float, looping: b
 
 
 func _play(events: Array[Dictionary], score_duration: float, looping: bool, custom: bool, owner: Node) -> String:
+	if manager.get_parent().ensemble_preview_active:
+		return "Apply or cancel the temporary ensemble preview before playback."
 	if active:
 		return "The MIDI score is already playing."
 	if is_instance_valid(conductor_owner):

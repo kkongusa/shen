@@ -78,6 +78,7 @@ var xylophone: Node3D:
 @onready var record_status: Label = $Controls/Panel/Layout/RecordingStatus
 
 var notes: Array = []
+var ensemble_preview_active := false
 var baselines: Array = []
 var midi_path := ""
 var audio_path := ""
@@ -246,6 +247,9 @@ func _export_settings(path: String) -> void:
 	status.text = "Settings export failed: " + error if not error.is_empty() else "Settings exported: " + path.get_file()
 
 func _start_recording(path: String) -> void:
+	if ensemble_preview_active:
+		_recording_status_changed("Apply or cancel the temporary ensemble preview before recording.")
+		return
 	if preview_paused:
 		_recording_status_changed("Resume the preview before recording.")
 		return
@@ -458,6 +462,9 @@ func _set_mode(selected: int) -> void:
 	_show_files()
 
 func _play() -> void:
+	if ensemble_preview_active:
+		status.text = "Apply or cancel the temporary ensemble preview before playback."
+		return
 	if preview_paused:
 		status.text = "Resume before playing music."
 		return
