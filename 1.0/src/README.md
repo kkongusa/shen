@@ -1119,6 +1119,23 @@ Individual musician loop and custom-silence settings do not apply while
 conducted; their calibration, trajectory mode and velocity settings still do.
 Standalone **MIDI - hail** controls remain available on non-conductor clouds.
 
+Set **Ensemble volume (dB)** for the whole score and **Instrument volume trims
+(dB)** for individual assigned instruments. The gains add: for example, set the
+drum kit to **+6 dB** to bring up a distant kit without raising the piano.
+**0 dB** leaves the level unchanged. The mix preserves MIDI velocity and
+distance attenuation; it does not affect standalone hail, water impacts, or
+ambient audio. Adjust the mix while rehearsing to hear the difference on both
+ringing and upcoming notes. The mix is saved with scenes and takes and is locked
+during capture, recording, replay, and export.
+
+Click **Auto level** to replace the trims with a distance-based balance for the
+current camera position. It leaves the master alone, retains spatial panning,
+and skips muted or out-of-range instruments. This is a starting point, not a
+loudness measurement: fine-tune the trims by ear, and rerun it if you move the
+camera and want to rebalance.
+Click **Reset trims** to return all instrument trims to **0 dB** without
+changing the ensemble volume. This also works during playback.
+
 ##### Rain Canopy: one cloud for several instruments
 
 Enable and position your instruments, then create a musician cloud and a

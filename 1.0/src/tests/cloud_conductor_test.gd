@@ -127,6 +127,8 @@ func _run() -> void:
 	check(controller.route_for(melody_id).channels == [0, 1] and ui.conductor_status.text.contains("1 to 16"), "an empty filter cannot silently select all channels")
 
 	var settings = preload("res://settings_file.gd").new()
+	ui.conductor_master_gain.value = -3.0
+	ui.conductor_gain_inputs[kit.instrument_id].value = 6.0
 	var snapshot: Dictionary = settings._snapshot(scene)
 	check(settings._validate(snapshot, scene).is_empty(), "conductor settings validate")
 	var performance = preload("res://performance_take.gd").new()
@@ -141,10 +143,13 @@ func _run() -> void:
 	bad.clouds[controller_index].conductor.routes[0].offset_ms = 0.5
 	check(not settings._validate(bad, scene).is_empty(), "fractional saved offsets are rejected")
 	var old_conductor: Dictionary = snapshot.clouds[controller_index].conductor.duplicate(true)
+	old_conductor.erase("master_gain_db")
+	old_conductor.erase("instrument_gains_db")
 	for route in old_conductor.routes:
 		route.erase("offset_ms")
 	var legacy_controller = preload("res://cloud_conductor.gd").new()
 	check(legacy_controller.apply_settings(old_conductor).is_empty() and legacy_controller.route_for(melody_id).offset_ms == 0, "older conductor routes default to zero offset")
+	check(legacy_controller.impact_gain_db(kit.instrument_id) == 0.0, "older scenes default to unity gain")
 	legacy_controller.free()
 	var legacy := snapshot.duplicate(true)
 	for cloud in legacy.clouds:
@@ -160,6 +165,8 @@ func _run() -> void:
 	ui._select(controller_index)
 	check(controller.enabled and not controller.active and controller.routes.size() == 2, "restored conductor remains stopped")
 	check(controller.route_for(melody_id).offset_ms == -50 and ui.conductor_rows[melody_id].offset.text == "-50", "saved timing offset round-trips into the UI")
+	check(ui.conductor_master_gain.value == -3.0 and ui.conductor_gain_inputs[kit.instrument_id].value == 6.0
+		and ui.conductor_gain_inputs[mallet.instrument_id].value == 0.0, "saved mix round-trips into the UI")
 	check(controller.set_route(melody_id, [0, 1], [2], true).is_empty() and controller.play().contains("no playable"), "a track filter that matches no notes is reported")
 	check(controller.set_route(melody_id, [0], [1], true).is_empty() and controller.play().is_empty() and melody.performance_notes.size() == 1 and melody.performance_notes[0].note == 72, "track filtering isolates one of two tracks on the same channel")
 	controller.stop()
@@ -176,6 +183,27 @@ func _run() -> void:
 	drums.impact.connect(func(expected_time, actual_time, note, _velocity): drum_impacts.append([expected_time, actual_time, note]))
 	ui.conductor_play.pressed.emit()
 	check(controller.active and melody.active and drums.active, "one UI action starts the ensemble: " + ui.conductor_status.text)
+	var listener := root.get_camera_3d()
+	var previous_camera_position := listener.global_position
+	var near_trim: SpinBox = ui.conductor_gain_inputs[melody.instrument.instrument_id]
+	var far_trim: SpinBox = ui.conductor_gain_inputs[drums.instrument.instrument_id]
+	listener.global_position = Vector3(-200.0, 15.0, 0.0)
+	ui.conductor_auto_level.pressed.emit()
+	check(ui.conductor_status.text.contains("within audio range") and near_trim.value == 0.0 and far_trim.value == 6.0,
+		"auto level reports an out-of-range pair without replacing either trim")
+	listener.global_position = Vector3(-100.0, 15.0, 0.0)
+	check(not ui.conductor_auto_level.disabled, "auto level is available during rehearsal")
+	ui.conductor_auto_level.pressed.emit()
+	check(near_trim.value == -4.0 and far_trim.value == 12.0 and ui.conductor_master_gain.value == -3.0,
+		"auto level offsets the 16 dB distance difference without exceeding the boost limit or changing the master")
+	far_trim.value = 6.0
+	check(controller.instrument_gains_db[drums.instrument.instrument_id] == 6.0 and near_trim.value == -4.0,
+		"individual trim edits still work after leveling")
+	check(not ui.conductor_reset_trims.disabled, "reset trims is available during rehearsal")
+	ui.conductor_reset_trims.pressed.emit()
+	check(near_trim.value == 0.0 and far_trim.value == 0.0 and ui.conductor_master_gain.value == -3.0
+		and controller.settings_snapshot().instrument_gains_db.is_empty(), "reset clears all saved trims without changing the master")
+	listener.global_position = previous_camera_position
 	check(melody.performance_notes.size() == 4 and drums.performance_notes.size() == 3, "channel and track routes select the intended notes")
 	for event in drums.performance_notes:
 		check(event.channel == 9, "a melodic note in the kit's pitch range is not routed to the kit")
@@ -383,14 +411,38 @@ func _check_canopy(scene: Node, controller: Node, index: int, mallet: Node3D, ki
 	check(not controller.natural_canopy and volume.mesh.size.is_equal_approx(compact_size), "switching back restores the compact shape")
 	controls.canopy_profile.select(1)
 	controls.canopy_profile.item_selected.emit(1)
+	check(controls.conductor_gain_inputs.size() == 3, "the conductor shows a single mix trim per assigned instrument")
+	controls.conductor_master_gain.value = -3.0
+	controls.conductor_gain_inputs[kit.instrument_id].value = 6.0
 	var saved: Dictionary = scene.SettingsFile.new()._snapshot(scene)
+	var saved_conductor: Dictionary = saved.clouds[controls.selected].conductor
+	check(saved_conductor.master_gain_db == -3.0 and saved_conductor.instrument_gains_db[kit.instrument_id] == 6.0
+		and controller.impact_gain_db(piano.instrument_id) == -3.0, "the master and kit trim save separately and do not boost piano")
+	var invalid := saved_conductor.duplicate(true)
+	invalid.instrument_gains_db[kit.instrument_id] = INF
+	check(not controller.validate_settings(invalid).is_empty(), "non-finite instrument gains are rejected")
 	check(scene.SettingsFile.new()._validate(saved, scene).is_empty() and saved.clouds[index].natural_canopy
 		and saved.clouds[controls.selected].conductor.canopy_height_offset == -5.0, "scene saves the profile and signed height")
 	clouds.apply_rain({"enabled": true, "intensity": 100.0, "clock": 0.0})
+	var kit_levels: Array[Vector2] = []
+	var observe_kit := func(_note: int, _speed: float):
+		var voice: AudioStreamPlayer3D = kit.voices[posmod(kit.next_voice - 1, kit.voices.size())]
+		kit_levels.append(Vector2(voice.volume_db, voice.max_db))
+		if kit_levels.size() == 1:
+			var start: Vector2 = kit_levels[0]
+			controls.conductor_master_gain.value = -5.0
+			check(is_equal_approx(voice.volume_db, start.x - 2.0), "the master changes a ringing strike immediately")
+			controls.conductor_gain_inputs[kit.instrument_id].value = 11.0
+			check(is_equal_approx(voice.volume_db, start.x + 3.0) and is_equal_approx(voice.max_db, start.y + 3.0),
+				"the instrument trim changes the same ringing strike without restarting it")
+			check(controller.impact_gain_db(piano.instrument_id) == -5.0, "the live kit trim does not change the piano mix")
+	kit.impact_played.connect(observe_kit)
 	error = controller.play()
 	check(error.is_empty(), "start multicast canopy: " + error)
 	if not error.is_empty():
 		return
+	check(controls.conductor_master_gain.editable and controls.conductor_gain_inputs[kit.instrument_id].editable,
+		"master and instrument controls remain editable during playback")
 	check(not controller.set_canopy_appearance(false, 0.0).is_empty(), "geometry cannot change in the middle of playback")
 	var natural_size: Vector3 = volume.mesh.size
 	for score in controller.members:
@@ -410,3 +462,18 @@ func _check_canopy(scene: Node, controller: Node, index: int, mallet: Node3D, ki
 	check(mallet_score.played >= 4 and piano_score.played >= 4 and mallet_score.wrong_notes == 0 and piano_score.wrong_notes == 0,
 		"same MIDI channel produces correct physical impacts on both the mallet and piano across loops")
 	controller.stop()
+	kit.impact_played.disconnect(observe_kit)
+	var kick: Dictionary = controller.source_notes.filter(func(event): return event.note == 36)[0]
+	var untrimmed_gain := -12.0 + linear_to_db(float(kick.velocity) / 127.0)
+	check(not kit_levels.is_empty() and is_equal_approx(kit_levels[0].x, untrimmed_gain + 3.0)
+		and is_equal_approx(kit_levels[0].y, 6.0), "an actual kit impact adds the master and trim without changing note velocity")
+	check(kit_levels.size() > 1 and is_equal_approx(kit_levels[1].x, untrimmed_gain + 6.0)
+		and is_equal_approx(kit_levels[1].y, 9.0), "later strikes use the updated mix")
+	var updated: Dictionary = controller.settings_snapshot()
+	check(updated.master_gain_db == -5.0 and updated.instrument_gains_db[kit.instrument_id] == 11.0,
+		"live changes remain in the saved mix after playback")
+	check(kit.play_impact_event({"stream": kit.samples[36]}, kit.global_position, null, true, 0.0, int(kick.velocity)),
+		"play an unconducted note for comparison")
+	var standalone: AudioStreamPlayer3D = kit.voices[posmod(kit.next_voice - 1, kit.voices.size())]
+	check(is_equal_approx(standalone.volume_db, untrimmed_gain) and is_equal_approx(standalone.max_db, 3.0),
+		"unconducted notes remain unaffected by the ensemble mix")

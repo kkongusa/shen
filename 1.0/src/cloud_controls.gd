@@ -56,6 +56,12 @@ var conductor_enabled: CheckBox
 var conductor_choose: Button
 var conductor_dialog: FileDialog
 var conductor_loop: CheckBox
+var conductor_master_gain: SpinBox
+var conductor_auto_level: Button
+var conductor_reset_trims: Button
+var conductor_instrument_gains: VBoxContainer
+var conductor_gain_inputs := {}
+var conductor_gain_labels := {}
 var conductor_play: Button
 var conductor_pause: Button
 var conductor_stop: Button
@@ -343,22 +349,35 @@ func _build_conductor_tab() -> void:
 	conductor_loop.text = "Loop ensemble"
 	layout.add_child(conductor_loop)
 	conductor_loop.toggled.connect(func(value): _report_conductor(conductor().set_loop(value)))
+	var mix_row := _row(layout, "Ensemble volume (dB)")
+	conductor_master_gain = _gain_input(mix_row)
+	conductor_master_gain.tooltip_text = "Master gain for conducted instrument strikes. 0 dB leaves volume unchanged."
+	conductor_master_gain.value_changed.connect(func(value): _report_conductor(conductor().set_mix_gain(value)))
+	conductor_auto_level = _button(mix_row, "Auto level", func(): _report_conductor(conductor().auto_level_mix()))
+	conductor_auto_level.tooltip_text = "Replace the instrument trims based on distance from the current camera. You can fine-tune them afterward."
+	conductor_reset_trims = _button(mix_row, "Reset trims", func(): _report_conductor(conductor().reset_mix_trims()))
+	conductor_reset_trims.tooltip_text = "Set all instrument trims to 0 dB without changing ensemble volume."
 	var help := Label.new()
 	help.text = "Select musician clouds, or select Rain Canopy rows with the same cloud number.\nCanopy instruments can share channels and tracks. Numbers are 1-based.\n* = all; use commas for lists. Melodic excludes channel 10. Negative offset = earlier."
 	layout.add_child(help)
-	var heading := _row(layout, "Musician cloud")
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 180
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll)
+	var scroll_layout := VBoxContainer.new()
+	scroll_layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(scroll_layout)
+	conductor_instrument_gains = VBoxContainer.new()
+	scroll_layout.add_child(conductor_instrument_gains)
+	var heading := _row(scroll_layout, "Musician cloud")
 	for title in ["Channels", "Tracks", "Offset (ms)"]:
 		var label := Label.new()
 		label.text = title
 		label.custom_minimum_size.x = 100
 		heading.add_child(label)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 180
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	layout.add_child(scroll)
 	conductor_routes = VBoxContainer.new()
 	conductor_routes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(conductor_routes)
+	scroll_layout.add_child(conductor_routes)
 	conductor_status = Label.new()
 	conductor_status.custom_minimum_size.x = 520
 	conductor_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -517,6 +536,42 @@ func _refresh_conductor_routes() -> void:
 		conductor_rows[id if target.is_empty() else JSON.stringify([id, target])] = {"selected": check, "channels": channels, "tracks": tracks, "offset": offset}
 
 
+func _gain_input(parent: Node) -> SpinBox:
+	var input := SpinBox.new()
+	input.min_value = clouds.CloudConductor.MIN_GAIN_DB
+	input.max_value = clouds.CloudConductor.MAX_GAIN_DB
+	input.step = clouds.CloudConductor.GAIN_STEP_DB
+	input.custom_minimum_size.x = 100
+	parent.add_child(input)
+	return input
+
+
+func _refresh_conductor_mix(current: Node) -> void:
+	var labels := {}
+	if current != null and current.enabled:
+		for instrument in current.mix_instruments().values():
+			labels[instrument.instrument_id] = instrument.instrument_label
+	if labels != conductor_gain_labels:
+		conductor_gain_labels = labels
+		conductor_gain_inputs.clear()
+		for child in conductor_instrument_gains.get_children():
+			conductor_instrument_gains.remove_child(child)
+			child.queue_free()
+		if not labels.is_empty():
+			var title := Label.new()
+			title.text = "Instrument volume trims (dB)"
+			conductor_instrument_gains.add_child(title)
+		for id in labels:
+			var input := _gain_input(_row(conductor_instrument_gains, labels[id]))
+			input.tooltip_text = "Added to ensemble volume. Try +3 to +6 dB for a distant instrument."
+			input.value_changed.connect(func(value): _report_conductor(conductor().set_mix_gain(value, id)))
+			conductor_gain_inputs[id] = input
+	_update_mix_lock(current)
+	conductor_master_gain.set_value_no_signal(current.master_gain_db if current != null else 0.0)
+	for id in conductor_gain_inputs:
+		conductor_gain_inputs[id].set_value_no_signal(current.instrument_gains_db.get(id, 0.0))
+
+
 func _midi_seconds(parent: Node, title: String) -> SpinBox:
 	var input := SpinBox.new()
 	input.min_value = 0
@@ -587,6 +642,16 @@ func _process(_delta: float) -> void:
 		conductor_status.text = current.selected_path.get_file() + "\n" + current.status + "\n" + current.members[0].progress_text()
 	if dialog.visible and tabs.get_current_tab_control().name == "Conductor":
 		_update_canopy_lock(current)
+		_update_mix_lock(current)
+
+
+func _update_mix_lock(current: Node) -> void:
+	var editable: bool = current != null and not current.mix_locked()
+	conductor_master_gain.editable = editable
+	conductor_auto_level.disabled = not editable or conductor_gain_inputs.size() < 2
+	conductor_reset_trims.disabled = not editable or current.instrument_gains_db.is_empty()
+	for input in conductor_gain_inputs.values():
+		input.editable = editable
 
 
 func _update_canopy_lock(current: Node) -> void:
@@ -843,6 +908,7 @@ func update_controls() -> void:
 	else:
 		conductor_status.text = "Create or select a cloud to configure its conductor role."
 	_refresh_conductor_routes()
+	_refresh_conductor_mix(current)
 	if staging_dialog != null and staging_dialog.visible:
 		_refresh_staging()
 

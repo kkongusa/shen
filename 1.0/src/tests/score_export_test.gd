@@ -96,7 +96,10 @@ func _run() -> void:
 		scene.queue_free()
 		quit(1 if failures else 0)
 		return
+	check(conductor.set_mix_gain(-3.0).is_empty() and conductor.set_mix_gain(6.0, kit.instrument_id).is_empty(),
+		"configure the ensemble mix before capture")
 	check(scene.take_capture.start(take_path, scene).is_empty(), "capture initial scene")
+	check(not conductor.set_mix_gain(0.0).is_empty(), "capture protects the saved ensemble mix before playback starts")
 	for index in 12:
 		camera.global_position.x = camera_origin.x + float(index) * 0.1
 		camera.look_at(Vector3(0, 15, 0), Vector3.UP)
@@ -134,6 +137,9 @@ func _run() -> void:
 	scene.offline_options.hide()
 	check(take.data.has("score_camera") and take.data.score_camera.start != null and float(take.data.score_camera.start) > 0.0, "capture records the conductor start after the camera lead-in")
 	check(take.data.settings.clouds[conductor_index].figurine == figurine, "take preserves the selected conductor figurine for deterministic export")
+	var saved_mix: Dictionary = take.data.settings.clouds[conductor_index].conductor
+	check(saved_mix.master_gain_db == -3.0 and saved_mix.instrument_gains_db[kit.instrument_id] == 6.0,
+		"take preserves the master and drum trim for deterministic export")
 	check(take.data.score_camera.issue.is_empty() and take.data.score_camera.samples.size() > 5 and take.score_camera_error().is_empty(), "capture records an unambiguous moving-camera score track")
 	var captured_track: Dictionary = take.data.score_camera
 	var camera_frames: Array = captured_track.samples

@@ -11,6 +11,9 @@ const Stage = preload("res://ensemble_stage.gd")
 const DEFAULTS := {"enabled": false, "file": "", "loop": false, "routes": [], "staging": Stage.DEFAULTS}
 const MAX_TIMING_OFFSET_MS := 1000
 const MAX_CANOPY_HEIGHT_OFFSET := 80.0
+const MIN_GAIN_DB := -60.0
+const MAX_GAIN_DB := 12.0
+const GAIN_STEP_DB := 0.5
 
 var cloud: Node3D
 var manager: Node
@@ -33,11 +36,21 @@ var natural_canopy := false
 var canopy_height_offset := 0.0
 var arrangement_undo := {}
 var ensemble_cue_pending := false
+var master_gain_db := 0.0
+var instrument_gains_db := {}
 
 
 static func validate_settings(data: Variant) -> String:
 	if not data is Dictionary or not data.get("enabled") is bool or not data.get("loop") is bool:
 		return "Invalid cloud conductor settings."
+	if not _valid_gain(data.get("master_gain_db", 0.0)):
+		return "Invalid conductor master gain."
+	var gains: Variant = data.get("instrument_gains_db", {})
+	if not gains is Dictionary:
+		return "Invalid conductor instrument gains."
+	for id in gains:
+		if not id is String or id.is_empty() or id == "water" or id.length() > 64 or "\n" in id or "\r" in id or not _valid_gain(gains[id]):
+			return "Invalid conductor instrument gain."
 	var height: Variant = data.get("canopy_height_offset", 0.0)
 	if not data.get("natural_canopy", false) is bool:
 		return "Invalid conductor Rain Canopy profile."
@@ -84,9 +97,14 @@ static func validate_settings(data: Variant) -> String:
 	return ""
 
 
+static func _valid_gain(value: Variant) -> bool:
+	return (value is float or value is int) and is_finite(float(value)) and value >= MIN_GAIN_DB and value <= MAX_GAIN_DB
+
+
 func settings_snapshot() -> Dictionary:
 	return {"enabled": enabled, "file": selected_path, "loop": looping, "routes": routes.duplicate(true), "staging": staging_settings.duplicate(true),
-		"natural_canopy": natural_canopy, "canopy_height_offset": canopy_height_offset}
+		"natural_canopy": natural_canopy, "canopy_height_offset": canopy_height_offset,
+		"master_gain_db": master_gain_db, "instrument_gains_db": instrument_gains_db.duplicate()}
 
 
 func apply_settings(data: Dictionary) -> String:
@@ -98,6 +116,8 @@ func apply_settings(data: Dictionary) -> String:
 	routes = _normalized_routes(data.routes)
 	natural_canopy = data.get("natural_canopy", false)
 	canopy_height_offset = float(data.get("canopy_height_offset", 0.0))
+	master_gain_db = float(data.get("master_gain_db", 0.0))
+	instrument_gains_db = data.get("instrument_gains_db", {}).duplicate()
 	staging_settings = data.get("staging", Stage.DEFAULTS).duplicate(true)
 	staging_settings.merge(Stage.DEFAULTS, false)
 	arrangement_undo.clear()
@@ -105,6 +125,99 @@ func apply_settings(data: Dictionary) -> String:
 	if not selected_path.is_empty():
 		return _read_file(selected_path)
 	return ""
+
+
+func mix_locked() -> bool:
+	var scene := manager.get_parent()
+	return not enabled or ensemble_cue_pending or scene.take_capture.active or scene.offline_export.active \
+		or scene.get_node("Hail").replaying or scene.recorder.state != scene.recorder.State.IDLE
+
+
+func set_mix_gain(value: float, instrument_id: String = "") -> String:
+	if mix_locked():
+		return "Enable the conductor and finish any cue, capture, recording, replay or export before changing the ensemble mix."
+	if not _valid_gain(value):
+		return "Ensemble gains must be between %.0f and +%.0f dB." % [MIN_GAIN_DB, MAX_GAIN_DB]
+	if not instrument_id.is_empty() and (instrument_id == "water" or not is_instance_valid(manager.target(instrument_id))):
+		return "The selected instrument is unavailable."
+	_apply_mix_gain(value, instrument_id)
+	_save()
+	return ""
+
+
+func _apply_mix_gain(value: float, instrument_id: String) -> void:
+	var previous := master_gain_db
+	if instrument_id.is_empty():
+		master_gain_db = value
+	else:
+		previous = float(instrument_gains_db.get(instrument_id, 0.0))
+		if value == 0.0:
+			instrument_gains_db.erase(instrument_id)
+		else:
+			instrument_gains_db[instrument_id] = value
+	var delta_db := value - previous
+	if delta_db != 0.0:
+		for member in members:
+			var instrument: Node3D = member.instrument if is_instance_valid(member) else null
+			if is_instance_valid(instrument) and (instrument_id.is_empty() or instrument.instrument_id == instrument_id):
+				instrument.adjust_conducted_gain(member, delta_db)
+
+
+func mix_instruments() -> Dictionary:
+	var assigned := {}
+	var instruments: Array = manager.get_node("../Instruments").objects
+	for route in routes:
+		var instrument := route_instrument(route)
+		if is_instance_valid(instrument) and instrument.enabled and instruments.has(instrument):
+			assigned[instrument.instrument_id] = instrument
+	return assigned
+
+
+func auto_level_mix() -> String:
+	if mix_locked():
+		return "Auto level is unavailable while the ensemble mix is locked."
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return "Auto level needs an active camera."
+	var levels := {}
+	var skipped := PackedStringArray()
+	var loudest := -INF
+	var quietest := INF
+	for instrument in mix_instruments().values():
+		var level: float = instrument.nominal_level_db(camera.global_position)
+		if not is_finite(level):
+			skipped.append(instrument.instrument_label)
+			continue
+		levels[instrument.instrument_id] = level
+		loudest = maxf(loudest, level)
+		quietest = minf(quietest, level)
+	if levels.size() < 2:
+		return "Auto level needs at least two assigned instruments that are unmuted and within audio range of the camera."
+	var target := minf(loudest, quietest + MAX_GAIN_DB)
+	for id in levels:
+		var trim := clampf(snappedf(target - float(levels[id]), GAIN_STEP_DB), MIN_GAIN_DB, MAX_GAIN_DB)
+		_apply_mix_gain(trim, id)
+	var message := "Auto level set trims for %d instruments at the current camera position." % levels.size()
+	if target - loudest < MIN_GAIN_DB:
+		message += " The trim range limits how closely these levels can match."
+	if not skipped.is_empty():
+		message += " Left muted or out-of-range instruments unchanged: " + ", ".join(skipped) + "."
+	_status(message)
+	_save()
+	return ""
+
+
+func reset_mix_trims() -> String:
+	if mix_locked():
+		return "Reset trims is unavailable while the ensemble mix is locked."
+	for id in instrument_gains_db.keys():
+		_apply_mix_gain(0.0, id)
+	_save()
+	return ""
+
+
+func impact_gain_db(instrument_id: String) -> float:
+	return master_gain_db + float(instrument_gains_db.get(instrument_id, 0.0))
 
 
 func set_staging(value: Dictionary) -> String:

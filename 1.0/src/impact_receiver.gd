@@ -7,6 +7,10 @@ const HailSystem = preload("res://hail_system.gd")
 const AudioTail = preload("res://audio_tail.gd")
 const PreferencesFile = preload("res://preferences_file.gd")
 const VOICES := 128
+const AUDIO_UNIT_SIZE := 50.0
+const AUDIO_MAX_DISTANCE := 240.0
+const STRIKE_GAIN_DB := -12.0
+const STRIKE_MAX_DB := 3.0
 
 @onready var hail_system = $"../Hail"
 @onready var camera: Camera3D = $"../Ocean/Camera"
@@ -52,8 +56,8 @@ func build_audio(prefix: String, count: int = VOICES) -> void:
 	for index in count:
 		var voice := AudioStreamPlayer3D.new()
 		voice.bus = audio_bus
-		voice.unit_size = 50.0
-		voice.max_distance = 240.0
+		voice.unit_size = AUDIO_UNIT_SIZE
+		voice.max_distance = AUDIO_MAX_DISTANCE
 		add_child(voice)
 		voices.append(voice)
 
@@ -82,12 +86,36 @@ func play_impact_event(sample: Dictionary, location: Vector3, emitter: Node, mid
 	voice.stream = sample.stream
 	voice.pitch_scale = sample.get("pitch_scale", 1.0)
 	voice.global_position = location
-	voice.volume_db = -12.0 + linear_to_db(strength) + float(sample.get("gain_db", 0.0))
-	voice.max_db = 3.0 + float(sample.get("gain_db", 0.0))
+	var gain_db := float(sample.get("gain_db", 0.0))
+	var conducted: bool = midi and is_instance_valid(emitter) and is_instance_valid(emitter.conductor_owner) and emitter.instrument == self
+	if conducted:
+		gain_db += emitter.conductor_owner.impact_gain_db(instrument_id)
+	voice.volume_db = STRIKE_GAIN_DB + linear_to_db(strength) + gain_db
+	voice.max_db = STRIKE_MAX_DB + gain_db
 	voice.set_meta("emitter", emitter)
+	voice.set_meta("conducted", conducted)
 	voice.stream_paused = paused or (is_instance_valid(emitter) and emitter.paused)
 	voice.play()
 	return true
+
+
+func nominal_level_db(listener_position: Vector3) -> float:
+	var distance := listener_position.distance_to(global_position)
+	if volume <= 0.0 or distance >= AUDIO_MAX_DISTANCE:
+		return -INF
+	# Estimate a full-velocity strike at the instrument center, including Godot's distance fade.
+	var rolloff_db := linear_to_db(1.0 / (distance / AUDIO_UNIT_SIZE + 0.00001))
+	var distance_gain := (1.0 - distance / AUDIO_MAX_DISTANCE) * maxf(volume, 0.0001)
+	return minf(STRIKE_GAIN_DB + rolloff_db, STRIKE_MAX_DB) + linear_to_db(distance_gain)
+
+
+func adjust_conducted_gain(emitter: Node, delta_db: float) -> void:
+	for voice in voices:
+		if (voice.playing or voice.stream_paused) and voice.get_meta("conducted", false) and HailSystem.owner_of(voice) == emitter:
+			voice.volume_db += delta_db
+			voice.max_db += delta_db
+			if fades.has(voice):
+				fades[voice].gain += delta_db
 
 
 func clear_emitter(emitter: Node) -> void:
