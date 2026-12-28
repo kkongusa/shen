@@ -257,7 +257,8 @@ func _apply_camera() -> void:
 		var poses := {}
 		for instrument in scene.get_node("Instruments").objects:
 			if moving_instruments.has(instrument.instrument_id):
-				poses[instrument.instrument_id] = {"y": instrument.global_position.y, "state": instrument.emergence.state}
+				poses[instrument.instrument_id] = {"y": instrument.global_position.y, "state": instrument.emergence.state,
+					"glow": instrument.glow.strength()}
 		camera_trace.append({"time": time, "position": [position.x, position.y, position.z], "rotation": [rotation.x, rotation.y, rotation.z, rotation.w], "fov": capture_camera.fov, "instruments": poses,
 			"fire_clock": scene.bonfire.state.clock, "weather_clock": scene.weather.clock,
 			"rain_clock": scene.get_node("Clouds").rain.clock})

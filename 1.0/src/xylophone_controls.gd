@@ -41,6 +41,9 @@ var position_inputs: Array[SpinBox] = []
 var emergence_inputs: Dictionary = {}
 var emergence_buttons: Dictionary = {}
 var emergence_status: Label
+var glow_mode: OptionButton
+var glow_color: ColorPickerButton
+var glow_inputs := {}
 
 
 func _ready() -> void:
@@ -148,6 +151,7 @@ func _ready() -> void:
 	emergence_status = Label.new()
 	emergence_status.text = "Controlled vertical motion, not buoyancy. Increase clearance for rough seas."
 	layout.add_child(emergence_status)
+	_build_glow(layout)
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_button = _button(placement, "Place ahead", _place)
@@ -229,7 +233,7 @@ func _ready() -> void:
 	play_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	play_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	play_hint.text = "Left-click any instrument to drop hail. Ctrl+U restores/hides controls."
-	for input in [height, quiet_threshold, quiet_hold] + position_inputs + emergence_inputs.values():
+	for input in [height, quiet_threshold, quiet_hold] + position_inputs + emergence_inputs.values() + glow_inputs.values():
 		input.get_line_edit().focus_exited.connect(input.apply)
 	call_deferred("_attach_play_hint")
 	pressed.connect(func(): update_controls(); MenuWindow.open(dialog, Vector2i(700, 740)))
@@ -239,6 +243,62 @@ func _ready() -> void:
 			last_hit.text = "%s: MIDI %d, %.1f m/s" % [instrument.instrument_label, note, speed]
 	)
 	update_controls()
+
+
+func _build_glow(layout: VBoxContainer) -> void:
+	var title := Label.new()
+	title.text = "Instrument glow (selected instance)"
+	layout.add_child(title)
+	var row := HBoxContainer.new()
+	layout.add_child(row)
+	glow_mode = OptionButton.new()
+	for label in ["Glow off", "Glow on rise / off when lowered", "Glow always on"]:
+		glow_mode.add_item(label)
+	row.add_child(glow_mode)
+	glow_mode.item_selected.connect(func(index): _change_glow("mode", instruments.Glow.MODES[index]))
+	glow_color = ColorPickerButton.new()
+	glow_color.custom_minimum_size = Vector2(90, 28)
+	glow_color.edit_alpha = false
+	row.add_child(glow_color)
+	glow_color.color_changed.connect(func(color): _change_glow("color", [color.r, color.g, color.b]))
+	for key in instruments.Glow.RANGES:
+		row = HBoxContainer.new()
+		layout.add_child(row)
+		var label := Label.new()
+		label.text = {"energy": "Glow brightness", "tint": "Glow color blend (0 = original, 1 = selected)", "fade_seconds": "Glow fade in / out (s, 0 = instant)"}[key]
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var input := SpinBox.new()
+		var limits: Array = instruments.Glow.RANGES[key]
+		input.min_value = limits[0]
+		input.max_value = limits[1]
+		input.step = limits[2]
+		input.custom_minimum_size.x = 130
+		row.add_child(input)
+		glow_inputs[key] = input
+		input.value_changed.connect(func(value): _change_glow(key, value))
+	var hint := Label.new()
+	hint.text = "Emissive surfaces, not lamps. Clear-water visibility and clarity still apply.\nSettings lock during capture, recording, replay and export."
+	layout.add_child(hint)
+
+
+func _change_glow(key: String, value: Variant) -> void:
+	if instrument == null:
+		return
+	var data: Dictionary = instrument.glow.settings.duplicate(true)
+	data[key] = value
+	var error: String = instrument.glow.configure(data)
+	if not error.is_empty():
+		app.status.text = error
+		update_controls()
+
+
+func _update_glow_lock() -> void:
+	var locked: bool = instrument == null or instrument.glow.locked()
+	glow_mode.disabled = locked
+	glow_color.disabled = locked
+	for input in glow_inputs.values():
+		input.editable = not locked
 
 
 func _attach_play_hint() -> void:
@@ -358,6 +418,7 @@ func _emergence(action: String) -> void:
 
 func _process(_delta: float) -> void:
 	if instrument != null and dialog.visible:
+		_update_glow_lock()
 		emergence_status.text = "Ocean emergence: " + instrument.emergence.state
 		if instrument.emergence.is_active():
 			for axis in 3:
@@ -436,6 +497,13 @@ func update_controls() -> void:
 	if exists:
 		_set_number(height, instrument.drop_height)
 		volume.set_value_no_signal(instrument.volume)
+		glow_mode.select(instruments.Glow.MODES.find(instrument.glow.settings.mode))
+		if not glow_color.get_popup().visible:
+			var color: Array = instrument.glow.settings.color
+			glow_color.color = Color(color[0], color[1], color[2])
+		for key in glow_inputs:
+			_set_number(glow_inputs[key], instrument.glow.settings[key])
+	_update_glow_lock()
 	play_hint.visible = instruments.any_enabled()
 	displayed_id = selected_id
 

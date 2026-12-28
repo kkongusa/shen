@@ -199,6 +199,55 @@ func _run() -> void:
 	check(await contrast(cloud, "underwater-cloud-below") < 0.0001, "volumetric clouds do not render over the surface from below water")
 	cloud.hide()
 
+	# Check actual opaque instrument emission in darkness, including a submerged camera.
+	environment.background_color = Color(0.005, 0.008, 0.015)
+	environment.ambient_light_energy = 0.0
+	for light in scene.find_children("*", "Light3D", true, false):
+		light.hide()
+	mallet.global_position = Vector3(0, -2, 0)
+	mallet.clear_hail()
+	water.water_clarity = 30.0
+	water.refraction_strength = 0.0
+	RenderingServer.global_shader_parameter_set("normals", flat)
+	material.set_shader_parameter("map_scales", PackedVector4Array([Vector4(0.01, 0.01, 0, 0)]))
+	var night_dark := await contrast(mallet, "underwater-night-dark")
+	mallet.materials[40].emission_energy_multiplier = 4.0
+	var original_flash := await image()
+	var glow: Dictionary = mallet.glow.settings.duplicate(true)
+	glow.mode = "always"
+	glow.energy = 0.0
+	check(mallet.glow.configure(glow).is_empty(), "enable glow material without additional emission")
+	var retained_flash := await image()
+	check(difference(original_flash, retained_flash) < 0.00001, "glow material preserves the rendered brightness of existing hit flashes")
+	mallet.materials[40].emission_energy_multiplier = 0.0
+	glow.energy = 3.0
+	check(mallet.glow.configure(glow).is_empty(), "enable actual instrument glow")
+	var night_glow := await contrast(mallet, "underwater-night-glow")
+	check(night_glow > 0.003 and night_glow > night_dark * 3.0, "glow makes submerged instrument shapes visible through clear water at night")
+	water.underwater_visibility = false
+	check(await contrast(mallet, "underwater-night-opaque") < 0.0001, "glow does not bypass opaque water")
+	water.underwater_visibility = true
+	var blocker := MeshInstance3D.new()
+	blocker.mesh = BoxMesh.new()
+	blocker.mesh.size = Vector3(20, 20, 1)
+	blocker.material_override = white
+	scene.add_child(blocker)
+	blocker.global_transform = camera.global_transform
+	blocker.global_position -= camera.global_basis.z * 5.0
+	var occluded_glow := await contrast(mallet, "underwater-night-occluded")
+	check(occluded_glow < 0.0001, "glow does not show through solid occluders (contrast %.6f)" % occluded_glow)
+	blocker.hide()
+	camera.global_position = Vector3(0, -2, 40)
+	camera.look_at(Vector3(0, -2, -7))
+	glow.mode = "off"
+	check(mallet.glow.configure(glow).is_empty(), "disable glow for submerged-camera baseline")
+	var submerged_dark := await contrast(mallet, "submerged-camera-night-dark")
+	glow.mode = "always"
+	check(mallet.glow.configure(glow).is_empty(), "enable glow for submerged camera")
+	var submerged_glow := await contrast(mallet, "submerged-camera-night-glow")
+	check(submerged_glow > 0.003 and submerged_glow > submerged_dark * 3.0, "a submerged camera can discern glowing instrument shapes without torches")
+	print("Night instrument contrast: above water dark %.6f / glow %.6f; submerged camera dark %.6f / glow %.6f" % [night_dark, night_glow, submerged_dark, submerged_glow])
+
 	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
 	water.underwater_visibility = false
 	var opaque_gpu := await gpu_time()

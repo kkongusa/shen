@@ -19,6 +19,7 @@ var instrument_id := ""
 var instrument_type := ""
 var instrument_label := ""
 var emergence: Node
+var glow: Node
 var drop_height := 4.0
 var enabled := false
 var volume := 0.7

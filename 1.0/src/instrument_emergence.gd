@@ -242,6 +242,8 @@ func _start(action: String, seconds: float, playing_height: float = INF) -> Stri
 	ripple_clock = 0.0
 	state = action
 	operation_active = true
+	if receiver.glow != null:
+		receiver.glow.refresh()
 	receiver.refresh_hail_collisions()
 	app.get_node("Instruments").changed.emit()
 	started.emit(action)
@@ -344,6 +346,8 @@ func _build_effects() -> void:
 
 
 func _update_effects() -> void:
+	if receiver.glow != null:
+		receiver.glow.refresh()
 	var count := roundi(DROPLETS * droplet_amount / 100.0)
 	if droplets != null:
 		droplets.multimesh.visible_instance_count = count

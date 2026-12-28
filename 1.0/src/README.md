@@ -582,6 +582,29 @@ The dialog also offers:
 - **Manual drop height** of 0.5-8 metres above the bars; default 4 metres, taking about
   0.9 seconds to reach a bar. Sound does **not** start when the button is clicked.
 - A separate **Instrument volume** slider, independent of WAV and ocean volume.
+- **Instrument glow (selected instance)** works for mallets, drum pads, pianos
+  and drum kits. It is **off by default**, including in older saved scenes.
+  Choose **Glow on rise / off when lowered** to begin lighting the instrument
+  when its rise starts, keep it lit at the surface and during lowering, and
+  switch it off when lowering finishes. This also follows ensemble emergence.
+  **Prepare submerged** and resetting emergence switch automatic glow off;
+  cancelling halfway keeps the stopped instrument lit. **Glow always on** is
+  useful for lighting a manually positioned underwater instrument.
+  - The color picker selects the emission color; **Glow brightness** ranges
+    from 0 to 16 (default 2).
+  - **Glow color blend** ranges from 0 (each surface's original color) to 1
+    (the selected color), default 0.6. A partial blend retains material detail.
+  - **Glow fade in / out** is 0-5 seconds, default 0.35. Fades follow the rise
+    and lower timeline and pause with preview; 0 switches instantly.
+  - This is self-illumination of the actual opaque surfaces, not a lamp or
+    an x-ray/bloom halo. It preserves hit flashes and does not illuminate
+    neighbouring objects. From above water, enable **Underwater visibility**
+    in Ocean and adjust clarity/depth as needed; opaque water, foam and
+    solid occluders can still hide the instrument.
+  - Settings are independent per instance, saved in scenes and instrument
+    menu defaults, and retained in takes/offline renders. Configuration locks
+    during ensemble preview, take capture, recording, replay and export;
+    rise/lower events still drive the recorded glow automatically.
 - **Position X/Y/Z** and **Place ahead** move the receiver without moving or
   cancelling airborne hail, changing cloud calibration or stopping MIDI.
 - To intercept falling hail with percussion instead, enable or move a separate

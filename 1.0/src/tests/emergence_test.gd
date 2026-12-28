@@ -165,6 +165,9 @@ func _run() -> void:
 	var mallet = manager.get_instrument("xylophone")
 	var drum = manager.get_instrument("drum")
 	check(mallet.set_enabled(true).is_empty() and drum.set_enabled(true).is_empty(), "enable both supported emergence types")
+	var glow: Dictionary = mallet.glow.settings.duplicate(true)
+	glow.mode = "emergence"
+	check(mallet.glow.configure(glow).is_empty(), "configure triggered glow before capture and rendering")
 	mallet.move_receiver(Vector3(0, 6, 0))
 	mallet.global_rotation.y = 0.4
 	drum.move_receiver(Vector3(60, 6, 0))
@@ -272,6 +275,7 @@ func _run() -> void:
 	var replay_mallet = replay.get_node("Instruments").get_instrument(mallet.instrument_id)
 	check(replay_mallet.global_position.is_equal_approx(Vector3(sampled.position[0], sampled.position[1], sampled.position[2])) and replay_mallet.emergence.droplets != null and replay_mallet.emergence.droplets.visible, "replay restores both instrument pose and deterministic droplets")
 	check(replay_mallet.emergence.droplets.multimesh.visible_instance_count == 48, "captured 50-percent spray replays with half the original droplet count")
+	check(replay_mallet.glow.settings.mode == "emergence" and replay_mallet.glow.strength() > 0.0 and not replay_mallet.glow.bindings.is_empty(), "captured rise restores glowing instrument materials during faithful replay")
 	var replay_spray := _spray_transforms(replay_mallet.emergence)
 	var spray: Dictionary = sampled.emergence.duplicate(true)
 	spray.droplet_amount = 0

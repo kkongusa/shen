@@ -8,6 +8,7 @@ const Drum = preload("res://drum.gd")
 const Piano = preload("res://piano.gd")
 const DrumKit = preload("res://drum_kit.gd")
 const Emergence = preload("res://instrument_emergence.gd")
+const Glow = preload("res://instrument_glow.gd")
 const PreferencesFile = preload("res://preferences_file.gd")
 const TYPES := {"mallet": Mallet, "drum": Drum, "piano": Piano, "drum_kit": DrumKit}
 const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad", "piano": "Upright piano", "drum_kit": "Acoustic drum kit"}
@@ -28,6 +29,9 @@ func _register(receiver: Node3D, id: String, kind: String, label: String) -> voi
 	receiver.emergence = Emergence.new()
 	receiver.emergence.name = "OceanEmergence"
 	receiver.add_child(receiver.emergence)
+	receiver.glow = Glow.new()
+	receiver.glow.name = "InstrumentGlow"
+	receiver.add_child(receiver.glow)
 	receiver.impact_played.connect(func(note: int, speed: float): struck.emit(id, note, speed))
 	objects.append(receiver)
 
@@ -106,6 +110,7 @@ func settings_snapshot() -> Array:
 			"position": [receiver.global_position.x, receiver.global_position.y, receiver.global_position.z],
 			"rotation": [receiver.global_rotation.x, receiver.global_rotation.y, receiver.global_rotation.z],
 			"emergence": receiver.emergence.settings_snapshot(),
+			"glow": receiver.glow.settings.duplicate(true),
 		}
 		if receiver.instrument_type in ["mallet", "piano"]:
 			data.note_labels = receiver.note_labels_visible
@@ -138,6 +143,10 @@ static func validate_settings(data: Variant) -> String:
 				return "Invalid instrument pose."
 		if item.has("emergence"):
 			var error := Emergence.validate_settings(item.emergence)
+			if not error.is_empty():
+				return error
+		if item.has("glow"):
+			var error := Glow.validate(item.glow)
 			if not error.is_empty():
 				return error
 		if not _number(item.get("volume"), 0, 1) or not _number(item.get("drop_height"), 0.5, 8.0):
@@ -240,6 +249,7 @@ func apply_settings(data: Array) -> String:
 		receiver.global_position = Vector3(item.position[0], item.position[1], item.position[2])
 		receiver.global_rotation = Vector3(item.rotation[0], item.rotation[1], item.rotation[2])
 		receiver.emergence.restore_settings(item.get("emergence", {}), get_node("../Hail").replaying)
+		receiver.glow.restore_settings(item.get("glow", Glow.DEFAULTS))
 		ordered.append(receiver)
 	objects = ordered
 	changed.emit()

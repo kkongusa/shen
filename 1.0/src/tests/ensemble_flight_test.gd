@@ -365,6 +365,10 @@ func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: Str
 	settings.flight.epic.hover = -1.0
 	check(not scene.SettingsFile.new()._validate(settings, scene).is_empty(), "invalid epic settings are rejected")
 	var flight = scene.auto_flight
+	for instrument in path.instruments:
+		var glow: Dictionary = instrument.glow.settings.duplicate(true)
+		glow.mode = "emergence"
+		check(instrument.glow.configure(glow).is_empty(), "enable triggered ensemble glow before capture")
 	check(scene.take_capture.start(take_path, scene).is_empty(), "capture the epic flight")
 	error = flight.start_epic(path)
 	check(error.is_empty(), "start epic flight: " + error)
@@ -372,6 +376,7 @@ func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: Str
 		scene.take_capture.stop()
 		return
 	check(conductor.active and path.instruments.all(func(i): return i.emergence.state == "submerged"), "loop starts over fully submerged instruments")
+	check(path.instruments.all(func(i): return i.glow.strength() == 0.0), "ensemble preparation keeps submerged instruments dark")
 	if shared:
 		check(conductor.members.size() == 2 and conductor.members[0].launch_map == playing_points
 			and conductor.members.all(func(score): return score.cloud == melody.cloud), "Fly calibrates both canopy lanes and uses one visible cloud")
@@ -391,6 +396,7 @@ func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: Str
 		await process_frame
 	check(not flight.active and conductor.active and flight.ensemble_time >= 60.0, "complete the full flight without interrupting MIDI")
 	check(path.instruments.all(func(i): return i.emergence.state == "submerged"), "finish with both instruments under water")
+	check(path.instruments.all(func(i): return i.glow.strength() == 0.0 and i.glow.bindings.is_empty()), "ensemble lowering switches every triggered glow off")
 	check(impacts.water > 0 and impacts.instrument > 0 and impacts.closing > 0, "hail hits water, then instruments, then water again")
 	scene.get_node("Hail").collided.disconnect(collision)
 	scene.take_capture.stop()
@@ -402,6 +408,7 @@ func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: Str
 	if not error.is_empty():
 		return
 	check(take.score_camera_error().is_empty(), "epic take is eligible for deterministic replay")
+	check(take.data.settings.instruments.filter(func(i): return i.enabled).all(func(i): return i.glow.mode == "emergence"), "deterministic export receives per-instrument glow settings")
 	if shared:
 		check(take.data.settings.clouds[0].conductor.routes.size() == 2 and take.data.settings.clouds[1].size[0] > 80.0,
 			"take retains shared routes and the fitted canopy footprint")
@@ -435,6 +442,22 @@ func _check_epic(scene: Node, conductor: Node, midi_path: String, take_path: Str
 		exporter.cancel()
 		while exporter.active:
 			await process_frame
+	var frames: Array = []
+	if FileAccess.file_exists(debug):
+		for line in FileAccess.get_file_as_string(debug).split("\n", false):
+			var entry: Variant = JSON.parse_string(line)
+			if entry is Dictionary and entry.get("event") == "score_renderer_finished":
+				frames = entry.get("score", {}).get("camera", [])
+	var illuminated := {}
+	var submerged_dark := true
+	for frame in frames:
+		for id in frame.instruments:
+			var pose: Dictionary = frame.instruments[id]
+			if pose.state == "surface" and pose.get("glow", 0.0) > 0.0:
+				illuminated[id] = true
+			if pose.state == "submerged" and pose.get("glow", -1.0) != 0.0:
+				submerged_dark = false
+	check(illuminated.size() == path.instruments.size() and submerged_dark, "deterministic renderer lights surfaced instruments and extinguishes submerged ones")
 	for file in [output, debug, watchdog]:
 		if not file.is_empty() and FileAccess.file_exists(file):
 			DirAccess.remove_absolute(file)
