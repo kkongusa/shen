@@ -11,6 +11,7 @@ const Weather = preload("res://weather.gd")
 const Bonfire = preload("res://bonfire.gd")
 const Torches = preload("res://torches.gd")
 const Swarm = preload("res://swarm.gd")
+const Hail = preload("res://hail_system.gd")
 const MAX_FILE_SIZE := 1024 * 1024
 const OCEAN_RESOLUTIONS := [128, 256, 512, 1024]
 const OCEAN_OPTICS_DEFAULTS := {"underwater_visibility": true, "water_clarity": 12.0, "refraction_strength": 8.0}
@@ -97,6 +98,7 @@ func _snapshot(app: Node) -> Dictionary:
 		"ripples": app.ripple_controls.settings_snapshot(),
 		"clouds": app.get_node("Clouds").settings_snapshot(),
 		"cloud_rain": app.get_node("Clouds").rain.duplicate(),
+		"hail_appearance": app.get_node("Hail").appearance.duplicate(true),
 		"instruments": app.get_node("Instruments").settings_snapshot(),
 		"ocean": ocean_snapshot(app),
 		"camera": {
@@ -161,6 +163,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 		var rain_error := Clouds.validate_rain(data.cloud_rain)
 		if not rain_error.is_empty():
 			return rain_error
+	if data.has("hail_appearance"):
+		var hail_error := Hail.validate_appearance(data.hail_appearance)
+		if not hail_error.is_empty():
+			return hail_error
 	if not error.is_empty():
 		return "Playback " + error
 	if float(playback.mode) not in [0.0, 1.0]:
@@ -481,6 +487,10 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	app.music_volume_slider.value = playback.music_volume
 	if playback.has("hail_water_volume"):
 		app.get_node("WaterReceiver").set_volume(playback.hail_water_volume)
+	if data.has("hail_appearance"):
+		var hail_error: String = app.get_node("Hail").apply_appearance(data.hail_appearance)
+		if not hail_error.is_empty():
+			return hail_error
 	apply_ocean(app, data.ocean)
 	app.ocean_controls.refresh()
 	app.mood.apply_settings(data.mood)

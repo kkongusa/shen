@@ -25,6 +25,7 @@ var picker_field := ""
 var message: Label
 var reset_button: Button
 var rain_status: Label
+var hail_status: Label
 var filling := false
 var rain_was_locked := false
 
@@ -36,7 +37,7 @@ func _ready() -> void:
 	dialog.dialog_hide_on_ok = false
 	add_child(dialog)
 	dialog.get_cancel_button().text = "Close"
-	dialog.get_cancel_button().tooltip_text = "Keep live rain and splash-volume changes; discard other unsaved changes."
+	dialog.get_cancel_button().tooltip_text = "Keep live rain, hail appearance and splash-volume changes; discard other unsaved changes."
 	var layout := VBoxContainer.new()
 	dialog.add_child(layout)
 	tabs = TabContainer.new()
@@ -70,6 +71,8 @@ func _ready() -> void:
 	var footprint_range: Array = PreferencesFile.RANGES.cloud_footprint_percent
 	_number(defaults, "cloud_footprint_percent", "Default cloud footprint (%)", footprint_range[0], footprint_range[1], footprint_range[2])
 	fields.cloud_footprint_percent.tooltip_text = "Width and depth relative to the instrument. Applies on placement, not to existing clouds."
+	_check(defaults, "auto_adjust_instrument_clouds", "Auto-adjust clouds / canopies when moving instruments")
+	fields.auto_adjust_instrument_clouds.tooltip_text = "Enabled by default. Refits linked clouds and launch maps for straight-down hail after manual placement. Save as default to apply. Does not move clouds during emergence, playback, recording or replay."
 	_note(defaults, "Save instrument instances in Instruments... > Save as default.\nEach cloud stores its own instrument reference and MIDI settings.")
 	var recording := _tab(tabs, "Recording")
 	_choice(recording, "record_mode", "Default recording mode", ["Real time", "Offline"])
@@ -153,6 +156,22 @@ func _ready() -> void:
 	_number(stars, "stars_twinkle", "Twinkle strength", 0.0, 1.0, 0.01)
 	fields.stars_enabled.toggled.connect(func(_value): _update_star_controls())
 	fields.stars_mode.item_selected.connect(func(_value): _update_star_controls())
+	var hail := _tab(tabs, "Hail")
+	_note(hail, "Appearance of musical hail, not decorative cloud rain.\nChanges apply immediately to all hail; save to keep as defaults.")
+	hail_status = Label.new()
+	hail_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hail.add_child(hail_status)
+	var hail_color := ColorPickerButton.new()
+	hail_color.custom_minimum_size = Vector2(100, 28)
+	hail_color.edit_alpha = false
+	_row(hail, "Hail color").add_child(hail_color)
+	fields.hail_color = hail_color
+	for key in ["brightness", "size"]:
+		var bounds: Array = PreferencesFile.RANGES["hail_" + key]
+		_number(hail, "hail_" + key, "Glow brightness (0 = no glow)" if key == "brightness" else "Visual size multiplier", bounds[0], bounds[1], bounds[2])
+		fields["hail_" + key].value_changed.connect(_hail_changed)
+	hail_color.color_changed.connect(_hail_changed)
+	_note(hail, "Brightness adds self-illumination for night scenes; 0 keeps natural lighting.\nSize is visual only: collisions, note timing and splash sounds are unchanged.\nControls lock during recording, capture, export and replay.")
 	message = Label.new()
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	message.custom_minimum_size.x = 540
@@ -180,7 +199,9 @@ func _process(_delta: float) -> void:
 		rain_was_locked = locked
 		if not locked:
 			_fill_rain(app.get_node("Clouds").rain)
+			_fill_hail()
 		_update_rain_controls()
+		_update_hail_controls()
 		fields.hail_water_volume.editable = not locked
 	if not fields.hail_water_volume.get_line_edit().has_focus():
 		fields.hail_water_volume.set_value_no_signal(app.get_node("WaterReceiver").volume)
@@ -189,9 +210,11 @@ func _process(_delta: float) -> void:
 func _open() -> void:
 	_fill(values)
 	_fill_rain(app.get_node("Clouds").rain)
+	_fill_hail()
 	fields.hail_water_volume.set_value_no_signal(app.get_node("WaterReceiver").volume)
 	rain_was_locked = _rain_locked()
 	_update_rain_controls()
+	_update_hail_controls()
 	fields.hail_water_volume.editable = not rain_was_locked
 	draft_menus = menu_defaults.duplicate(true)
 	message.text = ""
@@ -202,12 +225,13 @@ func _reset() -> void:
 	_fill(PreferencesFile.DEFAULTS)
 	draft_menus.clear()
 	_water_volume_changed(fields.hail_water_volume.value)
+	_hail_changed(null)
 	if _rain_locked():
 		_fill_rain(app.get_node("Clouds").rain)
-		message.text = "Standard defaults selected and saved menu overrides cleared. Rain and splash volume are locked until recording or replay ends."
+		message.text = "Standard defaults selected and saved menu overrides cleared. Rain, hail appearance and splash volume are locked until recording or replay ends."
 	else:
 		_rain_changed(null)
-		message.text = "Standard defaults selected and saved menu overrides cleared. Rain applies now; save to keep this reset."
+		message.text = "Standard defaults selected and saved menu overrides cleared. Rain and hail appearance apply now; save to keep this reset."
 
 
 func _tab(tabs: TabContainer, title: String) -> VBoxContainer:
@@ -284,6 +308,7 @@ func _fill(data: Dictionary) -> void:
 	filling = false
 	_update_tail_controls()
 	_update_rain_controls()
+	_update_hail_controls()
 	_update_star_controls()
 
 
@@ -311,6 +336,48 @@ func _rain_locked() -> bool:
 	var recorder = app.get_node("Recorder")
 	return app.get_node("TakeCapture").active or app.get_node("OfflineExport").active \
 		or recorder.state != recorder.State.IDLE or app.get_node("Hail").replaying
+
+
+func _update_hail_controls() -> void:
+	var locked := _rain_locked()
+	fields.hail_color.disabled = locked
+	fields.hail_brightness.editable = not locked
+	fields.hail_size.editable = not locked
+	hail_status.visible = locked
+	hail_status.text = "Hail appearance is locked during recording, capture, export or replay." if locked else ""
+
+
+func _fill_hail(keep_focus: bool = false) -> void:
+	var data: Dictionary = app.get_node("Hail").appearance
+	filling = true
+	for key in ["color", "brightness", "size"]:
+		var field: Control = fields["hail_" + key]
+		if keep_focus and field is SpinBox and field.get_line_edit().has_focus():
+			continue
+		if keep_focus and field is ColorPickerButton and field.get_popup().visible:
+			continue
+		if field is ColorPickerButton:
+			field.color = Color(data.color[0], data.color[1], data.color[2])
+		else:
+			field.set_value_no_signal(data[key])
+	filling = false
+
+
+func _hail_changed(_value: Variant) -> void:
+	if filling:
+		return
+	if _rain_locked():
+		_fill_hail()
+		message.text = "Hail appearance is locked during recording, capture, export or replay."
+		return
+	var color: Color = fields.hail_color.color
+	var error: String = app.get_node("Hail").apply_appearance({
+		"color": [color.r, color.g, color.b],
+		"brightness": fields.hail_brightness.value, "size": fields.hail_size.value,
+	})
+	if not error.is_empty():
+		message.text = error
+		_fill_hail()
 
 
 func _water_volume_changed(value: float) -> void:
@@ -501,6 +568,9 @@ func apply_defaults() -> String:
 	hail.full_ring_out = values.full_ring_out
 	hail.quiet_threshold_db = values.quiet_threshold_db
 	hail.quiet_hold_seconds = values.quiet_hold_seconds
+	var hail_error: String = hail.apply_appearance(hail.appearance_from_preferences(values))
+	if not hail_error.is_empty():
+		warnings.append(hail_error)
 	var clouds = app.get_node("Clouds")
 	clouds.apply_rain(_rain_settings(values, clouds.rain.clock))
 	var star_defaults: Dictionary = preferences.StarSky.from_preferences(values)
@@ -557,6 +627,7 @@ func _sync_scene_preferences(menus: Dictionary, data: Dictionary) -> void:
 		if menus.has(scope):
 			for key in ["ambient_volume", "music_volume", "hail_water_volume"]:
 				menus[scope].playback[key] = data[key]
+			menus[scope].hail_appearance = app.get_node("Hail").appearance_from_preferences(data)
 	if menus.has("scene"):
 		menus.scene.cloud_rain = _rain_settings(data, 0.0)
 		if menus.scene.get("weather") is Dictionary:
@@ -575,6 +646,8 @@ func _overlay(snapshot: Dictionary, scope: String, data: Variant) -> Dictionary:
 		result.playback = data.get("playback", {})
 		if data.has("ocean"):
 			result.ocean = data.ocean
+		if data.has("hail_appearance"):
+			result.hail_appearance = data.hail_appearance
 	else:
 		result[scope] = data
 	return result
@@ -620,6 +693,8 @@ func save_menu(scope: String, button: Button) -> void:
 				data.ambient_volume = app.ambient_volume_slider.value
 				data.music_volume = app.music_volume_slider.value
 				data.hail_water_volume = app.get_node("WaterReceiver").volume
+				for key in ["color", "brightness", "size"]:
+					data["hail_" + key] = snapshot.hail_appearance[key]
 				data.record_mode = app.record_mode.selected
 				data.resolution = app.resolution_choice.selected
 				data.frame_rate = app.fps_choice.selected

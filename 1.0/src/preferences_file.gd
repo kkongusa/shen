@@ -7,7 +7,9 @@ const DEFAULTS := {
 	"midi_directory": "", "audio_directory": "", "output_directory": "",
 	"scene_file": "", "load_scene_on_start": false,
 	"ui_scale": 1.0, "ambient_volume": 0.1, "music_volume": 1.0, "hail_water_volume": 0.7,
+	"hail_color": [0.8, 0.93, 1.0], "hail_brightness": 0.0, "hail_size": 1.0,
 	"cloud_footprint_percent": 120.0,
+	"auto_adjust_instrument_clouds": true,
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
 	"pause_audio": true, "pause_capture": true, "pause_export": true,
 	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
@@ -24,6 +26,7 @@ const RANGES := {
 	"ui_scale": [0.6, 1.4, 0.1], "ambient_volume": [0.0, 1.0, 0.01],
 	"music_volume": [0.0, 1.0, 0.01],
 	"hail_water_volume": [0.0, 1.0, 0.01],
+	"hail_brightness": [0.0, 16.0, 0.01], "hail_size": [0.25, 10.0, 0.05],
 	"cloud_footprint_percent": [100.0, 200.0, 1.0],
 	"record_mode": [0, 1, 1], "resolution": [0, 4, 1], "frame_rate": [0, 2, 1],
 	"quiet_threshold_db": [-90.0, -20.0, 1.0], "quiet_hold_seconds": [0.05, 2.0, 0.05],
@@ -50,9 +53,9 @@ func validate(values: Dictionary, check_paths: bool = true) -> String:
 				return "Rain drop limit must be a whole number."
 			if value < bounds[0] or value > bounds[1] or not is_equal_approx(float(value), snappedf(float(value), float(bounds[2]))):
 				return "Preference is outside its supported range or step: " + key
-		elif key == "cloud_rain_color":
+		elif key in ["cloud_rain_color", "hail_color"]:
 			if not valid_color(value):
-				return "Invalid rain color preference."
+				return "Invalid color preference: " + key
 		elif DEFAULTS[key] is bool:
 			if not value is bool:
 				return "Invalid checkbox preference: " + key

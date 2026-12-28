@@ -165,9 +165,19 @@ application restarts.
 - **Stars:** choose the NASA texture or individually twinkling bright stars,
   observer location, UTC date/time, brightness and optional sky rotation. Stars
   are off by default and appear in a dark weather sky.
+- **Hail:** change the color, **Glow brightness** (0-16 in 0.01 steps), and
+  **Visual size multiplier** (0.25-10 in 0.05 steps) of all musical hail.
+  Try brightness 1-2 and size 2-3 for nighttime visibility. Brightness 0 uses
+  natural lighting; the defaults retain the original pale-blue, unlit hail at
+  size 1. Changes apply immediately to falling and pooled hail and remain when
+  closed. Size changes only the visible spheres, not physical collision radius,
+  MIDI timing, impact strength or splash sounds. Save as default persists the
+  appearance; scene JSON and takes also store it. Controls lock during recording,
+  capture, export and replay. Older scenes keep the current preference; older
+  takes without these settings replay with the original hail appearance.
 
 **Save as default** validates paths, saves atomically and updates the current
-controls. Closing discards unsaved edits except live rain and splash-volume
+controls. Closing discards unsaved edits except live rain, hail appearance and splash-volume
 changes. **Restore standard defaults** resets the form;
 it also clears saved menu overrides when you save the reset. Scene-specific
 overrides disappear on the next launch, without regenerating the current world
@@ -534,13 +544,34 @@ In **Clouds...** or **Performance...**, **Place above instrument** centers and
 aligns the cloud above the instrument's full footprint, sets clearance, and
 calibrates the note map. Width and depth default to 120% of the footprint
 (10% margin on each side). Change **General settings > Defaults > Default cloud
-footprint (%)** to set the size for future placements; existing clouds do not
-resize automatically. Turn on **Keep current size** for a custom cloud: placement
+footprint (%)** to set the size for future placements and automatic refits;
+changing that preference alone does not resize existing clouds.
+Turn on **Keep current size** for a custom cloud: placement
 uses the same center and clearance without resizing it. Its wispy visible edges
 may not cover every corner. Automatic fitting retains the existing height unless the range of playing-surface
 heights requires a taller cloud. Its appearance is unchanged.
-Refit after moving or rotating the instrument. This is an explicit action and
-does not move other clouds. Fitting is unavailable for water, whose surface is
+By default, manually moving or rotating an instrument also refits its linked
+ordinary clouds and Rain Canopies. Ordinary clouds receive fresh note maps and
+switch off **Aimed hail**, so hail starts at rest directly above each new strike
+point instead of travelling sideways. Unrelated clouds and conductor clouds
+stay put. A shared canopy continues to cover all its assigned instruments, and
+its manual height offset is retained.
+
+Toggle **General settings > Defaults > Auto-adjust clouds / canopies when moving
+instruments**, then **Save as default**, to enable or disable this behavior
+globally. Existing preference files default to enabled. Turning it off leaves
+linked clouds and launch maps unchanged after movement; **Place above
+instrument** remains available for an explicit refit.
+
+**Move / rotate...** updates linked clouds as part of the same undoable gesture;
+Undo/Redo restores their geometry, calibration and aimed setting along with the
+instrument. Stop related cloud/ensemble playback first. Numeric coordinates and
+click-placement refit after a short editing delay, or wait with a status message
+until playback, preview, recording, capture, export and emergence allow it.
+Already airborne hail is never teleported or steered. Scene/take restoration
+and rise/lower animation retain their existing placement and replay behavior.
+
+Fitting is unavailable for water, whose surface is
 unbounded, and fails if the fitted dimensions exceed the cloud size limits.
 Each instrument's fitting profile supplies its bounds and a collider and safe
 drop point for each mapped note; multiple notes may share a surface. Actual
@@ -552,8 +583,8 @@ expensive to render.
 Add an **Acoustic drum kit**, create a cloud, and select the kit under
 **Clouds... > MIDI - hail > Launch-map reference**. **Place above instrument**
 resizes and positions that cloud around the kit's complete footprint and
-calibrates the launch map. It does not resize other clouds. Refit after moving
-or rotating the kit. Enable
+calibrates the launch map. Linked clouds refit after manual moves and rotations
+when the global auto-adjust option is enabled. Enable
 **Include percussion channel (10)** before playing a conventional drum MIDI.
 
 The kit has five drums (kick, snare, two rack toms and floor tom), closed
@@ -763,6 +794,12 @@ It uses the same per-instance controllers, not a second playback engine:
 6. Use **Drop hail**, manual hail height, mallet timbre and instrument volume.
    Volumes range from 0 (mute) to 1. **Clear all hail** stops all clouds and
    their ringing, not just the selected one.
+   **Instrument glow**, below instrument volume, edits only the selected
+   instrument: choose off, glow on rise/off when lowered, or always on; adjust
+   color, brightness (0-16 in 0.01 steps), color blend and fade duration.
+   These share the advanced Instruments menu settings, follow instrument
+   selection and are locked during ensemble preview, capture, recording,
+   replay and export. Changing glow does not change the instrument's texture.
 7. Select a **Weather** preset and transition duration, then **Apply**.
    **Snow amount (%)** controls decorative snowfall; **Hold weather** stops
    an unfinished transition, and **Off** restores manual mood controls.
@@ -776,7 +813,14 @@ independently of the solo cloud, then use **Play ensemble**, **Pause / Resume**,
 **Stop**, **Loop ensemble**, **Rise ensemble** and **Lower ensemble**. Transport
 includes ordinary musician clouds and Rain Canopy routes; group emergence moves
 their assigned instruments, including during playback when the existing motion
-guards permit it. The master dB gain, per-instrument trims, **Auto level** and
+guards permit it. **Ensemble rise / lower (s)** sets the duration for every
+assigned instrument, including Rain Canopy players: 0.2-60 seconds, with smaller
+values moving faster. **Mixed** means their current durations differ; edit the
+value or press **Apply to all** to share the displayed duration. This changes
+the existing per-instrument settings, saved with scenes, not their positions.
+The control follows individual duration edits and is unavailable while group
+motion is blocked or already running.
+The master dB gain, per-instrument trims, **Auto level** and
 **Reset trims** use the conductor's existing mixer. Its mix is saved in scenes
 and takes, and is locked during capture, recording, replay and export.
 
@@ -786,12 +830,15 @@ The mouse wheel still scrolls the panel; change flight speed over the scene.
 Text fields and other focused windows take priority. Navigation mode turns off
 when Performance closes, and automatic flight and export retain camera control.
 
-The **Global rain and water sounds** section controls cloud rain, rain ambience,
-idle canopy rain, ambience volume and hail water splash volume. These are shared
+The **Global rain, hail and water** section controls cloud rain, rain ambience,
+idle canopy rain, ambience volume, hail water splash volume and **Hail glow
+brightness** (0-16 in 0.01 steps; 0 restores natural lighting). Adjust brightness
+while MIDI plays to compare visibility in different scenes; it shares
+**Settings > Hail** without changing hail color or size. These controls are shared
 across all clouds, not just the selected ensemble. Changes apply immediately,
 including to Rain Canopy clouds, but are locked during capture, recording, replay
-and export. Rain settings and splash volume are included in scenes and takes;
-save their defaults in General settings for future sessions.
+and export. Rain settings, hail appearance and splash volume are included in
+scenes and takes; save their defaults in General settings for future sessions.
 
 Controls follow changes made in advanced menus while preserving focused typed
 edits. The MIDI picker stays bound to the cloud that opened it, even if another

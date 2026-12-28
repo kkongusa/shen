@@ -22,6 +22,7 @@ const MAX_HEIGHT := 80.0
 const MAX_CANOPY_MANUAL_HEIGHT := 2000000.0
 const MAX_RAIN_DROPS := PreferencesFile.MAX_CLOUD_RAIN_DROPS
 const MAX_RAIN_FALL := 200.0
+const ALIGNMENT_KEYS := ["position", "rotation", "size", "rain_canopy", "natural_canopy", "canopy_manual_height_offset"]
 const RAIN_DEFAULTS := {"enabled": false, "intensity": 50.0, "clock": 0.0, "sound": false, "volume": 0.4, "idle_canopy": false,
 	"color": [0.55, 0.82, 0.92], "opacity": 0.4, "max_drops": PreferencesFile.DEFAULTS.cloud_rain_max_drops}
 const NUMBER_RANGES := {
@@ -39,6 +40,174 @@ var rain: Dictionary = RAIN_DEFAULTS.duplicate()
 var rain_audio := RainAudio.new()
 var replay_rain_clouds := {}
 var canopy_refit_due := 0
+var pending_instrument_refits := {}
+
+
+func auto_adjust_enabled() -> bool:
+	return get_parent().general_settings.values.auto_adjust_instrument_clouds
+
+
+func request_instrument_refit(id: String) -> void:
+	if auto_adjust_enabled():
+		pending_instrument_refits[id] = {"due": Time.get_ticks_msec() + 250, "waiting": ""}
+
+
+func instrument_cloud_indices(id: String) -> Array[int]:
+	var result: Array[int] = []
+	var canopies := {}
+	for conductor in conductors:
+		if not conductor.enabled:
+			continue
+		for route in conductor.routes:
+			if route.get("instrument_id", "").is_empty():
+				continue
+			canopies[route.cloud_id] = true
+			var index := find_cloud_index(route.cloud_id)
+			if route.instrument_id == id and index >= 0 and not result.has(index):
+				result.append(index)
+	for index in configurations.size():
+		if not conductors[index].enabled and not canopies.has(configurations[index].id) \
+				and not configurations[index].get("rain_canopy", false) and emitters[index].target_id == id:
+			result.append(index)
+	return result
+
+
+func instrument_refit_error(receiver: Node3D) -> String:
+	var scene := get_parent()
+	if scene.ensemble_preview_active or scene.preview_paused or scene.auto_flight.active or scene.take_capture.active \
+			or scene.offline_export.active or scene.get_node("Hail").replaying or scene.recorder.state != scene.recorder.State.IDLE:
+		return "Finish preview, flight, capture, recording, replay or export before auto-adjusting linked clouds."
+	if receiver.emergence.is_active():
+		return "Finish the instrument's emergence before auto-adjusting its clouds."
+	var indices := instrument_cloud_indices(receiver.instrument_id)
+	for conductor in conductors:
+		if conductor.enabled and (conductor.active or conductor.ensemble_cue_pending) \
+				and conductor.routes.any(func(route): return indices.has(find_cloud_index(route.cloud_id))):
+			return "Stop the instrument's ensemble or pending cue before auto-adjusting its clouds."
+		if conductor.enabled:
+			for route in conductor.routes:
+				if not indices.has(find_cloud_index(route.cloud_id)):
+					continue
+				var member: Node3D = conductor.route_instrument(route)
+				if is_instance_valid(member) and member.emergence.is_active():
+					return "Finish emergence of all instruments sharing the canopy before auto-adjusting it."
+	for index in indices:
+		if emitters[index].active or is_instance_valid(emitters[index].conductor_owner) or canopy_busy(objects[index]):
+			return "Stop the instrument's cloud or ensemble playback before auto-adjusting its clouds."
+	return ""
+
+
+func adjust_instrument_clouds(receiver: Node3D) -> String:
+	pending_instrument_refits.erase(receiver.instrument_id)
+	if not auto_adjust_enabled():
+		return ""
+	var error := instrument_refit_error(receiver)
+	if not error.is_empty():
+		return error
+	var canopy_plans: Array = []
+	var canopy_indices := {}
+	for conductor in conductors:
+		if not conductor.enabled or not conductor.routes.any(func(route): return route.get("instrument_id", "") == receiver.instrument_id):
+			continue
+		var plan: Dictionary = conductor.canopy_plan()
+		if plan.has("error"):
+			return plan.error
+		var groups := {}
+		for index in plan.groups:
+			if plan.groups[index].maps.has(receiver.instrument_id):
+				error = _alignment_position_error(plan.groups[index].position)
+				if not error.is_empty():
+					return error
+				groups[index] = plan.groups[index]
+				canopy_indices[index] = true
+		canopy_plans.append({"conductor": conductor, "plan": {"groups": groups}})
+	var ordinary_plans: Array = []
+	var scale: float = get_parent().general_settings.values.cloud_footprint_percent / 100.0
+	for index in instrument_cloud_indices(receiver.instrument_id):
+		if canopy_indices.has(index):
+			continue
+		var score: Node = emitters[index]
+		var plan: Dictionary = score.instrument_fit_plan(false, scale, score.keep_current_size)
+		if plan.has("error"):
+			return plan.error
+		error = _alignment_position_error(plan.transform.origin)
+		if not error.is_empty():
+			return error
+		ordinary_plans.append({"score": score, "plan": plan})
+	for item in ordinary_plans:
+		item.score.aimed_trajectories = false
+		item.score.apply_instrument_fit(item.plan)
+	for item in canopy_plans:
+		item.conductor.fit_canopies(item.plan)
+	return ""
+
+
+func _alignment_position_error(location: Vector3) -> String:
+	var local := to_local(location)
+	if not local.is_finite() or local != local.clamp(Vector3.ONE * -1000000.0, Vector3.ONE * 1000000.0):
+		return "An auto-adjusted cloud would exceed the world bounds. Move the instrument inward or disable auto-adjust."
+	return ""
+
+
+func instrument_cloud_snapshot(id: String) -> Dictionary:
+	var result := {}
+	for index in instrument_cloud_indices(id):
+		var geometry := {}
+		for key in ALIGNMENT_KEYS:
+			if configurations[index].has(key):
+				geometry[key] = configurations[index][key].duplicate() if configurations[index][key] is Array else configurations[index][key]
+		var score: Node = emitters[index]
+		result[configurations[index].id] = {"node": objects[index], "geometry": geometry, "target": score.target_id,
+			"map": score.launch_map.duplicate(true), "origin": score.launch_origin, "basis": score.launch_basis,
+			"centered": score.fit_centered, "aimed": score.aimed_trajectories}
+	return result
+
+
+func restore_instrument_clouds(snapshot: Dictionary) -> String:
+	for id in snapshot:
+		var index := find_cloud_index(id)
+		if index < 0 or objects[index] != snapshot[id].node or emitters[index].target_id != snapshot[id].target:
+			return "A linked cloud was removed, replaced or retargeted; its alignment cannot be restored."
+	for id in snapshot:
+		var index := find_cloud_index(id)
+		var saved: Dictionary = snapshot[id]
+		for key in ALIGNMENT_KEYS:
+			if saved.geometry.has(key):
+				configurations[index][key] = saved.geometry[key].duplicate() if saved.geometry[key] is Array else saved.geometry[key]
+			else:
+				configurations[index].erase(key)
+		update_cloud(index)
+		var score: Node = emitters[index]
+		score.fit_centered = saved.centered
+		score.aimed_trajectories = saved.aimed
+		score.apply_calibration({"map": saved.map.duplicate(true), "origin": saved.origin, "basis": saved.basis})
+	return ""
+
+
+func _adjust_pending_instruments() -> void:
+	if not auto_adjust_enabled():
+		pending_instrument_refits.clear()
+		return
+	for id in pending_instrument_refits.keys():
+		if Time.get_ticks_msec() < pending_instrument_refits[id].due:
+			continue
+		var receiver: Node3D = get_node("../Instruments").get_instrument(id)
+		if receiver == null or not receiver.enabled or instrument_cloud_indices(id).is_empty():
+			pending_instrument_refits.erase(id)
+			continue
+		var blocker := instrument_refit_error(receiver)
+		if blocker.is_empty() and not receiver.emergence.is_playable():
+			blocker = "Finish raising the instrument before refitting its launch map."
+		if not blocker.is_empty():
+			if pending_instrument_refits[id].waiting != blocker:
+				get_parent().status.text = "Cloud auto-adjust pending for %s: %s" % [receiver.instrument_label, blocker]
+				pending_instrument_refits[id].waiting = blocker
+			continue
+		var error := adjust_instrument_clouds(receiver)
+		if not error.is_empty():
+			var message := "Cloud auto-adjust for %s: %s" % [receiver.instrument_label, error]
+			get_parent().status.text = message
+			push_warning(message)
 
 
 func request_canopy_refit() -> void:
@@ -339,6 +508,7 @@ func _update_lighting(material: ShaderMaterial) -> void:
 
 
 func _process(delta: float) -> void:
+	_adjust_pending_instruments()
 	if canopy_refit_due > 0 and Time.get_ticks_msec() >= canopy_refit_due:
 		var scene = get_parent()
 		if not any_active() and not scene.ensemble_preview_active and not scene.auto_flight.active and not scene.take_capture.active and not scene.offline_export.active and not scene.get_node("Hail").replaying:
@@ -564,6 +734,7 @@ func settings_snapshot() -> Array:
 
 
 func apply_settings(data: Array) -> void:
+	pending_instrument_refits.clear()
 	restore_errors.clear()
 	while not objects.is_empty():
 		delete_cloud(objects.size() - 1)

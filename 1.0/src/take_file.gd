@@ -3,6 +3,7 @@ extends RefCounted
 const MAX_FILE_SIZE := 128 * 1024 * 1024
 const PerformanceTake = preload("res://performance_take.gd")
 const Weather = preload("res://weather.gd")
+const Hail = preload("res://hail_system.gd")
 
 var data: Dictionary
 var audio_path := ""
@@ -136,6 +137,12 @@ static func validate_score_emergence(events: Variant, settings: Dictionary, came
 
 
 func apply_at(time: float, scene: Node) -> String:
+	var hail = scene.get_node("Hail")
+	var appearance: Dictionary = data.settings.get("hail_appearance", Hail.APPEARANCE_DEFAULTS)
+	if hail.appearance != appearance:
+		var appearance_error: String = hail.apply_appearance(appearance)
+		if not appearance_error.is_empty():
+			return appearance_error
 	var samples: Array = data.samples
 	if time < float(samples[cursor].time):
 		cursor = 0

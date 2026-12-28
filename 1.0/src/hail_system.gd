@@ -12,6 +12,11 @@ const HIT_LINGER := 0.15
 const MAX_FLIGHT := 6.0
 const MAX_SIDEWAYS_SPEED := 20.0
 const TAIL_FADE_SECONDS := 0.05
+const APPEARANCE_DEFAULTS := {
+	"color": PreferencesFile.DEFAULTS.hail_color,
+	"brightness": PreferencesFile.DEFAULTS.hail_brightness,
+	"size": PreferencesFile.DEFAULTS.hail_size,
+}
 
 @onready var water: Node3D = $"../Ocean/Water"
 @onready var clouds = $"../Clouds"
@@ -29,6 +34,45 @@ var replaying := false
 var full_ring_out: bool = PreferencesFile.DEFAULTS.full_ring_out
 var quiet_threshold_db: float = PreferencesFile.DEFAULTS.quiet_threshold_db
 var quiet_hold_seconds: float = PreferencesFile.DEFAULTS.quiet_hold_seconds
+var appearance: Dictionary = APPEARANCE_DEFAULTS.duplicate(true)
+
+
+static func appearance_from_preferences(values: Dictionary) -> Dictionary:
+	return {"color": values.hail_color.duplicate(), "brightness": values.hail_brightness, "size": values.hail_size}
+
+
+static func validate_appearance(data: Variant) -> String:
+	if not data is Dictionary or not PreferencesFile.valid_color(data.get("color")):
+		return "Invalid hail appearance color."
+	for key in ["brightness", "size"]:
+		var value: Variant = data.get(key)
+		var bounds: Array = PreferencesFile.RANGES["hail_" + key]
+		if not (value is float or value is int) or not is_finite(float(value)):
+			return "Invalid hail " + key + "."
+		if value < bounds[0] or value > bounds[1] or not is_equal_approx(float(value), snappedf(float(value), bounds[2])):
+			return "Hail %s is outside its supported range or step." % key
+	return ""
+
+
+func apply_appearance(data: Dictionary) -> String:
+	var error := validate_appearance(data)
+	if not error.is_empty():
+		return error
+	appearance = data.duplicate(true)
+	_update_appearance()
+	return ""
+
+
+func _update_appearance() -> void:
+	if ice_material == null:
+		return
+	var color := Color(appearance.color[0], appearance.color[1], appearance.color[2])
+	ice_material.albedo_color = color
+	ice_material.emission_enabled = appearance.brightness > 0.0
+	ice_material.emission = color
+	ice_material.emission_energy_multiplier = appearance.brightness
+	ice_mesh.radius = RADIUS * appearance.size
+	ice_mesh.height = RADIUS * appearance.size * 2.0
 
 
 static func owner_of(node: Node) -> Node:
@@ -127,9 +171,9 @@ func _new_stone() -> RigidBody3D:
 		ice_mesh.radius = RADIUS
 		ice_mesh.height = RADIUS * 2.0
 		ice_material = StandardMaterial3D.new()
-		ice_material.albedo_color = Color(0.8, 0.93, 1.0)
 		ice_material.roughness = 0.18
 		ice_material.metallic = 0.15
+		_update_appearance()
 		ice_shape = SphereShape3D.new()
 		ice_shape.radius = RADIUS
 		ice_physics = PhysicsMaterial.new()

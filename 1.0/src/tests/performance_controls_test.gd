@@ -1,6 +1,7 @@
 extends SceneTree
 
 var failures := 0
+var preferences_path := "user://performance-controls-%d.cfg" % Time.get_ticks_usec()
 
 
 func check(condition: bool, message: String) -> void:
@@ -26,6 +27,117 @@ func navigation_key(pressed: bool) -> void:
 	event.pressed = pressed
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
+
+
+func test_hail_brightness(scene: Node) -> void:
+	var panel = scene.performance_controls
+	var hail = scene.get_node("Hail")
+	var general = scene.general_settings
+	var saved: Dictionary = hail.appearance.duplicate(true)
+	check(hail.apply_appearance({"color": [0.25, 0.5, 1.0], "size": 3.0, "brightness": 0.0}).is_empty(), "configure hail for the shared performance brightness control")
+	check(panel.emitter() == null and panel.numbers.hail_brightness.editable, "global brightness is available without a selected cloud")
+	panel.numbers.hail_brightness.value = 0.01
+	check(is_equal_approx(hail.ice_material.emission_energy_multiplier, 0.01) and hail.ice_material.emission_enabled
+		and hail.appearance.color == [0.25, 0.5, 1.0] and hail.appearance.size == 3.0,
+		"performance brightness immediately updates the hail material in 0.01 increments without changing color or size")
+	general.pressed.emit()
+	check(is_equal_approx(general.fields.hail_brightness.value, 0.01), "General settings opens with the Performance hail brightness")
+	panel.numbers.hail_brightness.value = 2.0
+	check(general.fields.hail_brightness.value == 2.0, "Performance updates an already-open General settings brightness control")
+	general.fields.hail_brightness.value = 0.25
+	panel._refresh()
+	check(panel.numbers.hail_brightness.value == 0.25, "Performance follows brightness changes from General settings")
+	general.tabs.current_tab = general.tabs.get_node("Hail").get_index()
+	var size_edit: LineEdit = general.fields.hail_size.get_line_edit()
+	size_edit.grab_focus()
+	await ticks(1)
+	size_edit.text = "4.5"
+	panel.numbers.hail_brightness.value = 0.5
+	check(size_edit.has_focus() and size_edit.text == "4.5", "brightness synchronization preserves an in-progress General settings size edit")
+	general.fields.hail_size.apply()
+	check(hail.appearance.size == 4.5, "the preserved hail size edit still commits")
+	general.dialog.hide()
+	panel.dialog.grab_focus()
+	var scroll: ScrollContainer = panel.dialog.find_children("*", "ScrollContainer", true, false)[0]
+	scroll.ensure_control_visible(panel.numbers.hail_brightness)
+	var edit: LineEdit = panel.numbers.hail_brightness.get_line_edit()
+	edit.grab_focus()
+	await ticks(1)
+	edit.text = "0.03"
+	panel._refresh()
+	check(edit.has_focus() and edit.text == "0.03", "performance refresh preserves a focused typed brightness edit")
+	edit.release_focus()
+	check(is_equal_approx(hail.appearance.brightness, 0.03), "typed performance brightness commits on focus loss")
+	panel.numbers.hail_brightness.value = 0.0
+	check(not hail.ice_material.emission_enabled, "zero performance brightness restores naturally lit hail")
+	check(hail.apply_appearance(saved).is_empty(), "restore original hail appearance after the brightness checks")
+	panel._refresh()
+	scroll.scroll_vertical = 0
+
+
+func test_instrument_glow(scene: Node) -> void:
+	var panel = scene.performance_controls
+	var manager = scene.get_node("Instruments")
+	var mallet = manager.get_instrument("xylophone")
+	var other = manager.get_instrument("drum")
+	var saved: Dictionary = mallet.glow.settings.duplicate(true)
+	var other_saved: Dictionary = other.glow.settings.duplicate(true)
+	panel.instrument_glow_mode.item_selected.emit(2)
+	panel.instrument_glow_color.color_changed.emit(Color(0.25, 0.5, 1.0))
+	panel.numbers.glow_energy.value = 0.01
+	panel.numbers.glow_tint.value = 0.5
+	panel.numbers.glow_fade_seconds.value = 0.2
+	check(mallet.glow.settings.mode == "always" and is_equal_approx(mallet.glow.settings.energy, 0.01)
+		and mallet.glow.settings.tint == 0.5 and is_equal_approx(mallet.glow.settings.fade_seconds, 0.2)
+		and mallet.glow.settings.color == [0.25, 0.5, 1.0] and not mallet.glow.bindings.is_empty()
+		and other.glow.settings == other_saved, "Performance applies faint colored glow only to the selected instrument")
+	var editor = scene.xylophone_controls
+	editor.select_instance(mallet.instrument_id)
+	check(is_equal_approx(editor.glow_inputs.energy.value, 0.01), "advanced Instruments controls follow Performance glow")
+	editor.glow_inputs.energy.value = 0.02
+	check(is_equal_approx(panel.numbers.glow_energy.value, 0.02), "Performance follows advanced instrument glow changes")
+	var scroll: ScrollContainer = panel.dialog.find_children("*", "ScrollContainer", true, false)[0]
+	scroll.ensure_control_visible(panel.numbers.glow_energy)
+	panel.dialog.grab_focus()
+	var edit: LineEdit = panel.numbers.glow_energy.get_line_edit()
+	edit.grab_focus()
+	await ticks(1)
+	edit.text = "0.03"
+	panel._refresh()
+	check(edit.has_focus() and edit.text == "0.03", "Performance refresh preserves a focused glow brightness edit")
+	panel.instrument_choice.select(1)
+	panel.instrument_choice.item_selected.emit(1)
+	await ticks(1)
+	check(is_equal_approx(mallet.glow.settings.energy, 0.03) and other.glow.settings == other_saved
+		and panel.numbers.glow_energy.value == other_saved.energy and panel.instrument_glow_mode.selected == 0,
+		"switching instruments commits typed glow only to its original instance and displays the new instance")
+	panel.instrument_choice.select(0)
+	panel.instrument_choice.item_selected.emit(0)
+	var before_lock: Dictionary = mallet.glow.settings.duplicate(true)
+	for operation in ["capture", "export", "record", "replay", "preview"]:
+		match operation:
+			"capture": scene.take_capture.active = true
+			"export": scene.offline_export.active = true
+			"record": scene.recorder.state = scene.recorder.State.RECORDING
+			"replay": scene.get_node("Hail").replaying = true
+			"preview": scene.ensemble_preview_active = true
+		panel._refresh()
+		check(panel.instrument_glow_mode.disabled and panel.instrument_glow_color.disabled
+			and manager.Glow.RANGES.keys().all(func(key): return not panel.numbers["glow_" + key].editable),
+			"all Performance glow controls lock during " + operation)
+		panel.numbers.glow_energy.value = 0.9
+		panel.instrument_glow_mode.item_selected.emit(0)
+		check(mallet.glow.settings == before_lock and is_equal_approx(panel.numbers.glow_energy.value, 0.03)
+			and panel.instrument_glow_mode.selected == 2, "locked glow edits are rejected and controls restored during " + operation)
+		match operation:
+			"capture": scene.take_capture.active = false
+			"export": scene.offline_export.active = false
+			"record": scene.recorder.state = scene.recorder.State.IDLE
+			"replay": scene.get_node("Hail").replaying = false
+			"preview": scene.ensemble_preview_active = false
+		panel._refresh()
+	check(mallet.glow.configure(saved).is_empty(), "restore original instrument glow")
+	scroll.scroll_vertical = 0
 
 
 func test_camera_navigation(scene: Node) -> void:
@@ -147,6 +259,7 @@ func click(button: Button) -> void:
 func _run() -> void:
 	var scene = load("res://waves1.tscn").instantiate()
 	scene.use_preferences = false
+	scene.preferences_path = preferences_path
 	root.add_child(scene)
 	await process_frame
 	scene.island_controls.enabled.button_pressed = false
@@ -183,6 +296,8 @@ func _run() -> void:
 	panel.pressed.emit()
 	await ticks(3)
 	check(panel.dialog.visible and not panel.dialog.exclusive, "the compact performance panel opens non-modally")
+	await test_hail_brightness(scene)
+	await test_instrument_glow(scene)
 	await test_camera_navigation(scene)
 	var scroll: ScrollContainer = panel.dialog.find_children("*", "ScrollContainer", true, false)[0]
 	check(scroll.get_child(0).get_combined_minimum_size().x <= scroll.size.x, "compact controls fit without clipping horizontal content")
@@ -242,9 +357,20 @@ func _run() -> void:
 	general.pressed.emit()
 	check(is_equal_approx(general.fields.hail_water_volume.value, 0.3), "general settings show the performance panel's water volume")
 	general.fields.hail_water_volume.value = 0.61
+	panel.numbers.hail_brightness.value = 2.0
+	check(score.active and general.fields.hail_brightness.value == 2.0 and hail.ice_material.emission_energy_multiplier == 2.0,
+		"Performance changes hail visibility during MIDI playback and synchronizes General settings")
+	general.fields.hail_brightness.value = 0.01
+	var saved_glow: Dictionary = mallet.glow.settings.duplicate(true)
+	panel.instrument_glow_mode.item_selected.emit(2)
+	panel.numbers.glow_energy.value = 0.01
+	check(score.active and is_equal_approx(mallet.glow.settings.energy, 0.01) and not mallet.glow.bindings.is_empty(),
+		"individual glow updates live without stopping MIDI playback")
+	check(mallet.glow.configure(saved_glow).is_empty(), "restore instrument glow after the playback check")
 	panel._refresh()
 	check(score.active and is_equal_approx(panel.numbers.water_volume.value, 0.61),
 		"performance panel follows live global splash changes during MIDI playback")
+	check(is_equal_approx(panel.numbers.hail_brightness.value, 0.01), "Performance follows live global hail brightness during MIDI playback")
 	score.stop()
 	for operation in ["capture", "export", "record", "replay"]:
 		match operation:
@@ -256,9 +382,13 @@ func _run() -> void:
 		panel._refresh()
 		check(not general.fields.hail_water_volume.editable and not panel.numbers.water_volume.editable,
 			"both splash controls lock during " + operation)
+		check(not general.fields.hail_brightness.editable and not panel.numbers.hail_brightness.editable, "both hail brightness controls lock during " + operation)
 		general.fields.hail_water_volume.value = 0.8
 		panel.numbers.water_volume.value = 0.9
 		check(is_equal_approx(scene.get_node("WaterReceiver").volume, 0.61), "locked splash controls cannot change volume during " + operation)
+		general.fields.hail_brightness.value = 0.8
+		panel.numbers.hail_brightness.value = 0.9
+		check(is_equal_approx(hail.appearance.brightness, 0.01) and is_equal_approx(panel.numbers.hail_brightness.value, 0.01), "locked brightness changes are rejected and restored during " + operation)
 		match operation:
 			"capture": scene.take_capture.active = false
 			"export": scene.offline_export.active = false
@@ -268,6 +398,7 @@ func _run() -> void:
 		panel._refresh()
 		check(general.fields.hail_water_volume.editable and panel.numbers.water_volume.editable,
 			"both splash controls unlock after " + operation)
+		check(general.fields.hail_brightness.editable and panel.numbers.hail_brightness.editable, "both hail brightness controls unlock after " + operation)
 	general.dialog.get_cancel_button().pressed.emit()
 	mallet.set_volume(0.5)
 	await ticks(8)
@@ -325,6 +456,8 @@ func _run() -> void:
 	scene.queue_free()
 	await process_frame
 	await _test_ensemble()
+	if FileAccess.file_exists(preferences_path):
+		check(DirAccess.remove_absolute(ProjectSettings.globalize_path(preferences_path)) == OK, "remove isolated performance preferences")
 	print("Performance controls and resource pools: ", "PASS" if failures == 0 else "FAIL")
 	quit(0 if failures == 0 else 1)
 
@@ -343,6 +476,7 @@ func _test_ensemble() -> void:
 	midi.close()
 	var scene = load("res://waves1.tscn").instantiate()
 	scene.use_preferences = false
+	scene.preferences_path = preferences_path
 	root.add_child(scene)
 	await process_frame
 	scene.island_controls.enabled.button_pressed = false
@@ -390,6 +524,37 @@ func _test_ensemble() -> void:
 	panel.ensemble_choice.item_selected.emit(1)
 	check(panel.ensemble() == other and panel.actions.ensemble_play.disabled,
 		"switching ensembles does not operate the original conductor")
+	check(not panel.numbers.ensemble_duration.editable and panel.actions.ensemble_duration_apply.disabled,
+		"ensemble duration requires assigned instruments")
+	panel.ensemble_choice.select(0)
+	panel.ensemble_choice.item_selected.emit(0)
+	kit.emergence.duration = 0.4
+	panel._refresh()
+	check(panel.ensemble_duration_status.text == "Mixed" and mallet.emergence.duration == 0.2,
+		"individual duration differences are shown without changing the ensemble")
+	panel.actions.ensemble_duration_apply.pressed.emit()
+	check(mallet.emergence.duration == 0.2 and kit.emergence.duration == 0.2 and panel.ensemble_duration_status.text.is_empty(),
+		"Apply to all shares even an unchanged displayed duration with ordinary and Rain Canopy players")
+	var pose: Transform3D = mallet.global_transform
+	panel.numbers.ensemble_duration.value = 0.3
+	check(is_equal_approx(mallet.emergence.duration, 0.3) and is_equal_approx(kit.emergence.duration, 0.3)
+		and mallet.global_transform == pose, "ensemble duration updates all assigned instruments without moving them")
+	scene.get_node("Hail").replaying = true
+	panel._refresh()
+	panel.numbers.ensemble_duration.value = 0.9
+	check(not panel.numbers.ensemble_duration.editable and is_equal_approx(mallet.emergence.duration, 0.3)
+		and is_equal_approx(kit.emergence.duration, 0.3), "replay rejects duration edits before any ensemble member changes")
+	scene.get_node("Hail").replaying = false
+	panel._refresh()
+	var duration_edit: LineEdit = panel.numbers.ensemble_duration.get_line_edit()
+	duration_edit.grab_focus()
+	await process_frame
+	duration_edit.text = "1.2"
+	check(duration_edit.has_focus() and conductor.set_enabled(false).is_empty(), "disable a conductor with an unfinished duration edit")
+	panel._refresh()
+	check(panel.ensemble() == other and is_equal_approx(mallet.emergence.duration, 0.3)
+		and is_equal_approx(kit.emergence.duration, 0.3), "an unfinished duration edit is discarded when its conductor disappears")
+	check(conductor.set_enabled(true).is_empty(), "restore the conductor after the duration edit check")
 	panel.ensemble_choice.select(0)
 	panel.ensemble_choice.item_selected.emit(0)
 	panel.numbers.ensemble_gain.value = -3.0
@@ -552,12 +717,16 @@ func _test_ensemble() -> void:
 	hail.replaying = false
 	panel._refresh()
 	panel.actions.ensemble_lower.pressed.emit()
+	check(is_equal_approx(mallet.emergence.motion_duration, 0.3) and is_equal_approx(kit.emergence.motion_duration, 0.3)
+		and not panel.numbers.ensemble_duration.editable, "actual ensemble lowering uses the shared duration and locks edits until motion finishes")
 	var deadline := Time.get_ticks_msec() + 15000
 	while (mallet.emergence.is_active() or kit.emergence.is_active()) and Time.get_ticks_msec() < deadline:
 		await ticks(1)
 	check(conductor.active and mallet.emergence.is_at_submerged_target() and kit.emergence.is_at_submerged_target(),
 		"panel lowers every assigned instrument while the ensemble plays")
 	panel.actions.ensemble_rise.pressed.emit()
+	check(is_equal_approx(mallet.emergence.motion_duration, 0.3) and is_equal_approx(kit.emergence.motion_duration, 0.3),
+		"actual ensemble rising uses the same shared duration")
 	deadline = Time.get_ticks_msec() + 15000
 	while (mallet.emergence.is_active() or kit.emergence.is_active()) and Time.get_ticks_msec() < deadline:
 		await ticks(1)

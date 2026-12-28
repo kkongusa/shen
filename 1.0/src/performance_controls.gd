@@ -14,6 +14,7 @@ var cloud_choice: OptionButton
 var instrument_choice: OptionButton
 var ensemble_choice: OptionButton
 var ensemble_status: Label
+var ensemble_duration_status: Label
 var ensemble_mix_rows: VBoxContainer
 var ensemble_mix_inputs := {}
 var ensemble_mix_labels := {}
@@ -30,6 +31,8 @@ var numbers: Dictionary = {}
 var actions: Dictionary = {}
 var toggles: Dictionary = {}
 var sound: OptionButton
+var instrument_glow_mode: OptionButton
+var instrument_glow_color: ColorPickerButton
 var progress: Label
 var message: Label
 var refresh_clock := 0.0
@@ -159,6 +162,7 @@ func _ready() -> void:
 	sound.item_selected.connect(func(index): receiver().sound_bank = index)
 	row = _row(layout, "Instrument volume")
 	_number(row, "volume", 0.0, 1.0, 0.01, func(value): receiver().set_volume(value))
+	_build_instrument_glow(layout)
 	_toggle(layout, "ring_out", "Full sample ring-out (global)", func(value): hail.full_ring_out = value)
 	row = _row(layout, "Weather")
 	weather_choice = OptionButton.new()
@@ -376,6 +380,15 @@ func _build_ensemble_controls(layout: VBoxContainer) -> void:
 	_button(transport, "ensemble_stop", "Stop", func(): _ensemble_action("stop"))
 	_button(transport, "ensemble_rise", "Rise ensemble", func(): _ensemble_action("rise"))
 	_button(transport, "ensemble_lower", "Lower ensemble", func(): _ensemble_action("lower"))
+	row = _row(layout, "Ensemble rise / lower (s)")
+	var duration_limits: Array = instruments.Emergence.RANGES.duration
+	_number(row, "ensemble_duration", duration_limits[0], duration_limits[1], 0.1, _ensemble_duration, false)
+	_button(row, "ensemble_duration_apply", "Apply to all", func():
+		_commit_focus()
+		_ensemble_duration(numbers.ensemble_duration.value)
+	)
+	ensemble_duration_status = Label.new()
+	row.add_child(ensemble_duration_status)
 	_toggle(layout, "ensemble_loop", "Loop ensemble", func(value): _ensemble_loop(value))
 	row = _row(layout, "Ensemble volume (dB)")
 	_number(row, "ensemble_gain", clouds.CloudConductor.MIN_GAIN_DB, clouds.CloudConductor.MAX_GAIN_DB,
@@ -390,7 +403,7 @@ func _build_ensemble_controls(layout: VBoxContainer) -> void:
 	layout.add_child(ensemble_status)
 	layout.add_child(HSeparator.new())
 	var sound_title := Label.new()
-	sound_title.text = "Global rain and water sounds (all clouds)"
+	sound_title.text = "Global rain, hail and water (all clouds)"
 	layout.add_child(sound_title)
 	var rain_options := HFlowContainer.new()
 	layout.add_child(rain_options)
@@ -402,8 +415,12 @@ func _build_ensemble_controls(layout: VBoxContainer) -> void:
 	row = _row(layout, "Hail water splash volume (0-1)")
 	_number(row, "water_volume", 0.0, 1.0, 0.01, _water_volume_changed)
 	numbers.water_volume.tooltip_text = "Water splash volume for hail from every cloud."
+	row = _row(layout, "Hail glow brightness (0 = no glow)")
+	var hail_limits: Array = hail.PreferencesFile.RANGES.hail_brightness
+	_number(row, "hail_brightness", hail_limits[0], hail_limits[1], hail_limits[2], _hail_brightness_changed, false)
+	numbers.hail_brightness.tooltip_text = "Live self-illumination for all musical hail. Shares Settings > Hail; preserves hail color and size."
 	var note := Label.new()
-	note.text = "Rain and splash controls apply to all clouds. Save their defaults in Settings."
+	note.text = "Rain, hail brightness and splash controls apply to all clouds. Save defaults in Settings."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.x = 520
 	layout.add_child(note)
@@ -411,6 +428,56 @@ func _build_ensemble_controls(layout: VBoxContainer) -> void:
 	title = Label.new()
 	title.text = "Individual cloud and instrument"
 	layout.add_child(title)
+
+
+func _build_instrument_glow(layout: VBoxContainer) -> void:
+	var row := _row(layout, "Instrument glow")
+	instrument_glow_mode = OptionButton.new()
+	for label in ["Glow off", "Glow on rise / off when lowered", "Glow always on"]:
+		instrument_glow_mode.add_item(label)
+	row.add_child(instrument_glow_mode)
+	instrument_glow_mode.item_selected.connect(func(index): _change_instrument_glow("mode", instruments.Glow.MODES[index]))
+	instrument_glow_color = ColorPickerButton.new()
+	instrument_glow_color.custom_minimum_size = Vector2(70, 28)
+	instrument_glow_color.edit_alpha = false
+	row.add_child(instrument_glow_color)
+	instrument_glow_color.color_changed.connect(func(color): _change_instrument_glow("color", [color.r, color.g, color.b]))
+	for key in instruments.Glow.RANGES:
+		row = _row(layout, {"energy": "Instrument glow brightness", "tint": "Glow color blend (0 = original, 1 = selected)", "fade_seconds": "Glow fade in / out (s, 0 = instant)"}[key])
+		var limits: Array = instruments.Glow.RANGES[key]
+		_number(row, "glow_" + key, limits[0], limits[1], limits[2], func(value): _change_instrument_glow(key, value), false)
+
+
+func _change_instrument_glow(key: String, value: Variant) -> void:
+	var selected := receiver()
+	if selected == null:
+		_report("Select an instrument before adjusting its glow.")
+		return
+	var settings: Dictionary = selected.glow.settings.duplicate(true)
+	settings[key] = value
+	var error: String = selected.glow.configure(settings)
+	if not error.is_empty():
+		_refresh_instrument_glow(true)
+	_report(error)
+
+
+func _refresh_instrument_glow(discard_edits: bool = false) -> void:
+	var selected := receiver()
+	var locked: bool = selected == null or selected.glow.locked()
+	var changed := discard_edits or displayed_instrument != instrument_id
+	instrument_glow_mode.disabled = locked
+	instrument_glow_color.disabled = locked
+	if changed or locked:
+		instrument_glow_color.get_popup().hide()
+	if selected != null:
+		instrument_glow_mode.select(instruments.Glow.MODES.find(selected.glow.settings.mode))
+		if not instrument_glow_color.get_popup().visible:
+			var color: Array = selected.glow.settings.color
+			instrument_glow_color.color = Color(color[0], color[1], color[2])
+	for key in instruments.Glow.RANGES:
+		numbers["glow_" + key].editable = not locked
+		if selected != null:
+			_sync_number("glow_" + key, selected.glow.settings[key], changed)
 
 
 func _row(parent: Node, title: String) -> HBoxContainer:
@@ -485,6 +552,19 @@ func _change_rain(key: String, value: Variant) -> void:
 	_report(error)
 
 
+func _hail_brightness_changed(value: float) -> void:
+	if _water_volume_locked():
+		numbers.hail_brightness.set_value_no_signal(hail.appearance.brightness)
+		_report("Hail brightness is locked during recording, capture, export or replay.")
+		return
+	var appearance: Dictionary = hail.appearance.duplicate(true)
+	appearance.brightness = value
+	var error: String = hail.apply_appearance(appearance)
+	if error.is_empty() and app.general_settings.dialog.visible:
+		app.general_settings._fill_hail(true)
+	_report(error)
+
+
 func _ensemble_action(action: String) -> void:
 	_commit_focus()
 	var current := ensemble()
@@ -539,6 +619,27 @@ func _ensemble_gain(value: float, instrument_id: String = "") -> void:
 		return
 	var current := ensemble()
 	_report("Select an enabled conductor first." if current == null else current.set_mix_gain(value, instrument_id))
+
+
+func _ensemble_duration(value: float) -> void:
+	if ensemble_transitioning:
+		return
+	var current := ensemble()
+	var error := Stage.guard(app, current, true)
+	if error.is_empty() and current.ensemble_cue_pending:
+		error = "An ensemble cue is already in progress."
+	var limits: Array = instruments.Emergence.RANGES.duration
+	if error.is_empty() and (not is_finite(value) or value < limits[0] or value > limits[1]):
+		error = "Ensemble rise / lower duration must be between %.1f and %.0f seconds." % limits
+	var members := {}
+	if error.is_empty():
+		members = Stage.members(app, current, true)
+		error = members.get("error", "")
+	if error.is_empty():
+		for item in members.items:
+			item.instrument.emergence.duration = value
+		instruments.changed.emit()
+	_report(error)
 
 
 func _sun_number(parent: Node, key: String, minimum: float, maximum: float, step: float, action: Callable, slider: bool = false) -> void:
@@ -637,11 +738,12 @@ func _refresh_ensemble() -> void:
 	if ensemble() == null:
 		var focused := dialog.gui_get_focus_owner()
 		if not ensemble_id.is_empty() and focused != null and (focused == numbers.ensemble_gain.get_line_edit() \
+				or focused == numbers.ensemble_duration.get_line_edit() \
 				or ensemble_mix_inputs.values().any(func(input): return focused == input.get_line_edit())):
 			ensemble_transitioning = true
 			focused.release_focus()
 			ensemble_transitioning = false
-			message.text = "Uncommitted ensemble mix edit discarded because its conductor is no longer available."
+			message.text = "Uncommitted ensemble edit discarded because its conductor is no longer available."
 		ensemble_id = items[0][0] if not items.is_empty() else ""
 	var has_ensemble := not items.is_empty()
 	if not has_ensemble:
@@ -666,11 +768,23 @@ func _refresh_ensemble() -> void:
 	actions.ensemble_lower.disabled = not motion_error.is_empty()
 	actions.ensemble_rise.tooltip_text = motion_error
 	actions.ensemble_lower.tooltip_text = motion_error
+	numbers.ensemble_duration.editable = motion_error.is_empty()
+	actions.ensemble_duration_apply.disabled = not motion_error.is_empty()
+	numbers.ensemble_duration.tooltip_text = motion_error if not motion_error.is_empty() else \
+		"Seconds for all assigned instruments, including Rain Canopy players. Smaller is faster. Mixed: edit the value or use Apply to all to share the displayed duration."
 
 	var labels := {}
+	var assigned: Array = []
 	if current != null:
-		for instrument in current.mix_instruments().values():
+		assigned = current.mix_instruments().values()
+		for instrument in assigned:
 			labels[instrument.instrument_id] = instrument.instrument_label
+	ensemble_duration_status.text = ""
+	if not assigned.is_empty():
+		var seconds: float = assigned[0].emergence.duration
+		_sync_number("ensemble_duration", seconds, displayed_ensemble != ensemble_id)
+		if assigned.any(func(instrument): return not is_equal_approx(instrument.emergence.duration, seconds)):
+			ensemble_duration_status.text = "Mixed"
 	if labels != ensemble_mix_labels:
 		ensemble_mix_labels = labels
 		ensemble_mix_inputs.clear()
@@ -780,8 +894,11 @@ func _refresh() -> void:
 	sound.disabled = selected == null or selected.instrument_type != "mallet" or replay
 	if not sound.disabled:
 		sound.select(selected.sound_bank)
+	_refresh_instrument_glow()
 	numbers.water_volume.editable = not _water_volume_locked()
 	_sync_number("water_volume", app.get_node("WaterReceiver").volume)
+	numbers.hail_brightness.editable = not _water_volume_locked()
+	_sync_number("hail_brightness", hail.appearance.brightness)
 	var busy: bool = app.take_capture.active or app.offline_export.active or app.recorder.state != app.recorder.State.IDLE
 	actions.capture.disabled = busy or app.preview_paused or replay
 	actions.stop_capture.disabled = not app.take_capture.active

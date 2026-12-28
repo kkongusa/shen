@@ -31,6 +31,8 @@ func _run() -> void:
 	water.get_node("WaterSprayEmitter").visible = false
 	var manager = scene.get_node("Instruments")
 	var hail = scene.get_node("Hail")
+	var appearance := {"color": [0.2, 0.8, 1.0], "brightness": 2.0, "size": 3.0}
+	check(hail.apply_appearance(appearance).is_empty(), "configure visible hail before the actual MIDI performance")
 	var actual_hits: Array = []
 	hail.collided.connect(func(body, receiver, note):
 		actual_hits.append({"hail": body.get_meta("launch_id"), "receiver": receiver.instrument_id, "note": note, "position": body.global_position})
@@ -119,6 +121,7 @@ func _run() -> void:
 		return
 	check(take.data.performance[0].hail.size() == 1, "take begins with the already-airborne stone")
 	check(is_equal_approx(take.data.settings.playback.hail_water_volume, 0.32), "take records the global splash volume")
+	check(take.data.settings.hail_appearance == appearance, "take captures the exact hail color, brightness and visual size")
 	check(take.data.version == 4 and take.data.impact_events.size() == actual_hits.size() and actual_hits.size() >= 3, "current takes record every actual contact, including drum and water impacts")
 	for index_hit in mini(actual_hits.size(), take.data.impact_events.size()):
 		var actual: Dictionary = actual_hits[index_hit]
@@ -165,6 +168,9 @@ func _run() -> void:
 	var replay_mallet = replay.get_node("Instruments").get_instrument(mallet.instrument_id)
 	check(replay_mallet.quiet_tail_override and replay_mallet.quiet_threshold_db == -55.0 and is_equal_approx(replay_mallet.quiet_hold_seconds, 0.2), "replay restores the initial per-instance tail override")
 	check(replay.get_node("Hail").bodies.size() == 1 and replay.get_node("Hail").bodies[0].global_position.is_equal_approx(original_position), "replay restores exact initial airborne position")
+	var replay_hail = replay.get_node("Hail")
+	check(replay_hail.appearance == appearance and replay_hail.ice_material.emission_enabled
+		and is_equal_approx(replay_hail.ice_mesh.radius, replay_hail.RADIUS * 3.0), "offline hail uses the captured emissive material and visual size")
 	var before: Vector3 = replay.get_node("Hail").bodies[0].global_position
 	await ticks(3)
 	check(replay.get_node("Hail").bodies[0].global_position == before, "offline hail never advances with wall-clock physics")
@@ -189,8 +195,15 @@ func _run() -> void:
 		check(replay.get_node("Instruments").get_instrument(mallet.instrument_id).global_position.is_equal_approx(moved_position), "replay restores independent receiver movement")
 		check(replay_mallet.quiet_tail_override and replay_mallet.quiet_threshold_db == -48.0 and is_equal_approx(replay_mallet.quiet_hold_seconds, 0.35), "replay restores tail overrides edited during capture")
 	var invalid: Dictionary = take.data.duplicate(true)
-	invalid.performance[0].hail[0][1] = "bad"
+	replay_take.data.settings.erase("hail_appearance")
+	check(replay_take.apply_at(0.0, replay).is_empty() and replay_hail.appearance == replay_hail.APPEARANCE_DEFAULTS,
+		"older takes restore the original hail appearance rather than inheriting live preferences")
+	invalid.settings.hail_appearance.color = "bad"
 	var invalid_path := prefix + "-invalid.json"
+	_write(invalid_path, invalid)
+	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "malformed captured hail appearance fails explicitly")
+	invalid = take.data.duplicate(true)
+	invalid.performance[0].hail[0][1] = "bad"
 	_write(invalid_path, invalid)
 	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "malformed performance positions fail explicitly")
 	invalid = take.data.duplicate(true)

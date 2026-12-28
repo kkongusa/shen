@@ -374,6 +374,11 @@ func fit_above_instrument(keep_size: bool = false, scale: float = FIT_FOOTPRINT_
 	var plan := instrument_fit_plan(false, scale, keep_size)
 	if plan.has("error"):
 		return plan.error
+	apply_instrument_fit(plan)
+	return ""
+
+
+func apply_instrument_fit(plan: Dictionary) -> void:
 	var index: int = manager.objects.find(cloud)
 	var pose: Transform3D = plan.transform
 	var points: Dictionary = instrument.launch_points()
@@ -382,7 +387,6 @@ func fit_above_instrument(keep_size: bool = false, scale: float = FIT_FOOTPRINT_
 	manager.configurations[index].size = [plan.size.x, plan.size.y, plan.size.z]
 	manager.place_cloud(index, pose.origin, pose.basis)
 	apply_calibration({"map": points, "origin": plan.calibration_origin, "basis": cloud.global_basis.orthonormalized()})
-	return ""
 
 
 func _status(message: String) -> void:

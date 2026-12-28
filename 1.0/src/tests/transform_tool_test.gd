@@ -350,6 +350,113 @@ func clouds_and_fires(scene: Node) -> void:
 	scene.island_controls.enabled.button_pressed = false
 
 
+func auto_adjust_clouds(scene: Node, receiver: Node3D) -> void:
+	var clouds = scene.get_node("Clouds")
+	var tool = scene.transform_tool
+	var other = scene.instruments.get_instrument("xylophone")
+	var other_pose: Transform3D = other.global_transform
+	var other_enabled: bool = other.enabled
+	check(other.set_enabled(true).is_empty(), "enable a second player for a shared canopy")
+	other.move_receiver(receiver.global_position + Vector3(30, 0, 0))
+	var first_index: int = clouds.objects.size()
+	var ordinary_index: int = clouds.create_cloud()
+	var unrelated_index: int = clouds.create_cloud()
+	var canopy_index: int = clouds.create_cloud()
+	var conductor_index: int = clouds.create_cloud()
+	var score: Node = clouds.emitters[ordinary_index]
+	var conductor: Node = clouds.conductors[conductor_index]
+	check(score.set_target(receiver.instrument_id).is_empty() and score.fit_above_instrument().is_empty()
+		and score.load_file(ProjectSettings.globalize_path("res://demo.mid")).is_empty(), "configure an ordinary instrument cloud")
+	check(clouds.emitters[unrelated_index].set_target(other.instrument_id).is_empty()
+		and conductor.set_enabled(true).is_empty()
+		and conductor.set_route(clouds.configurations[canopy_index].id, [], [], true, 0, receiver.instrument_id).is_empty()
+		and conductor.set_route(clouds.configurations[canopy_index].id, [], [], true, 0, other.instrument_id).is_empty(),
+		"associate one Rain Canopy with two instruments")
+	await ticks(25)
+	clouds.move_cloud(ordinary_index, clouds.objects[ordinary_index].position + Vector3(3, 0, 0))
+	check(score.set_aimed_trajectories(true).is_empty(), "start with a deliberately offset, aimed cloud")
+	var before: Dictionary = clouds.instrument_cloud_snapshot(receiver.instrument_id)
+	var unrelated_pose: Transform3D = clouds.objects[unrelated_index].global_transform
+	var conductor_pose: Transform3D = conductor.cloud.global_transform
+	tool.open_object("instrument", receiver.instrument_id)
+	var original := receiver.global_transform
+	check(tool.begin_edit("test") and tool.translate_by(Vector3(6, 2, -4)), "moving an instrument auto-adjusts its linked clouds")
+	tool.finish_edit()
+	var after: Dictionary = clouds.instrument_cloud_snapshot(receiver.instrument_id)
+	check(after != before and not score.aimed_trajectories and score.launch_map == receiver.launch_points()
+		and clouds.objects[unrelated_index].global_transform == unrelated_pose and conductor.cloud.global_transform == conductor_pose,
+		"auto-adjust recalibrates only linked musician clouds, not unrelated clouds or the conductor")
+	check(score.play().is_empty(), "the auto-adjusted ordinary cloud can play immediately")
+	check(not score.trajectory_plan.paths.is_empty() and score.trajectory_plan.paths.values().all(func(drop):
+		return drop.velocity.is_zero_approx() and Vector2(drop.position.x, drop.position.z).is_equal_approx(Vector2(drop.target.x, drop.target.z))),
+		"ordinary hail launches from rest directly above the new strike positions")
+	score.stop()
+	var canopy_plan: Dictionary = conductor.canopy_plan()
+	check(not canopy_plan.has("error"), "recompute the shared canopy's playable coverage")
+	if not canopy_plan.has("error"):
+		var group: Dictionary = canopy_plan.groups[canopy_index]
+		for id in group.maps:
+			var model: Dictionary = score.physics.plan(group.maps[id], clouds.objects[canopy_index], 1.0 / Engine.physics_ticks_per_second,
+				ProjectSettings.get_setting("physics/3d/default_gravity"), Vector3.ZERO, false, Basis.IDENTITY, true, group)
+			check(not model.has("error") and model.paths.values().all(func(drop):
+				return drop.velocity.is_zero_approx() and Vector2(drop.position.x, drop.position.z).is_equal_approx(Vector2(drop.target.x, drop.target.z))),
+				"shared canopy hail still falls vertically onto both instruments")
+	tool.undo()
+	check(receiver.global_transform.is_equal_approx(original) and clouds.instrument_cloud_snapshot(receiver.instrument_id) == before,
+		"undo restores instrument, custom cloud placement, aimed mode and launch maps together")
+	tool.redo()
+	check(clouds.instrument_cloud_snapshot(receiver.instrument_id) == after, "redo restores the auto-adjusted cloud and canopy geometry")
+	check(tool.begin_edit("test") and tool.rotate_by(Vector3.UP, 0.4), "rotation also refits the ordinary cloud")
+	tool.finish_edit()
+	check(score.cloud.global_basis.is_equal_approx(receiver.global_basis.orthonormalized())
+		and score.launch_map == receiver.launch_points(), "rotation updates the cloud frame and its strike map")
+	tool.undo()
+	var safe_state: Dictionary = tool.targets.snapshot(tool.selected)
+	check(tool.begin_edit("test") and not tool.translate_by(Vector3(1000, 0, 0)),
+		"an oversized shared canopy rejects the whole instrument move")
+	tool.finish_edit()
+	check(tool.targets.same(safe_state, tool.targets.snapshot(tool.selected)),
+		"a rejected auto-adjust leaves instrument and all cloud geometry and calibrations unchanged")
+	scene.general_settings.values.auto_adjust_instrument_clouds = false
+	var unchanged: Dictionary = clouds.instrument_cloud_snapshot(receiver.instrument_id)
+	receiver.move_receiver(receiver.global_position + Vector3(2, 0, 1))
+	await ticks(25)
+	check(clouds.instrument_cloud_snapshot(receiver.instrument_id) == unchanged, "disabling auto-adjust leaves both ordinary clouds and canopies untouched")
+	scene.general_settings.values.auto_adjust_instrument_clouds = true
+	receiver.move_receiver(receiver.global_position + Vector3(1, 0, 2))
+	await ticks(25)
+	check(score.launch_map == receiver.launch_points(), "legacy numeric placement also auto-adjusts after editing settles")
+	check(score.play().is_empty(), "start a real performance before testing safe deferred adjustment")
+	var playing_pose: Transform3D = score.cloud.global_transform
+	var playing_map: Dictionary = score.launch_map.duplicate()
+	receiver.move_receiver(receiver.global_position + Vector3(2, 0, 0))
+	await ticks(25)
+	check(score.active and score.cloud.global_transform == playing_pose and score.launch_map == playing_map,
+		"moving a live receiver never changes an active performance's cloud or launch map")
+	score.stop()
+	await ticks(25)
+	check(score.launch_map == receiver.launch_points() and not clouds.pending_instrument_refits.has(receiver.instrument_id),
+		"deferred auto-adjust runs once related MIDI playback stops")
+	while clouds.objects.size() > first_index:
+		clouds.delete_cloud(clouds.objects.size() - 1)
+	var boundary_index: int = clouds.create_cloud()
+	check(clouds.emitters[boundary_index].set_target(receiver.instrument_id).is_empty()
+		and clouds.emitters[boundary_index].fit_above_instrument().is_empty(), "configure a cloud for the world-boundary check")
+	tool.open_object("instrument", receiver.instrument_id)
+	safe_state = tool.targets.snapshot(tool.selected)
+	check(tool.begin_edit("test") and not tool.translate_by(Vector3(0, 1000000.0 - receiver.global_position.y, 0)),
+		"auto-adjust refuses a legal instrument height that would put its cloud beyond the world bounds")
+	tool.finish_edit()
+	check(tool.targets.same(safe_state, tool.targets.snapshot(tool.selected)), "boundary rejection cannot clamp a cloud away from its strike points")
+	clouds.delete_cloud(boundary_index)
+	tool.close_tool()
+	receiver.move_receiver(original.origin)
+	receiver.global_basis = original.basis
+	other.global_transform = other_pose
+	check(other.set_enabled(other_enabled).is_empty(), "restore the shared-canopy test player")
+	scene.get_node("Hail").clear()
+
+
 func safety_and_persistence(scene: Node, receiver: Node3D, prefix: String) -> void:
 	var tool = scene.transform_tool
 	tool.open_object("instrument", receiver.instrument_id)
@@ -452,6 +559,7 @@ func _run() -> void:
 	await models(scene)
 	await keyboard(scene, receiver)
 	await dragging(scene, receiver)
+	await auto_adjust_clouds(scene, receiver)
 	await screenshot("transform-tools")
 	var original_size := root.size
 	root.size = Vector2i(800, 720)

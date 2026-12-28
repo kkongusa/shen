@@ -595,6 +595,8 @@ func test_cloud_translation(scene: Node) -> void:
 
 
 func test_physical_receivers(scene: Node) -> void:
+	var auto_adjust: bool = scene.general_settings.values.auto_adjust_instrument_clouds
+	scene.general_settings.values.auto_adjust_instrument_clouds = false
 	var instrument = scene.xylophone
 	var hail = scene.get_node("Hail")
 	var pad = scene.get_node("Drum")
@@ -691,6 +693,7 @@ func test_physical_receivers(scene: Node) -> void:
 	check(instrument.set_enabled(true).is_empty(), "restore the mallet receiver after the physical experiments")
 	instrument.global_transform = original
 	check(score.set_target("xylophone").is_empty() and score.place_above_target().is_empty() and score.set_playback_options(false, false, 0, 0).is_empty(), "restore the mallet reference and ordinary timing after physical receiver tests")
+	scene.general_settings.values.auto_adjust_instrument_clouds = auto_adjust
 
 
 func test_water_mix(scene: Node) -> void:

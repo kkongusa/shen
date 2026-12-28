@@ -184,11 +184,12 @@ func set_volume(value: float) -> void:
 		AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(value, 0.0001)))
 
 
-func move_receiver(location: Vector3) -> void:
+func move_receiver(location: Vector3, adjust_clouds: bool = true) -> void:
 	if emergence != null:
 		emergence.reset("Ocean emergence cancelled by manual placement.")
 	global_position = location
-	get_parent().get_node("Clouds").request_canopy_refit()
+	if adjust_clouds:
+		get_parent().get_node("Clouds").request_instrument_refit(instrument_id)
 
 
 func launch_points() -> Dictionary:
@@ -244,7 +245,7 @@ func place_ahead() -> void:
 	global_position = camera.global_position + direction * 18.0
 	global_position.y = hail_system.water.global_position.y + 4.5
 	look_at(global_position + direction, Vector3.UP)
-	get_parent().get_node("Clouds").request_canopy_refit()
+	get_parent().get_node("Clouds").request_instrument_refit(instrument_id)
 
 
 func _exit_tree() -> void:

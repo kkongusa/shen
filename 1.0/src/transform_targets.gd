@@ -52,6 +52,12 @@ func error(target: Dictionary) -> String:
 		return "The selected object was removed, replaced, hidden or disabled."
 	if target.kind == "instrument" and target.node.emergence.is_active():
 		return "Finish or cancel this instrument's emergence before transforming it."
+	if target.kind == "instrument":
+		var clouds = app.get_node("Clouds")
+		if clouds.auto_adjust_enabled() and not clouds.instrument_cloud_indices(target.id).is_empty():
+			message = clouds.instrument_refit_error(target.node)
+			if not message.is_empty():
+				return message
 	if target.kind == "cloud":
 		var clouds = app.get_node("Clouds")
 		var index: int = clouds.find_cloud_index(target.id)
@@ -88,6 +94,8 @@ func snapshot(target: Dictionary) -> Dictionary:
 	var data := {"pose": target.node.global_transform}
 	if target.kind == "instrument":
 		data.emergence = target.node.emergence.settings_snapshot()
+		if app.get_node("Clouds").auto_adjust_enabled():
+			data.clouds = app.get_node("Clouds").instrument_cloud_snapshot(target.id)
 	elif target.kind == "cloud":
 		var clouds = app.get_node("Clouds")
 		data.canopy_offset = clouds.configurations[clouds.find_cloud_index(target.id)].get("canopy_manual_height_offset", 0.0)
@@ -102,6 +110,8 @@ func same(a: Dictionary, b: Dictionary) -> bool:
 		if (a.pose.basis[axis] - b.pose.basis[axis]).length() > 0.000001:
 			return false
 	if a.has("canopy_offset") and a.canopy_offset != b.canopy_offset:
+		return false
+	if a.get("clouds", {}) != b.get("clouds", {}):
 		return false
 	if a.has("emergence"):
 		for key in a.emergence:
@@ -142,10 +152,22 @@ func apply(target: Dictionary, pose: Transform3D, restored: Dictionary = {}) -> 
 					data.canopy_manual_height_offset = restored.canopy_offset
 				clouds.update_cloud(index)
 		"instrument":
-			node.move_receiver(pose.origin)
+			var previous := snapshot(target)
+			var clouds = app.get_node("Clouds")
+			node.move_receiver(pose.origin, false)
 			node.global_basis = pose.basis
 			if restored.has("emergence"):
 				node.emergence.restore_settings(restored.emergence, false)
+			if restored.has("clouds"):
+				clouds.pending_instrument_refits.erase(target.id)
+				message = clouds.restore_instrument_clouds(restored.clouds)
+			else:
+				message = clouds.adjust_instrument_clouds(node)
+			if not message.is_empty():
+				node.global_transform = previous.pose
+				node.emergence.restore_settings(previous.emergence, false)
+				app.get_node("Instruments").changed.emit()
+				return message
 			app.get_node("Instruments").changed.emit()
 		"torch", "bonfire":
 			if not pose.basis.orthonormalized().y.is_equal_approx(Vector3.UP):
