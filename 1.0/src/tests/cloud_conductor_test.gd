@@ -363,6 +363,14 @@ func _check_canopy(scene: Node, controller: Node, index: int, mallet: Node3D, ki
 		and clouds.objects[unrelated].visible and controller.cloud.visible, "hide all finds individual canopy musicians but leaves the canopy and unrelated clouds visible")
 	cloud_ui.show_musician_clouds.pressed.emit()
 	check(clouds.objects[individual].visible, "show all restores an individual canopy musician cloud")
+	await create_timer(0.4).timeout
+	clouds.apply_rain({"enabled": true, "intensity": 30.0, "clock": 0.0, "sound": true, "idle_canopy": true})
+	await physics_frame
+	await process_frame
+	check(not controller.active and clouds.objects[index].has_node("Rain")
+		and not clouds.objects[individual].has_node("Rain") and clouds.rain_audio.level > 0.0,
+		"opening rain and ambience can start on the idle canopy without starting MIDI or other clouds")
+	clouds.apply_rain(clouds.RAIN_DEFAULTS)
 	controller.set_loop(true)
 	var original: Dictionary = controller.canopy_plan()
 	kit.move_receiver(kit.global_position + Vector3(-25.0, -5.0, 12.0))

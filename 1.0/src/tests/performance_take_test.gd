@@ -75,6 +75,7 @@ func _run() -> void:
 	var prefix := ProjectSettings.globalize_path("user://performance-take-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var path := prefix + ".json"
 	var capture = scene.take_capture
+	scene.get_node("WaterReceiver").set_volume(0.32)
 	scene._toggle_preview_pause()
 	check(not capture.start(path, scene).is_empty() and not capture.active and not FileAccess.file_exists(path), "paused preview rejects capture before creating files")
 	scene._toggle_preview_pause()
@@ -117,6 +118,7 @@ func _run() -> void:
 		quit(1)
 		return
 	check(take.data.performance[0].hail.size() == 1, "take begins with the already-airborne stone")
+	check(is_equal_approx(take.data.settings.playback.hail_water_volume, 0.32), "take records the global splash volume")
 	check(take.data.version == 4 and take.data.impact_events.size() == actual_hits.size() and actual_hits.size() >= 3, "current takes record every actual contact, including drum and water impacts")
 	for index_hit in mini(actual_hits.size(), take.data.impact_events.size()):
 		var actual: Dictionary = actual_hits[index_hit]
@@ -155,6 +157,7 @@ func _run() -> void:
 	for cloud in settings.clouds:
 		cloud.erase("midi")
 	check(preload("res://settings_file.gd").new()._apply(replay, settings, {}, {}).is_empty(), "restore independent replay scene")
+	check(is_equal_approx(replay.get_node("WaterReceiver").volume, 0.32), "take settings restore splash volume for offline rendering")
 	var replay_take = preload("res://take_file.gd").new()
 	check(replay_take.load_take(path, replay).is_empty(), "load take for independent replay")
 	check(replay_take.apply_at(0.0, replay).is_empty(), "replay initial state")

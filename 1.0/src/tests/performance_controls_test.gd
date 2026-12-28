@@ -133,6 +133,39 @@ func _run() -> void:
 	panel.numbers.volume.value = 0.4
 	panel.numbers.water_volume.value = 0.3
 	check(mallet.volume == 0.4 and scene.get_node("WaterReceiver").volume == 0.3, "panel sound levels reach the real audio buses")
+	var play_error: String = score.play()
+	check(play_error.is_empty(), "start MIDI to test live splash adjustment: " + play_error)
+	var general = scene.general_settings
+	general.pressed.emit()
+	check(is_equal_approx(general.fields.hail_water_volume.value, 0.3), "general settings show the performance panel's water volume")
+	general.fields.hail_water_volume.value = 0.61
+	panel._refresh()
+	check(score.active and is_equal_approx(panel.numbers.water_volume.value, 0.61),
+		"performance panel follows live global splash changes during MIDI playback")
+	score.stop()
+	for operation in ["capture", "export", "record", "replay"]:
+		match operation:
+			"capture": scene.take_capture.active = true
+			"export": scene.offline_export.active = true
+			"record": scene.recorder.state = scene.recorder.State.RECORDING
+			"replay": hail.replaying = true
+		general._process(0.0)
+		panel._refresh()
+		check(not general.fields.hail_water_volume.editable and not panel.numbers.water_volume.editable,
+			"both splash controls lock during " + operation)
+		general.fields.hail_water_volume.value = 0.8
+		panel.numbers.water_volume.value = 0.9
+		check(is_equal_approx(scene.get_node("WaterReceiver").volume, 0.61), "locked splash controls cannot change volume during " + operation)
+		match operation:
+			"capture": scene.take_capture.active = false
+			"export": scene.offline_export.active = false
+			"record": scene.recorder.state = scene.recorder.State.IDLE
+			"replay": hail.replaying = false
+		general._process(0.0)
+		panel._refresh()
+		check(general.fields.hail_water_volume.editable and panel.numbers.water_volume.editable,
+			"both splash controls unlock after " + operation)
+	general.dialog.get_cancel_button().pressed.emit()
 	mallet.set_volume(0.5)
 	await ticks(8)
 	check(is_equal_approx(panel.numbers.volume.value, 0.5), "the panel follows live changes made outside its own controls")
@@ -188,5 +221,216 @@ func _run() -> void:
 	check(full.apply_at(0.0, scene).is_empty() and full.apply_at(1.0, scene).is_empty() and hail.bodies.size() == hail.MAX_HAIL and hail.allocated == allocated, "a full-budget replay turnover releases old identities before allocating new ones")
 	scene.queue_free()
 	await process_frame
+	await _test_ensemble()
 	print("Performance controls and resource pools: ", "PASS" if failures == 0 else "FAIL")
 	quit(0 if failures == 0 else 1)
+
+
+func _test_ensemble() -> void:
+	var fixture := ProjectSettings.globalize_path("user://performance-ensemble-%d.mid" % Time.get_ticks_usec())
+	var midi := FileAccess.open(fixture, FileAccess.WRITE)
+	check(midi != null, "create isolated ensemble MIDI")
+	if midi == null:
+		return
+	midi.store_buffer(PackedByteArray([
+		77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224,
+		77, 84, 114, 107, 0, 0, 0, 13,
+		0, 144, 60, 100, 0, 153, 36, 100, 165, 64, 255, 47, 0,
+	]))
+	midi.close()
+	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
+	root.add_child(scene)
+	await process_frame
+	scene.island_controls.enabled.button_pressed = false
+	scene.ocean.get_node("Water").map_size = 128
+	var clouds = scene.get_node("Clouds")
+	var instruments = scene.get_node("Instruments")
+	var mallet = instruments.get_instrument("xylophone")
+	check(mallet.set_enabled(true).is_empty(), "enable ensemble mallet")
+	mallet.global_position = Vector3(-20, 10, 0)
+	var created: Dictionary = instruments.create_instrument("drum_kit")
+	check(not created.has("error"), "create ensemble drum kit")
+	if created.has("error"):
+		scene.queue_free()
+		DirAccess.remove_absolute(fixture)
+		return
+	var kit = created.instrument
+	kit.global_position = Vector3(20, 10, 0)
+	mallet.emergence.duration = 0.2
+	kit.emergence.duration = 0.2
+	var conductor_index: int = clouds.create_cloud()
+	var musician_index: int = clouds.create_cloud()
+	var canopy_index: int = clouds.create_cloud()
+	var other_index: int = clouds.create_cloud()
+	var conductor = clouds.conductors[conductor_index]
+	var other = clouds.conductors[other_index]
+	var musician = clouds.emitters[musician_index]
+	check(musician.set_target(mallet.instrument_id).is_empty() and musician.fit_above_instrument().is_empty(),
+		"configure an ordinary musician cloud")
+	check(conductor.set_enabled(true).is_empty() and conductor.load_file(fixture).is_empty()
+		and conductor.set_route(clouds.configurations[musician_index].id, [0], [], true).is_empty()
+		and conductor.set_route(clouds.configurations[canopy_index].id, [9], [], true, 0, kit.instrument_id).is_empty(),
+		"configure a conductor with ordinary and Rain Canopy routes")
+	check(other.set_enabled(true).is_empty(), "create another selectable conductor")
+	var canopy_plan: Dictionary = conductor.canopy_plan()
+	check(not canopy_plan.has("error"), "fit the configured Rain Canopy")
+	if not canopy_plan.has("error"):
+		conductor.fit_canopies(canopy_plan)
+	var panel = scene.performance_controls
+	panel.pressed.emit()
+	await process_frame
+	check(panel.ensemble() == conductor and panel.ensemble_choice.item_count == 2, "panel selects a configured ensemble")
+	check(panel.ensemble_mix_inputs.has(mallet.instrument_id) and panel.ensemble_mix_inputs.has(kit.instrument_id),
+		"ensemble mixer shows each assigned instrument, including canopy routes")
+	panel.ensemble_choice.select(1)
+	panel.ensemble_choice.item_selected.emit(1)
+	check(panel.ensemble() == other and panel.actions.ensemble_play.disabled,
+		"switching ensembles does not operate the original conductor")
+	panel.ensemble_choice.select(0)
+	panel.ensemble_choice.item_selected.emit(0)
+	panel.numbers.ensemble_gain.value = -3.0
+	panel.ensemble_mix_inputs[kit.instrument_id].value = 6.0
+	panel.ensemble_mix_inputs[mallet.instrument_id].value = -2.0
+	check(conductor.master_gain_db == -3.0 and conductor.instrument_gains_db.get(kit.instrument_id) == 6.0
+		and conductor.instrument_gains_db.get(mallet.instrument_id) == -2.0
+		and other.master_gain_db == 0.0, "ensemble master and individual trims affect only the selected conductor")
+	panel.actions.ensemble_reset.pressed.emit()
+	check(conductor.instrument_gains_db.is_empty(), "panel resets the selected ensemble's trims")
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	camera.global_position = Vector3(0, 20, 20)
+	panel.actions.ensemble_auto.pressed.emit()
+	check(conductor.status.contains("Auto level"), "panel runs the existing ensemble auto-level")
+
+	var general = scene.general_settings
+	general.pressed.emit()
+	panel.toggles.rain_enabled.button_pressed = true
+	panel.toggles.rain_sound.button_pressed = true
+	panel.toggles.rain_idle.button_pressed = true
+	panel.numbers.rain_volume.value = 0.42
+	check(clouds.rain.enabled and clouds.rain.sound and clouds.rain.idle_canopy and is_equal_approx(clouds.rain.volume, 0.42)
+		and general.fields.cloud_rain_sound.button_pressed and is_equal_approx(general.fields.cloud_rain_volume.value, 0.42),
+		"global rain controls synchronize with General settings")
+	general.fields.cloud_rain_volume.value = 0.28
+	panel._refresh()
+	check(is_equal_approx(panel.numbers.rain_volume.value, 0.28), "panel follows rain changes made in General settings")
+	general.tabs.current_tab = 5
+	var opacity_edit: LineEdit = general.fields.cloud_rain_opacity.get_line_edit()
+	opacity_edit.grab_focus()
+	await process_frame
+	opacity_edit.text = "0.37"
+	panel.toggles.rain_idle.button_pressed = false
+	check(opacity_edit.has_focus() and opacity_edit.text == "0.37",
+		"panel synchronization preserves a focused, uncommitted General settings edit")
+	general.fields.cloud_rain_opacity.apply()
+	check(is_equal_approx(clouds.rain.opacity, 0.37), "the preserved rain edit can still be committed")
+	panel.toggles.rain_idle.button_pressed = true
+	panel.numbers.water_volume.value = 0.23
+	var water = scene.get_node("WaterReceiver")
+	water.build_audio("ShenSplash", 32)
+	var water_bus := AudioServer.get_bus_index(water.audio_bus)
+	check(is_equal_approx(water.volume, 0.23) and is_equal_approx(AudioServer.get_bus_volume_db(water_bus), linear_to_db(0.23)),
+		"the shared splash bus applies the panel's global water volume")
+	panel.numbers.water_volume.value = 1.0
+	check(is_equal_approx(AudioServer.get_bus_volume_db(water_bus), 0.0), "maximum splash volume leaves the boosted signal at full bus level")
+	panel.numbers.water_volume.value = 0.5
+	check(is_equal_approx(AudioServer.get_bus_volume_db(water_bus), linear_to_db(0.5)),
+		"half splash volume reproduces the previous maximum before limiting")
+	panel.numbers.water_volume.value = 0.23
+	general.dialog.get_cancel_button().pressed.emit()
+
+	panel.toggles.ensemble_loop.button_pressed = true
+	check(conductor.looping, "panel enables ensemble looping")
+	panel.actions.ensemble_play.pressed.emit()
+	check(conductor.active and conductor.members.size() == 2 and not other.active,
+		"panel plays both ordinary and canopy routes on the selected conductor")
+	check(clouds.objects[musician_index].has_node("Rain") and clouds.objects[canopy_index].has_node("Rain"),
+		"decorative rain follows all playing ensemble clouds, including the canopy")
+	var canopy_member: Node
+	for member in conductor.members:
+		if member.cloud == clouds.objects[canopy_index]:
+			canopy_member = member
+	var sources := {}
+	var hail = scene.get_node("Hail")
+	var contact := func(stone, receiver, _note):
+		if receiver == water:
+			var owner: Node = hail.owner_of(stone)
+			if is_instance_valid(owner) and (owner == musician or owner == canopy_member):
+				var voice: AudioStreamPlayer3D = water.voices[(water.next_voice - 1 + water.voices.size()) % water.voices.size()]
+				var velocity: float = 127.0 if owner.ignore_velocity else float(stone.get_meta("midi_velocity"))
+				sources[owner] = is_equal_approx(voice.volume_db, -12.0 + linear_to_db(velocity / 127.0) + linear_to_db(2.0)) \
+					and is_equal_approx(voice.max_db, 3.0 + linear_to_db(2.0)) and voice.max_distance == 240.0
+	hail.collided.connect(contact)
+	if canopy_member != null:
+		hail.spawn(Vector3(100, 3, 150), Vector3.ZERO, 100, musician)
+		hail.spawn(Vector3(105, 3, 150), Vector3.ZERO, 100, canopy_member)
+		var deadline := Time.get_ticks_msec() + 15000
+		while sources.size() < 2 and Time.get_ticks_msec() < deadline:
+			await ticks(1)
+	check(sources.size() == 2 and sources.values().all(func(boosted): return boosted) and water.next_voice >= 2,
+		"both ensemble clouds produce real splashes with double the original amplitude and unchanged distance cutoff")
+	check(clouds.rain_audio.level > 0.0 and clouds.rain_audio.players.size() == 2
+		and clouds.rain_audio.players.all(func(player): return player.playing),
+		"the ensemble drives the shared rain ambience")
+	hail.collided.disconnect(contact)
+	scene.take_capture.active = true
+	panel._refresh()
+	check(not panel.numbers.ensemble_gain.editable and not panel.numbers.rain_volume.editable
+		and not panel.numbers.water_volume.editable and not panel.actions.ensemble_pause.disabled,
+		"capture locks mix and shared sound changes while leaving transport available")
+	panel.toggles.rain_sound.button_pressed = false
+	check(clouds.rain.sound, "rain sound cannot change during capture")
+	scene.take_capture.active = false
+	panel._refresh()
+	hail.replaying = true
+	panel._ensemble_action("pause")
+	check(not conductor.paused, "transport cannot be changed during replay even before the panel refreshes")
+	panel._ensemble_loop(false)
+	check(conductor.looping, "ensemble looping cannot be changed during replay")
+	hail.replaying = false
+	panel._refresh()
+	panel.actions.ensemble_lower.pressed.emit()
+	var deadline := Time.get_ticks_msec() + 15000
+	while (mallet.emergence.is_active() or kit.emergence.is_active()) and Time.get_ticks_msec() < deadline:
+		await ticks(1)
+	check(conductor.active and mallet.emergence.is_at_submerged_target() and kit.emergence.is_at_submerged_target(),
+		"panel lowers every assigned instrument while the ensemble plays")
+	panel.actions.ensemble_rise.pressed.emit()
+	deadline = Time.get_ticks_msec() + 15000
+	while (mallet.emergence.is_active() or kit.emergence.is_active()) and Time.get_ticks_msec() < deadline:
+		await ticks(1)
+	check(conductor.active and mallet.emergence.is_at_surface_target() and kit.emergence.is_at_surface_target(),
+		"panel raises every assigned instrument while the ensemble plays")
+	panel.actions.ensemble_pause.pressed.emit()
+	check(conductor.paused and conductor.members.all(func(member): return member.paused), "panel pauses every ensemble member")
+	panel.actions.ensemble_pause.pressed.emit()
+	check(not conductor.paused and conductor.members.all(func(member): return not member.paused), "panel resumes every ensemble member")
+	panel.actions.ensemble_stop.pressed.emit()
+	check(not conductor.active and conductor.members.is_empty(), "panel stops the whole ensemble")
+	hail.clear()
+	var master_edit: LineEdit = panel.numbers.ensemble_gain.get_line_edit()
+	master_edit.grab_focus()
+	await process_frame
+	master_edit.text = "-9"
+	check(master_edit.has_focus() and conductor.set_enabled(false).is_empty(),
+		"disable a conductor with an unfinished master edit")
+	check(panel.ensemble() == other and other.master_gain_db == 0.0,
+		"disabling the selected conductor cannot apply its unfinished master gain to another ensemble")
+	check(conductor.set_enabled(true).is_empty(), "re-enable the original conductor")
+	panel.ensemble_choice.select(0)
+	panel.ensemble_choice.item_selected.emit(0)
+	var trim_edit: LineEdit = panel.ensemble_mix_inputs[kit.instrument_id].get_line_edit()
+	trim_edit.grab_focus()
+	await process_frame
+	trim_edit.text = "-11"
+	check(trim_edit.has_focus(), "focus an unfinished trim edit before removing its conductor")
+	clouds.delete_cloud(conductor_index)
+	panel._refresh()
+	check(panel.ensemble() == other and other.instrument_gains_db.is_empty(),
+		"removing the selected conductor cannot apply its unfinished trim to another ensemble")
+	check(other.set_enabled(false).is_empty(), "disable the unused conductor")
+	panel._refresh()
+	check(panel.ensemble() == null and panel.actions.ensemble_play.disabled, "removed conductors cannot remain selected")
+	scene.queue_free()
+	await process_frame
+	check(DirAccess.remove_absolute(fixture) == OK, "remove isolated ensemble MIDI")

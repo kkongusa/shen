@@ -10,6 +10,8 @@ uniform float rain_seed;
 uniform float ocean_level;
 uniform bool ocean_enabled;
 uniform bool natural_canopy = false;
+uniform vec3 rain_color = vec3(0.55, 0.82, 0.92);
+uniform float rain_opacity = 0.4;
 
 varying float world_height;
 varying float rain_weight;
@@ -94,7 +96,7 @@ void fragment() {
 	if (rain_weight <= 0.0 || (ocean_enabled && world_height < ocean_level)) {
 		discard;
 	}
-	ALBEDO = vec3(0.55, 0.82, 0.92);
+	ALBEDO = rain_color;
 	ROUGHNESS = 0.1;
-	ALPHA = 0.4 * rain_weight;
+	ALPHA = rain_opacity * rain_weight;
 }

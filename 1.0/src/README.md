@@ -131,9 +131,17 @@ application restarts.
 - **Startup import:** optionally import that scene JSON when Shen starts.
   This is **off by default**; choosing a file or saving preferences does not
   import it into the current session. Offline take JSON is not a scene JSON.
-- **Defaults:** UI scale and ocean/wind and WAV volume. Instrument instances
-  and their individual properties are saved with the main scene snapshot or
-  independently from **Instruments...**.
+- **Defaults:** UI scale, ocean/wind, WAV, and **Hail water splash volume**.
+  The splash volume applies globally and immediately, independently of rain
+  ambience; 0 mutes it, 1 is the maximum, and 0.7 is the default. The
+  **Performance...** panel's Water control adjusts the same volume.
+  The maximum is twice the former signal amplitude (+6 dB); 0.5 approximates
+  the former maximum before limiting. Existing saved values therefore sound louder.
+  Changes remain when the dialog closes; **Save as default** persists them. The volume
+  is locked during recording, capture, export and replay and saved in scene
+  snapshots and takes for fixed-step rendering. Instrument instances and their
+  individual properties are saved with the main scene snapshot or independently
+  from **Instruments...**.
 - **Recording:** real-time/offline mode and offline export resolution/frame
   rate. These do not change the live recorder's viewport-based capture quality.
 - **Pause:** choose whether **Pause** also pauses WAV and ambient/fire audio,
@@ -158,7 +166,8 @@ application restarts.
   are off by default and appear in a dark weather sky.
 
 **Save as default** validates paths, saves atomically and updates the current
-controls. Cancel discards edits. **Restore standard defaults** resets the form;
+controls. Closing discards unsaved edits except live rain and splash-volume
+changes. **Restore standard defaults** resets the form;
 it also clears saved menu overrides when you save the reset. Scene-specific
 overrides disappear on the next launch, without regenerating the current world
 just to reset defaults. Stop recording, offline rendering or MIDI hail before
@@ -377,14 +386,19 @@ until you create them.
 
 The gear menu's **Cloud rain** tab optionally adds falling droplets beneath
 each cloud playing MIDI hail, including during rests and lead-in or trailing
-silence. Rain stops when that cloud is paused, stopped, or finishes. Each
+silence. By default, rain stops when that cloud is paused, stopped, or finishes. Each
 cloud's approximately oval footprint follows
 the cloud's broad lobes rather than the fine wispy detail. The slider changes
-the drop rate; drops are decorative, do not strike instruments or make sounds
-or ripples, and are separate from MIDI hail. They are clipped at mean sea level
+the drop rate. Droplets do not strike instruments, trigger individual sounds,
+or create ripples. Optional rain ambience is separate from MIDI hail. Droplets are clipped at mean sea level
 while water is visible, but do not physically collide with terrain or roofs. The number of droplets is
 capped per cloud and their visible fall distance is capped at 200 m to limit
-GPU cost. Cloud rain settings and animation phase are included in scene JSON
+GPU cost; for large clouds, intensity also scales the available droplet budget
+so the slider remains effective. **Max drops per cloud** sets the cap from 1 to
+262,144 (default 4,096); higher limits increase GPU load for each raining cloud
+and may substantially slow rendering.
+It is a ceiling, not a fixed count: smaller clouds or lower intensity may use fewer
+drops. Cloud rain settings and animation phase are included in scene JSON
 and offline takes; importing a scene can override the gear defaults. New takes
 record which clouds are hailing for offline replay. Older takes without this
 information do not display decorative rain. Older scene files without rain
@@ -660,15 +674,32 @@ It uses the same per-instance controllers, not a second playback engine:
 5. Adjust emergence duration, exact clearance, submerged margin and droplet
    amount; apply **Prepare submerged**, **Rise / apply clearance** or
    **Lower / apply depth**. These remain independent of MIDI transport.
-6. Use **Drop hail**, manual hail height, mallet timbre, instrument volume and
-   water splash volume. Volumes range from 0 (mute) to 1. **Clear all hail** stops
-   all clouds and their ringing, not just the selected one.
+6. Use **Drop hail**, manual hail height, mallet timbre and instrument volume.
+   Volumes range from 0 (mute) to 1. **Clear all hail** stops all clouds and
+   their ringing, not just the selected one.
 7. Select a **Weather** preset and transition duration, then **Apply**.
    **Snow amount (%)** controls decorative snowfall; **Hold weather** stops
    an unfinished transition, and **Off** restores manual mood controls.
 8. **Capture take...**, **Stop take** and **Render take...** use the existing
    take picker and export options. The panel displays capture/export progress
    and active/allocated/ready hail counts.
+
+The **Ensemble** section operates conductors already configured in
+**Clouds... → Conductor**; setup and routing remain there. Select the conductor
+independently of the solo cloud, then use **Play ensemble**, **Pause / Resume**,
+**Stop**, **Loop ensemble**, **Rise ensemble** and **Lower ensemble**. Transport
+includes ordinary musician clouds and Rain Canopy routes; group emergence moves
+their assigned instruments, including during playback when the existing motion
+guards permit it. The master dB gain, per-instrument trims, **Auto level** and
+**Reset trims** use the conductor's existing mixer. Its mix is saved in scenes
+and takes, and is locked during capture, recording, replay and export.
+
+The **Global rain and water sounds** section controls cloud rain, rain ambience,
+idle canopy rain, ambience volume and hail water splash volume. These are shared
+across all clouds, not just the selected ensemble. Changes apply immediately,
+including to Rain Canopy clouds, but are locked during capture, recording, replay
+and export. Rain settings and splash volume are included in scenes and takes;
+save their defaults in General settings for future sessions.
 
 Controls follow changes made in advanced menus while preserving focused typed
 edits. The MIDI picker stays bound to the cloud that opened it, even if another
@@ -1141,6 +1172,29 @@ changing the ensemble volume. This also works during playback.
 
 ##### Rain Canopy: one cloud for several instruments
 
+In **General settings → Cloud rain**, enable **Play rain ambience** and set
+**Rain volume** to blend two original stereo layers: a soft hiss and rain
+pattering on water. Higher rain intensity brings up the water layer. The mix
+fades with visible decorative rain, continues through musical rests, and does
+not get louder just because more clouds are raining. For a rain-only opening,
+enable **Keep Rain Canopies raining while idle**; that starts decorative rain
+and its ambience before MIDI hail, and keeps it going after playback. Hail
+splashes and instrument impacts remain separate. Scene settings and takes save
+these options; faithful export uses the captured audio, and deterministic
+score export regenerates the ambience.
+
+Use **Rain color** and **Rain opacity** to tune decorative raindrop visibility
+independently of rain intensity and sound. Opacity ranges from 0 (invisible) to
+1 (opaque); natural canopies still fade toward their edges. The defaults retain
+the original pale blue color and 0.4 opacity. These settings are saved with
+general defaults, scenes and takes and do not change MIDI hail or splash effects.
+All Cloud rain controls apply immediately, including during MIDI playback.
+Close keeps the current scene's rain changes without saving defaults; use
+**Save as default** to persist them for future sessions. Other General settings
+still require saving, and saving defaults requires MIDI playback to stop.
+Rain controls are locked during recording, take capture,
+offline export and replay so the recorded appearance and sound remain consistent.
+
 Use **Clouds… → Appearance → Visible** to show or hide a selected cloud, its
 light, figurine, and decorative rain. Visibility is saved with the scene and
 does not affect MIDI or physical hail. In the **Conductor** tab, **Musician
@@ -1591,7 +1645,9 @@ stone-in-water splash and injects a ripple at that physical location.
 The CC0 Nox_Sound take 02 recording is peak-normalized to **-18 dBFS**,
 approximately **16 dB quieter** than the audition copy, with 20 ms of near-silent
 lead-in removed. Its natural tail, velocity scaling, spatial attenuation and
-water-bus limiter remain intact. The build stages the prepared sample and
+water-bus limiter remain intact. Splash voices have a 240 m distance cutoff;
+raising their volume does not extend that cutoff. The limiter may reduce the
+boost when many splashes overlap. The build stages the prepared sample and
 license from the shared [water-impact pack](../../assets/nox-sound/stone-water/README.md);
 no audio tools or downloads are needed at build or playback time.
 The drum sound is still synthesized locally.

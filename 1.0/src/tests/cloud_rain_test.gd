@@ -106,13 +106,46 @@ func _run() -> void:
 	clouds.create_cloud()
 	check(clouds.objects[0].get_node_or_null("Rain") == null, "disabled rain allocates no drop meshes")
 	preferences.pressed.emit()
-	check(not preferences.fields.cloud_rain_intensity.editable, "disabled rain makes the intensity slider read-only")
+	check(not preferences.fields.cloud_rain_intensity.editable and not preferences.fields.cloud_rain_max_drops.editable,
+		"disabled rain makes intensity and maximum read-only")
+	check(preferences.fields.cloud_rain_color.disabled and not preferences.fields.cloud_rain_opacity.editable, "disabled rain locks appearance controls")
 	preferences.fields.cloud_rain_enabled.button_pressed = true
 	preferences.fields.cloud_rain_intensity.value = 20
-	check(preferences.fields.cloud_rain_intensity.editable, "enabling rain unlocks the intensity slider")
+	preferences.fields.cloud_rain_max_drops.value = 262144
+	preferences.fields.cloud_rain_color.color = Color(0.2, 0.7, 0.9)
+	preferences.fields.cloud_rain_opacity.value = 0.7
+	preferences.fields.cloud_rain_sound.button_pressed = true
+	preferences.fields.cloud_rain_volume.value = 0.55
+	check(preferences.fields.cloud_rain_intensity.editable and preferences.fields.cloud_rain_max_drops.editable and not preferences.fields.cloud_rain_color.disabled
+		and preferences.fields.cloud_rain_opacity.editable, "enabling rain unlocks appearance and intensity controls")
 	preferences.dialog.confirmed.emit()
 	check(clouds.rain.enabled and clouds.rain.intensity == 20.0, "gear settings apply rain to the current session")
 	check(preferences.preferences.load_preferences(path).values.cloud_rain_enabled, "rain preference is saved")
+	check(clouds.rain.sound and clouds.rain.volume == 0.55 and preferences.preferences.load_preferences(path).values.cloud_rain_sound,
+		"rain ambience settings apply immediately and are saved")
+	var saved_preferences: Dictionary = preferences.preferences.load_preferences(path).values
+	check(saved_preferences.cloud_rain_max_drops == 262144 and clouds.rain.max_drops == 262144,
+		"rain limit applies and survives preference storage")
+	check(Color(clouds.rain.color[0], clouds.rain.color[1], clouds.rain.color[2]).is_equal_approx(Color(0.2, 0.7, 0.9))
+		and is_equal_approx(clouds.rain.opacity, 0.7)
+		and Color(saved_preferences.cloud_rain_color[0], saved_preferences.cloud_rain_color[1], saved_preferences.cloud_rain_color[2]).is_equal_approx(Color(0.2, 0.7, 0.9))
+		and is_equal_approx(saved_preferences.cloud_rain_opacity, 0.7), "rain appearance applies and survives preference storage")
+	var invalid_preferences := saved_preferences.duplicate(true)
+	invalid_preferences.cloud_rain_color = [1.0, -0.1, 0.5]
+	check(not preferences.preferences.validate(invalid_preferences, false).is_empty(), "invalid rain color preferences are rejected")
+	for invalid_limit in [0, 262145, 262143.5, INF]:
+		invalid_preferences = saved_preferences.duplicate(true)
+		invalid_preferences.cloud_rain_max_drops = invalid_limit
+		check(not preferences.preferences.validate(invalid_preferences, false).is_empty(), "invalid rain limits are rejected in preferences")
+	var legacy_path := "user://legacy-rain-preferences-%d.cfg" % Time.get_ticks_usec()
+	var legacy_preferences := ConfigFile.new()
+	legacy_preferences.set_value("general", "version", 2)
+	check(legacy_preferences.save(legacy_path) == OK, "create legacy preferences fixture")
+	var legacy_result: Dictionary = preferences.preferences.load_preferences(legacy_path)
+	check(not legacy_result.has("error") and legacy_result.values.cloud_rain_color == PreferencesFile.DEFAULTS.cloud_rain_color
+		and legacy_result.values.cloud_rain_opacity == 0.4 and legacy_result.values.cloud_rain_max_drops == 4096,
+		"legacy preferences use the original rain appearance and limit")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(legacy_path))
 	var saved_scene: Dictionary = settings._snapshot(scene)
 	preferences.menu_defaults.scene = saved_scene
 	preferences.pressed.emit()
@@ -122,6 +155,19 @@ func _run() -> void:
 	var first: Node3D = clouds.objects[0]
 	var second: Node3D = clouds.objects[1]
 	check(first.get_node_or_null("Rain") == null and second.get_node_or_null("Rain") == null, "global rain does not allocate drops for idle clouds")
+	clouds.configurations[0].rain_canopy = true
+	preferences.pressed.emit()
+	preferences.fields.cloud_rain_idle_canopy.button_pressed = true
+	preferences.fields.cloud_rain_opacity.value = 0.6
+	preferences.dialog.confirmed.emit()
+	check(first.get_node_or_null("Rain") != null and not clouds.any_active()
+		and is_equal_approx(first.get_node("Rain").material_override.get_shader_parameter("rain_opacity"), 0.6),
+		"appearance can be saved while the idle canopy is raining")
+	preferences.pressed.emit()
+	preferences.fields.cloud_rain_idle_canopy.button_pressed = false
+	preferences.fields.cloud_rain_opacity.value = 0.7
+	preferences.dialog.confirmed.emit()
+	clouds.configurations[0].rain_canopy = false
 	preferences.pressed.emit()
 	preferences.fields.cloud_rain_intensity.value = 100
 	preferences.dialog.confirmed.emit()
@@ -131,18 +177,99 @@ func _run() -> void:
 	var start_error := start_hail(scene, 0)
 	check(start_error.is_empty(), "start the first cloud's MIDI hail: " + start_error)
 	check(first.get_node_or_null("Rain") == null, "hailing without the global setting never allocates rain")
+	preferences.pressed.emit()
+	check(not preferences.fields.cloud_rain_enabled.button_pressed and preferences.fields.cloud_rain_intensity.value == 20,
+		"opening settings shows the scene's rain rather than saved defaults")
+	preferences.fields.cloud_rain_enabled.button_pressed = true
+	check(first.get_node_or_null("Rain") != null and clouds.emitters[0].active, "enabling rain applies during MIDI playback")
+	var live_drops: MultiMeshInstance3D = first.get_node("Rain")
+	var original_count := live_drops.multimesh.instance_count
+	preferences.fields.cloud_rain_intensity.value = 80
+	preferences.fields.cloud_rain_max_drops.value = 16384
+	preferences.fields.cloud_rain_color.color = Color(0.8, 0.3, 0.1)
+	preferences.fields.cloud_rain_color.color_changed.emit(preferences.fields.cloud_rain_color.color)
+	preferences.fields.cloud_rain_opacity.value = 0.65
+	preferences.fields.cloud_rain_sound.button_pressed = true
+	preferences.fields.cloud_rain_volume.value = 0.25
+	preferences.fields.cloud_rain_idle_canopy.button_pressed = true
+	var live_material: ShaderMaterial = live_drops.material_override
+	check(live_drops.multimesh.instance_count > original_count and live_material.get_shader_parameter("rain_color").is_equal_approx(Vector3(0.8, 0.3, 0.1))
+		and is_equal_approx(live_material.get_shader_parameter("rain_opacity"), 0.65)
+		and clouds.rain.sound and clouds.rain.volume == 0.25 and clouds.rain.idle_canopy and clouds.rain.max_drops == 16384,
+		"all appearance, intensity, audio and idle controls apply immediately without stopping MIDI")
+	check(preferences.preferences.load_preferences(path).values.cloud_rain_intensity == 100.0,
+		"live adjustments do not overwrite saved defaults")
+	preferences.dialog.get_cancel_button().pressed.emit()
+	preferences.pressed.emit()
+	check(preferences.fields.cloud_rain_intensity.value == 80 and is_equal_approx(preferences.fields.cloud_rain_opacity.value, 0.65)
+		and preferences.fields.cloud_rain_idle_canopy.button_pressed and preferences.fields.cloud_rain_max_drops.value == 16384,
+		"closing keeps live rain changes and reopening shows them")
+	for operation in ["capture", "export", "record", "replay"]:
+		match operation:
+			"capture": scene.take_capture.active = true
+			"export": scene.offline_export.active = true
+			"record": scene.recorder.state = scene.recorder.State.RECORDING
+			"replay": scene.get_node("Hail").replaying = true
+		preferences._process(0.0)
+		check(preferences.fields.cloud_rain_enabled.disabled and not preferences.fields.cloud_rain_opacity.editable
+			and not preferences.fields.cloud_rain_max_drops.editable
+			and preferences.rain_status.text.contains("locked"), "rain controls lock during " + operation)
+		preferences.fields.cloud_rain_opacity.value = 0.9
+		check(is_equal_approx(clouds.rain.opacity, 0.65) and is_equal_approx(preferences.fields.cloud_rain_opacity.value, 0.65),
+			"rain changes cannot alter " + operation)
+		match operation:
+			"capture": scene.take_capture.active = false
+			"export": scene.offline_export.active = false
+			"record": scene.recorder.state = scene.recorder.State.IDLE
+			"replay": scene.get_node("Hail").replaying = false
+		preferences._process(0.0)
+		check(not preferences.fields.cloud_rain_enabled.disabled and preferences.fields.cloud_rain_opacity.editable,
+			"rain controls unlock after " + operation)
+	preferences.dialog.confirmed.emit()
+	check(preferences.dialog.visible and preferences.message.text.contains("Stop recording") and clouds.rain.intensity == 80,
+		"saving other defaults remains blocked during playback without undoing live rain")
+	preferences.dialog.get_cancel_button().pressed.emit()
+	clouds.apply_rain({"enabled": false, "intensity": 20.0, "clock": 0.0})
 	clouds.apply_rain({"enabled": true, "intensity": 20.0, "clock": 0.0})
 	var drops: MultiMeshInstance3D = first.get_node("Rain")
 	check(drops != null and second.get_node_or_null("Rain") == null, "only the hailing cloud produces rain")
+	var uncapped_count := drops.multimesh.instance_count
+	clouds.apply_rain({"enabled": true, "intensity": 20.0, "clock": 0.0, "max_drops": 32768})
+	check(drops.multimesh.instance_count == uncapped_count, "raising the limit does not multiply uncapped rain")
+	clouds.apply_rain({"enabled": true, "intensity": 20.0, "clock": 0.0, "max_drops": 1})
+	check(drops.multimesh.instance_count == 1, "the minimum limit permits one raindrop")
+	clouds.apply_rain({"enabled": true, "intensity": 20.0, "clock": 0.0})
 	var light_count := drops.multimesh.instance_count
 	clouds.apply_rain({"enabled": false, "intensity": 20.0, "clock": 0.0})
 	check(first.get_node_or_null("Rain") == null and clouds.emitters[0].active, "disabling rain frees drops without stopping hail")
 	clouds.apply_rain({"enabled": true, "intensity": 20.0, "clock": 0.0})
 	drops = first.get_node("Rain")
-	clouds.apply_rain({"enabled": true, "intensity": 100.0, "clock": 0.0})
-	check(drops.multimesh.instance_count > light_count and drops.multimesh.instance_count <= clouds.MAX_RAIN_DROPS, "intensity raises the drop rate within the per-cloud budget")
+	clouds.apply_rain({"enabled": true, "intensity": 100.0, "clock": 0.0, "sound": true, "volume": 0.55})
+	check(drops.multimesh.instance_count > light_count and drops.multimesh.instance_count <= clouds.RAIN_DEFAULTS.max_drops, "intensity raises the drop rate within the per-cloud budget")
 	start_error = start_hail(scene, 1)
 	check(start_error.is_empty() and second.get_node_or_null("Rain") != null, "a second cloud rains only after its own hail starts")
+	await physics_frame
+	await process_frame
+	var audio = clouds.rain_audio
+	check(audio.players.size() == 2 and audio.players.all(func(player): return player.playing), "multiple raining clouds share one pair of rain layers")
+	if audio.players.size() == 2:
+		var bus := AudioServer.bus_count
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(bus, "RainTest")
+		var capture := AudioEffectCapture.new()
+		AudioServer.add_bus_effect(bus, capture)
+		for player in audio.players:
+			player.bus = "RainTest"
+		await create_timer(0.75).timeout
+		var frames := capture.get_buffer(capture.get_frames_available())
+		var peak := 0.0
+		for sample in frames:
+			peak = maxf(peak, sample.length())
+		check(peak > 0.002 and peak < 0.25, "rain produces audible, unclipped stereo samples: peak %s" % peak)
+		check(audio.players[0].stream.get_length() != audio.players[1].stream.get_length(), "the layers use different loop lengths")
+		for player in audio.players:
+			player.bus = "Master"
+		AudioServer.remove_bus(bus)
 	clouds.emitters[0].set_paused(true)
 	check(first.get_node_or_null("Rain") == null and second.get_node_or_null("Rain") != null, "pausing one cloud stops only its rain")
 	clouds.emitters[0].set_paused(false)
@@ -151,6 +278,9 @@ func _run() -> void:
 	check(second.get_node_or_null("Rain") == null and first.get_node_or_null("Rain") != null, "stopping one cloud does not stop another cloud's rain")
 	clouds.emitters[0]._finish()
 	check(first.get_node_or_null("Rain") == null, "finishing MIDI removes its decorative rain")
+	check(audio.level > 0.0, "the ambience does not cut immediately when the last cloud stops")
+	await create_timer(0.75).timeout
+	check(is_zero_approx(audio.level) and audio.players.all(func(player): return not player.playing), "the final cloud stopping fades out both layers")
 	clouds.emitters[0].stop()
 	start_error = start_hail(scene, 0)
 	check(start_error.is_empty(), "restart hail for geometry checks: " + start_error)
@@ -166,11 +296,57 @@ func _run() -> void:
 	start_error = start_hail(scene, 0)
 	drops = first.get_node("Rain")
 	material = drops.material_override
-	check(start_error.is_empty() and material.get_shader_parameter("cloud_size") == Vector3(clouds.MAX_FOOTPRINT_SIZE, 12, clouds.MAX_FOOTPRINT_SIZE) and drops.multimesh.instance_count <= clouds.MAX_RAIN_DROPS, "maximum footprint updates coverage without exceeding the rain budget")
+	check(start_error.is_empty() and material.get_shader_parameter("cloud_size") == Vector3(clouds.MAX_FOOTPRINT_SIZE, 12, clouds.MAX_FOOTPRINT_SIZE) and drops.multimesh.instance_count <= clouds.RAIN_DEFAULTS.max_drops, "maximum footprint updates coverage without exceeding the rain budget")
+	var large_counts: Array[int] = []
+	for intensity in [20.0, 50.0, 100.0]:
+		clouds.apply_rain({"enabled": true, "intensity": intensity, "clock": 0.0, "sound": true, "volume": 0.55})
+		large_counts.append(drops.multimesh.instance_count)
+	check(large_counts[0] < large_counts[1] and large_counts[1] < large_counts[2]
+		and large_counts[2] == clouds.RAIN_DEFAULTS.max_drops,
+		"large clouds vary their rain count across the slider while retaining the same maximum: " + str(large_counts))
+	preferences.pressed.emit()
+	preferences.fields.cloud_rain_max_drops.value = 32768
+	check(drops.multimesh.instance_count == 32768 and clouds.rain.max_drops == 32768,
+		"raising the limit applies immediately to existing large-cloud rain during playback")
+	preferences.fields.cloud_rain_intensity.value = 50
+	check(drops.multimesh.instance_count > 4096 and drops.multimesh.instance_count < 32768,
+		"intensity still scales the larger drop budget")
+	preferences.fields.cloud_rain_intensity.value = 100
+	var original_position := first.global_position
+	clouds.configurations[0].rain_canopy = true
+	preferences.fields.cloud_rain_idle_canopy.button_pressed = true
+	first.global_position.y = scene.ocean.get_node("Water").global_position.y + 100.0
+	preferences.fields.cloud_rain_max_drops.value = 262144
+	check(drops.multimesh.instance_count == 262144 and clouds.rain.max_drops == 262144,
+		"a large high cloud can reach the new live drop limit")
+	await process_frame
+	await RenderingServer.frame_post_draw
+	check(is_instance_valid(drops) and drops.multimesh.instance_count == 262144,
+		"the 256K rain mesh remains active across a rendered frame")
+	first.global_position = original_position
+	clouds.emitters[0].stop()
+	start_error = start_hail(scene, 0)
+	check(start_error.is_empty(), "restart MIDI after moving the cloud for the high-limit test: " + start_error)
+	clouds.configurations[0].rain_canopy = false
+	preferences.fields.cloud_rain_idle_canopy.button_pressed = false
+	preferences.fields.cloud_rain_max_drops.value = 16384
+	check(drops.multimesh.instance_count == 16384, "lowering the limit immediately reduces the drop count")
+	preferences.fields.cloud_rain_max_drops.value = 32768
+	preferences.dialog.get_cancel_button().pressed.emit()
+	clouds.apply_rain({"enabled": true, "intensity": 100.0, "clock": 0.0, "sound": true, "volume": 0.55,
+		"color": [0.2, 0.7, 0.9], "opacity": 0.7, "max_drops": 32768})
+	check(material.get_shader_parameter("rain_color").is_equal_approx(Vector3(0.2, 0.7, 0.9))
+		and is_equal_approx(material.get_shader_parameter("rain_opacity"), 0.7)
+		and drops.multimesh.instance_count == 32768 and clouds.rain.sound and clouds.rain.volume == 0.55,
+		"appearance updates existing rain without changing its density or sound")
 	clouds.emitters[0].stop()
 	var snapshot: Dictionary = settings._snapshot(scene)
-	check(settings._validate(snapshot, scene).is_empty() and snapshot.cloud_rain.enabled and snapshot.cloud_rain.intensity == 100.0, "scene snapshot validates and includes rain")
-	for change in [{"enabled": 1}, {"intensity": 0.0}, {"intensity": INF}, {"clock": -1.0}]:
+	check(settings._validate(snapshot, scene).is_empty() and snapshot.cloud_rain.enabled and snapshot.cloud_rain.intensity == 100.0
+		and snapshot.cloud_rain.sound and snapshot.cloud_rain.volume == 0.55 and snapshot.cloud_rain.color == [0.2, 0.7, 0.9]
+		and snapshot.cloud_rain.opacity == 0.7 and snapshot.cloud_rain.max_drops == 32768, "scene snapshot includes rain appearance, limit and ambience")
+	for change in [{"enabled": 1}, {"intensity": 0.0}, {"intensity": INF}, {"clock": -1.0}, {"sound": 1}, {"volume": INF}, {"idle_canopy": 1},
+			{"color": [1.0, 0.0]}, {"color": [1.0, NAN, 0.0]}, {"color": [2.0, 0.0, 0.0]}, {"opacity": -0.1}, {"opacity": INF},
+			{"max_drops": 0}, {"max_drops": 262145}, {"max_drops": 262143.5}, {"max_drops": INF}]:
 		var invalid: Dictionary = snapshot.duplicate(true)
 		invalid.cloud_rain.merge(change, true)
 		check(not settings._validate(invalid, scene).is_empty(), "invalid rain settings are rejected: " + str(change))
@@ -178,7 +354,22 @@ func _run() -> void:
 	old_scene.erase("cloud_rain")
 	check(settings._validate(old_scene, scene).is_empty(), "older scene files remain valid")
 	check(settings._apply(scene, old_scene, {}, {}).is_empty() and clouds.rain.enabled, "older scene files retain the current rain preference")
+	var old_rain_scene: Dictionary = snapshot.duplicate(true)
+	old_rain_scene.cloud_rain.erase("color")
+	old_rain_scene.cloud_rain.erase("opacity")
+	old_rain_scene.cloud_rain.erase("max_drops")
+	check(settings._validate(old_rain_scene, scene).is_empty() and settings._apply(scene, old_rain_scene, {}, {}).is_empty()
+		and clouds.rain.color == clouds.RAIN_DEFAULTS.color and clouds.rain.opacity == clouds.RAIN_DEFAULTS.opacity
+		and clouds.rain.max_drops == 4096,
+		"older rain settings retain the original appearance")
 	check(settings._apply(scene, snapshot, {}, {}).is_empty() and clouds.rain.enabled, "scene settings restore rain")
+	check(clouds.rain.color == snapshot.cloud_rain.color and clouds.rain.opacity == snapshot.cloud_rain.opacity
+		and clouds.rain.max_drops == 32768, "scene restores rain appearance and limit")
+	var high_limit_scene: Dictionary = snapshot.duplicate(true)
+	high_limit_scene.cloud_rain.max_drops = 262144
+	check(settings._validate(high_limit_scene, scene).is_empty() and settings._apply(scene, high_limit_scene, {}, {}).is_empty()
+		and clouds.rain.max_drops == 262144, "scene restores the new maximum drop limit")
+	check(settings._apply(scene, snapshot, {}, {}).is_empty(), "restore original rain settings after the high-limit test")
 	first = clouds.objects[0]
 	check(first.get_node_or_null("Rain") == null, "restoring an idle cloud does not create rain")
 	var camera: Camera3D = scene.ocean.get_node("Camera")
@@ -221,7 +412,10 @@ func _run() -> void:
 		var load_error := captured.load_take(take_path, scene)
 		check(load_error.is_empty(), "load the captured rain take: " + load_error)
 		if load_error.is_empty():
-			check(captured.data.settings.cloud_rain.enabled and captured.data.settings.cloud_rain.intensity == 100.0, "a real take captures cloud rain settings")
+			check(captured.data.settings.cloud_rain.enabled and captured.data.settings.cloud_rain.intensity == 100.0
+				and captured.data.settings.cloud_rain.color == [0.2, 0.7, 0.9] and captured.data.settings.cloud_rain.opacity == 0.7
+				and captured.data.settings.cloud_rain.max_drops == 32768,
+				"a real take captures cloud rain appearance")
 			var replay = load("res://waves1.tscn").instantiate()
 			replay.use_preferences = false
 			root.add_child(replay)
@@ -244,6 +438,11 @@ func _run() -> void:
 						check(visible == expected_ids[index].has(replay_clouds.configurations[cloud_index].id), "replay restores each hailing cloud at transition %d" % index)
 					check(is_equal_approx(replay_clouds.rain.clock, fposmod(float(captured.data.settings.cloud_rain.clock) + instant, 86400.0)), "replay preserves the recorded rain phase")
 				check(captured.apply_at(0.0, replay).is_empty() and replay_clouds.objects[0].get_node_or_null("Rain") != null, "backward seeking restores the initial rain state")
+				var replay_material: ShaderMaterial = replay_clouds.objects[0].get_node("Rain").material_override
+				check(replay_material.get_shader_parameter("rain_color").is_equal_approx(Vector3(0.2, 0.7, 0.9))
+					and is_equal_approx(replay_material.get_shader_parameter("rain_opacity"), 0.7)
+					and replay_clouds.objects[0].get_node("Rain").multimesh.instance_count == 32768,
+					"replay renders the captured rain appearance and drop limit")
 				var stale: Array = captured.data.performance.duplicate(true)
 				for frame in stale:
 					if frame.has("clouds") and frame.clouds.size() == 1:
@@ -304,6 +503,16 @@ func _run() -> void:
 	var delta := difference(empty, rendered)
 	print("Cloud rain pixel difference: ", delta)
 	check(delta > 1.0, "enabled rain produces visible rendered droplets")
+	clouds.apply_rain({"enabled": true, "intensity": 100.0, "clock": 0.2, "color": [1.0, 0.0, 0.0], "opacity": 0.0})
+	var invisible := await image()
+	clouds.apply_rain({"enabled": true, "intensity": 100.0, "clock": 0.2, "color": [1.0, 0.0, 0.0], "opacity": 1.0})
+	var red_rain := await image()
+	clouds.apply_rain({"enabled": true, "intensity": 100.0, "clock": 0.2, "color": [0.0, 0.0, 1.0], "opacity": 1.0})
+	var blue_rain := await image()
+	check(difference(empty, invisible) < 1.0 and difference(invisible, red_rain) > 1.0,
+		"rain opacity changes the rendered droplets")
+	check(difference(red_rain, blue_rain) > 1.0, "rain color changes the rendered droplets")
+	clouds.apply_rain({"enabled": true, "intensity": 100.0, "clock": 0.2})
 	var left := 0.0
 	var right := 0.0
 	for y in range(rendered.get_height()):
@@ -383,6 +592,26 @@ func _run() -> void:
 	print("Natural canopy rain per pixel (core, skirt, edge): ", rain_levels)
 	check(rain_levels.y > 0.00001 and rain_levels.y < rain_levels.x and rain_levels.z < rain_levels.y * 0.55,
 		"natural rain extends beyond the hail core and tapers toward the edge")
+	natural.size = [35.0, 12.0, 35.0]
+	clouds.update_cloud(0)
+	natural_size = first.get_node("Volume").mesh.size
+	camera.size = natural_size.x * 1.2
+	var intensity_images: Array[Image] = []
+	var canopy_counts: Array[int] = []
+	for intensity in [20.0, 50.0, 100.0]:
+		clouds.apply_rain({"enabled": true, "intensity": intensity, "clock": 0.7})
+		canopy_counts.append(first.get_node("Rain").multimesh.instance_count)
+		intensity_images.append(await image())
+	var low_pixels := difference(empty_top, intensity_images[0])
+	var high_pixels := difference(empty_top, intensity_images[2])
+	print("Large natural canopy rain counts: ", canopy_counts, "; visible brightness: ", low_pixels, " -> ", high_pixels)
+	check(canopy_counts[0] < canopy_counts[1] and canopy_counts[1] < canopy_counts[2]
+		and canopy_counts[2] <= clouds.RAIN_DEFAULTS.max_drops, "large natural canopy responds across the intensity range")
+	check(high_pixels > low_pixels * 1.5, "raising intensity visibly increases rain in a large natural canopy")
+	natural.size = [size.x, size.y, size.z]
+	clouds.update_cloud(0)
+	natural_size = first.get_node("Volume").mesh.size
+	camera.size = natural_size.x * 1.2
 	clouds.apply_rain({"enabled": false, "intensity": 100.0, "clock": 0.7})
 	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 	camera.global_position = first.global_position + Vector3.UP * 85.0
@@ -449,7 +678,11 @@ func _run() -> void:
 	restarted.preferences_path = path
 	root.add_child(restarted)
 	await process_frame
-	check(restarted.get_node("Clouds").rain.enabled and restarted.get_node("Clouds").rain.intensity == 100.0, "gear defaults survive restart")
+	check(restarted.get_node("Clouds").rain.enabled and restarted.get_node("Clouds").rain.intensity == 100.0
+		and restarted.get_node("Clouds").rain.max_drops == 262144, "gear defaults survive restart")
+	check(is_equal_approx(restarted.get_node("Clouds").rain.opacity, 0.7)
+		and Color(restarted.get_node("Clouds").rain.color[0], restarted.get_node("Clouds").rain.color[1], restarted.get_node("Clouds").rain.color[2]).is_equal_approx(Color(0.2, 0.7, 0.9)),
+		"rain appearance defaults survive restart")
 	check(restarted.get_node("Clouds").objects[0].get_node_or_null("Rain") == null, "saved rain preference does not make idle clouds rain after restart")
 	restarted.queue_free()
 	await process_frame

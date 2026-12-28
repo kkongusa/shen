@@ -1,16 +1,20 @@
 extends RefCounted
 
 const StarSky = preload("res://star_sky.gd")
+const MAX_CLOUD_RAIN_DROPS := 262144
 
 const DEFAULTS := {
 	"midi_directory": "", "audio_directory": "", "output_directory": "",
 	"scene_file": "", "load_scene_on_start": false,
-	"ui_scale": 1.0, "ambient_volume": 0.1, "music_volume": 1.0,
+	"ui_scale": 1.0, "ambient_volume": 0.1, "music_volume": 1.0, "hail_water_volume": 0.7,
 	"cloud_footprint_percent": 120.0,
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
 	"pause_audio": true, "pause_capture": true, "pause_export": true,
 	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
 	"cloud_rain_enabled": false, "cloud_rain_intensity": 50.0,
+	"cloud_rain_max_drops": 4096,
+	"cloud_rain_color": [0.55, 0.82, 0.92], "cloud_rain_opacity": 0.4,
+	"cloud_rain_sound": false, "cloud_rain_volume": 0.4, "cloud_rain_idle_canopy": false,
 	"stars_enabled": false, "stars_mode": 0, "stars_latitude": 0.0, "stars_longitude": 0.0,
 	"stars_utc": "2026-01-01T00:00:00Z", "stars_animate": false,
 	"stars_brightness": 1.0, "stars_threshold": 0.0, "stars_twinkle": 0.5,
@@ -19,10 +23,14 @@ const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "flight", "rip
 const RANGES := {
 	"ui_scale": [0.6, 1.4, 0.1], "ambient_volume": [0.0, 1.0, 0.01],
 	"music_volume": [0.0, 1.0, 0.01],
+	"hail_water_volume": [0.0, 1.0, 0.01],
 	"cloud_footprint_percent": [100.0, 200.0, 1.0],
 	"record_mode": [0, 1, 1], "resolution": [0, 4, 1], "frame_rate": [0, 2, 1],
 	"quiet_threshold_db": [-90.0, -20.0, 1.0], "quiet_hold_seconds": [0.05, 2.0, 0.05],
 	"cloud_rain_intensity": [1.0, 100.0, 1.0],
+	"cloud_rain_max_drops": [1, MAX_CLOUD_RAIN_DROPS, 1],
+	"cloud_rain_opacity": [0.0, 1.0, 0.01],
+	"cloud_rain_volume": [0.0, 1.0, 0.01],
 	"stars_mode": [0, 1, 1], "stars_latitude": [-90.0, 90.0, 0.01],
 	"stars_longitude": [-180.0, 180.0, 0.01], "stars_brightness": [0.0, 5.0, 0.01],
 	"stars_threshold": [0.0, 100.0, 1.0], "stars_twinkle": [0.0, 1.0, 0.01],
@@ -38,8 +46,13 @@ func validate(values: Dictionary, check_paths: bool = true) -> String:
 			var bounds: Array = RANGES[key]
 			if not (value is float or value is int) or not is_finite(float(value)):
 				return "Invalid numeric preference: " + key
+			if key == "cloud_rain_max_drops" and float(value) != floorf(float(value)):
+				return "Rain drop limit must be a whole number."
 			if value < bounds[0] or value > bounds[1] or not is_equal_approx(float(value), snappedf(float(value), float(bounds[2]))):
 				return "Preference is outside its supported range or step: " + key
+		elif key == "cloud_rain_color":
+			if not valid_color(value):
+				return "Invalid rain color preference."
 		elif DEFAULTS[key] is bool:
 			if not value is bool:
 				return "Invalid checkbox preference: " + key
@@ -62,6 +75,15 @@ func validate(values: Dictionary, check_paths: bool = true) -> String:
 	if values.load_scene_on_start and values.scene_file.is_empty():
 		return "Choose a scene JSON file before enabling startup import."
 	return ""
+
+
+static func valid_color(value: Variant) -> bool:
+	if not value is Array or value.size() != 3:
+		return false
+	for component in value:
+		if not (component is float or component is int) or not is_finite(float(component)) or component < 0.0 or component > 1.0:
+			return false
+	return true
 
 
 func validate_menus(menus: Dictionary) -> String:

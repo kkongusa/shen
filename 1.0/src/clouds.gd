@@ -5,6 +5,8 @@ signal playback_changed
 
 const CLOUD_SHADER = preload("res://cloud.gdshader")
 const RAIN_SHADER = preload("res://cloud_rain.gdshader")
+const RainAudio = preload("res://rain_audio.gd")
+const PreferencesFile = preload("res://preferences_file.gd")
 const Xylophone = preload("res://xylophone.gd")
 const MidiHail = preload("res://midi_hail.gd")
 const CloudConductor = preload("res://cloud_conductor.gd")
@@ -17,9 +19,10 @@ const FIGURINE_DEFAULTS := {
 const MAX_CLOUDS := 16
 const MAX_FOOTPRINT_SIZE := 360.0
 const MAX_HEIGHT := 80.0
-const MAX_RAIN_DROPS := 4096
+const MAX_RAIN_DROPS := PreferencesFile.MAX_CLOUD_RAIN_DROPS
 const MAX_RAIN_FALL := 200.0
-const RAIN_DEFAULTS := {"enabled": false, "intensity": 50.0, "clock": 0.0}
+const RAIN_DEFAULTS := {"enabled": false, "intensity": 50.0, "clock": 0.0, "sound": false, "volume": 0.4, "idle_canopy": false,
+	"color": [0.55, 0.82, 0.92], "opacity": 0.4, "max_drops": PreferencesFile.DEFAULTS.cloud_rain_max_drops}
 const NUMBER_RANGES := {
 	"density": [0.05, 3.0], "light_energy": [0.0, 16.0],
 	"light_range": [1.0, 120.0], "seed": [0.0, 999999.0],
@@ -32,6 +35,7 @@ var canopy_lanes: Array[Node] = []
 var conductors: Array[Node] = []
 var restore_errors: Array[String] = []
 var rain: Dictionary = RAIN_DEFAULTS.duplicate()
+var rain_audio := RainAudio.new()
 var replay_rain_clouds := {}
 var canopy_refit_due := 0
 
@@ -82,12 +86,14 @@ func stop_all() -> void:
 func raining_cloud_ids() -> Array:
 	var result := []
 	for index in emitters.size():
-		if _is_hailing(index):
+		if objects[index].visible and _rain_cued(index):
 			result.append(configurations[index].id)
 	return result
 
 
-func _is_hailing(index: int) -> bool:
+func _rain_cued(index: int) -> bool:
+	if rain.idle_canopy and configurations[index].get("rain_canopy", false):
+		return true
 	if emitters[index].active and not emitters[index].paused:
 		return true
 	return canopy_lanes.any(func(lane): return lane.cloud == objects[index] and lane.active and not lane.paused)
@@ -363,6 +369,15 @@ func _process(delta: float) -> void:
 			_update_rain_clock(cloud)
 
 
+func _physics_process(delta: float) -> void:
+	var scene := get_parent()
+	if scene.preview_paused and scene.general_settings.values.pause_audio:
+		return
+	# Faithful replay uses the audio already captured in the take.
+	var audible: bool = rain.enabled and rain.sound and not scene.get_node("Hail").replaying and not raining_cloud_ids().is_empty()
+	rain_audio.update(delta, audible, rain.intensity, rain.volume)
+
+
 static func validate_rain(value: Variant) -> String:
 	if not value is Dictionary or not value.get("enabled") is bool:
 		return "Invalid cloud rain enabled setting."
@@ -371,11 +386,28 @@ static func validate_rain(value: Variant) -> String:
 		var limits: Array = [1.0, 100.0] if key == "intensity" else [0.0, 86400.0]
 		if not (number is int or number is float) or not is_finite(float(number)) or number < limits[0] or number > limits[1]:
 			return "Invalid cloud rain " + key + "."
+	if not value.get("sound", false) is bool or not value.get("idle_canopy", false) is bool:
+		return "Invalid cloud rain sound or idle canopy setting."
+	var volume: Variant = value.get("volume", RAIN_DEFAULTS.volume)
+	if not (volume is float or volume is int) or not is_finite(float(volume)) or volume < 0.0 or volume > 1.0:
+		return "Invalid cloud rain volume."
+	var opacity: Variant = value.get("opacity", RAIN_DEFAULTS.opacity)
+	if not (opacity is float or opacity is int) or not is_finite(float(opacity)) or opacity < 0.0 or opacity > 1.0:
+		return "Invalid cloud rain opacity."
+	if not PreferencesFile.valid_color(value.get("color", RAIN_DEFAULTS.color)):
+		return "Invalid cloud rain color."
+	var max_drops: Variant = value.get("max_drops", RAIN_DEFAULTS.max_drops)
+	if not (max_drops is int or max_drops is float) or not is_finite(float(max_drops)) \
+			or max_drops < 1 or max_drops > MAX_RAIN_DROPS or float(max_drops) != floorf(float(max_drops)):
+		return "Invalid cloud rain drop limit."
 	return ""
 
 
 func apply_rain(value: Dictionary) -> void:
 	rain = value.duplicate()
+	rain.merge(RAIN_DEFAULTS, false)
+	if rain.enabled and rain.sound:
+		rain_audio.prepare(self)
 	for index in objects.size():
 		_update_rain(objects[index], configurations[index])
 
@@ -401,7 +433,7 @@ func set_replay_rain(ids: Array) -> void:
 func _update_rain(cloud: Node3D, data: Dictionary) -> void:
 	var drops: MultiMeshInstance3D = cloud.get_node_or_null("Rain")
 	var cloud_index := objects.find(cloud)
-	var hailing: bool = replay_rain_clouds.has(data.id) if get_parent().get_node("Hail").replaying else (cloud_index >= 0 and _is_hailing(cloud_index))
+	var hailing: bool = replay_rain_clouds.has(data.id) if get_parent().get_node("Hail").replaying else (cloud_index >= 0 and _rain_cued(cloud_index))
 	if not rain.enabled or not hailing:
 		if drops != null:
 			cloud.remove_child(drops)
@@ -413,7 +445,8 @@ func _update_rain(cloud: Node3D, data: Dictionary) -> void:
 	var height := clampf(cloud.global_position.y + vertical_extent - water.global_position.y, 1.0, MAX_RAIN_FALL)
 	var lifetime := (sqrt(25.0 + 19.6 * height) - 5.0) / 9.8
 	var density := lerpf(0.04, 0.8, (float(rain.intensity) - 1.0) / 99.0)
-	var count := clampi(ceili(size.x * size.z * density * lifetime), 1, MAX_RAIN_DROPS)
+	var budget := ceili(float(rain.max_drops) * density / 0.8)
+	var count := clampi(ceili(size.x * size.z * density * lifetime), 1, budget)
 	if drops == null:
 		drops = MultiMeshInstance3D.new()
 		drops.name = "Rain"
@@ -442,6 +475,8 @@ func _update_rain(cloud: Node3D, data: Dictionary) -> void:
 	material.set_shader_parameter("rain_lifetime", lifetime)
 	material.set_shader_parameter("rain_seed", data.seed)
 	material.set_shader_parameter("natural_canopy", data.get("natural_canopy", false))
+	material.set_shader_parameter("rain_color", Vector3(rain.color[0], rain.color[1], rain.color[2]))
+	material.set_shader_parameter("rain_opacity", rain.opacity)
 	_update_rain_clock(cloud)
 
 

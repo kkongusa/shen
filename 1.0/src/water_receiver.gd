@@ -12,7 +12,7 @@ var sample: AudioStreamWAV
 func _ready() -> void:
 	super()
 	enabled = true
-	volume = 0.7
+	volume = PreferencesFile.DEFAULTS.hail_water_volume
 	var body := StaticBody3D.new()
 	body.collision_layer = HailSystem.RECEIVER_LAYER
 	body.collision_mask = HailSystem.HAIL_LAYER
@@ -43,7 +43,7 @@ func receive_hail(_body: Node, stone: RigidBody3D, speed: float, velocity: int) 
 	if sample == null:
 		sample = SPLASH
 		build_audio("ShenSplash", 32)
-	play_impact({"stream": sample}, stone.global_position, stone, speed, velocity)
+	play_impact({"stream": sample, "gain_db": linear_to_db(2.0)}, stone.global_position, stone, speed, velocity)
 	var position := Vector2(stone.global_position.x, stone.global_position.z)
 	var error: String = ripples.hail_impact(position, clampf(stone.mass * speed * 0.02, 0.05, 0.8), 0.4)
 	if not error.is_empty():

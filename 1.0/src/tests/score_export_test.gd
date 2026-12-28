@@ -15,7 +15,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	var prefix := ProjectSettings.globalize_path("user://score-export-test-%d" % OS.get_process_id())
+	var prefix := ProjectSettings.globalize_path("user://score-export-test-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var midi_path := prefix + ".mid"
 	var take_path := prefix + ".json"
 	var missing_path := prefix + "-missing.json"
@@ -44,7 +44,9 @@ func _run() -> void:
 	fire_settings.enabled = true
 	check(scene.bonfire.apply_settings(fire_settings).is_empty(), "enable fire for fixed-time export")
 	check(scene.weather.set_preset("clear_day", 0.0).is_empty(), "enable weather for fixed-time export")
-	scene.get_node("Clouds").apply_rain({"enabled": true, "intensity": 20.0, "clock": 0.0})
+	scene.get_node("Clouds").apply_rain({"enabled": true, "intensity": 20.0, "clock": 0.0, "sound": true, "volume": 0.55})
+	scene.get_node("WaterReceiver").set_volume(0.32)
+	scene.ambient_volume_slider.value = 0.0
 	scene.ocean.get_node("Water").map_size = 128
 	scene.island_controls.enabled.button_pressed = false
 	var instruments = scene.get_node("Instruments")
@@ -138,6 +140,10 @@ func _run() -> void:
 	check(take.data.has("score_camera") and take.data.score_camera.start != null and float(take.data.score_camera.start) > 0.0, "capture records the conductor start after the camera lead-in")
 	check(take.data.settings.clouds[conductor_index].figurine == figurine, "take preserves the selected conductor figurine for deterministic export")
 	var saved_mix: Dictionary = take.data.settings.clouds[conductor_index].conductor
+	check(take.data.settings.cloud_rain.sound and take.data.settings.cloud_rain.volume == 0.55,
+		"the take saves rain ambience for deterministic rendering")
+	check(is_equal_approx(take.data.settings.playback.hail_water_volume, 0.32),
+		"the score take preserves the global water splash volume")
 	check(saved_mix.master_gain_db == -3.0 and saved_mix.instrument_gains_db[kit.instrument_id] == 6.0,
 		"take preserves the master and drum trim for deterministic export")
 	check(take.data.score_camera.issue.is_empty() and take.data.score_camera.samples.size() > 5 and take.score_camera_error().is_empty(), "capture records an unambiguous moving-camera score track")
@@ -298,6 +304,16 @@ func _run() -> void:
 		var audio_report := "\n".join(audio)
 		var peak := audio_report.get_slice("max_volume: ", 1).get_slice(" dB", 0)
 		check(code == 0 and peak.is_valid_float() and float(peak) > -60.0, "rendered MP4 contains audible instrument audio")
+		if report.has("score_lead") and float(report.score_lead) > 0.5:
+			var start_seconds := float(report.score_start_frame - report.start_frame) / 60.0 + 0.25
+			var rain_args := PackedStringArray(["-v", "info", "-ss", str(start_seconds), "-i", output, "-t", "0.20", "-af", "volumedetect", "-f", "null", "-"])
+			if OS.has_environment("FLATPAK_ID"):
+				rain_args = PackedStringArray(["--host", "ffmpeg"]) + rain_args
+			var rain_output := []
+			var rain_code := OS.execute(program, rain_args, rain_output, true)
+			var rain_peak := "\n".join(rain_output).get_slice("max_volume: ", 1).get_slice(" dB", 0)
+			check(rain_code == 0 and rain_peak.is_valid_float() and float(rain_peak) > -60.0,
+				"deterministic MP4 includes rain ambience before the first instrument impact")
 		check(_extract_frame(output, early_frame_path, 0.0) and _extract_frame(output, later_frame_path, float(camera_frames[-1].time)), "decode frames from the rendered MP4")
 		if FileAccess.file_exists(early_frame_path) and FileAccess.file_exists(later_frame_path):
 			var first := Image.load_from_file(early_frame_path)

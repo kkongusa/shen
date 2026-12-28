@@ -8,6 +8,7 @@ const PATH_LABELS := {
 	"scene_file": "Default scene JSON",
 	"output_directory": "Recording / export folder",
 }
+const RAIN_KEYS := ["enabled", "intensity", "max_drops", "color", "opacity", "idle_canopy", "sound", "volume"]
 
 @onready var app = get_node("../../../../..")
 var preferences := PreferencesFile.new()
@@ -23,6 +24,9 @@ var picker: FileDialog
 var picker_field := ""
 var message: Label
 var reset_button: Button
+var rain_status: Label
+var filling := false
+var rain_was_locked := false
 
 
 func _ready() -> void:
@@ -31,6 +35,8 @@ func _ready() -> void:
 	dialog.ok_button_text = "Save as default"
 	dialog.dialog_hide_on_ok = false
 	add_child(dialog)
+	dialog.get_cancel_button().text = "Close"
+	dialog.get_cancel_button().tooltip_text = "Keep live rain and splash-volume changes; discard other unsaved changes."
 	var layout := VBoxContainer.new()
 	dialog.add_child(layout)
 	tabs = TabContainer.new()
@@ -53,10 +59,14 @@ func _ready() -> void:
 	_check(paths, "load_scene_on_start", "Import the default scene JSON at startup")
 	_note(paths, "This is a scene-settings JSON, not an offline camera/audio take.")
 	var defaults := _tab(tabs, "Defaults")
-	_note(defaults, "Apply to the current session and use on the next launch.\nScene JSON imports may override ocean/WAV volume defaults.")
+	_note(defaults, "Apply to the current session and use on the next launch.\nScene JSON imports may override volume defaults.")
 	_number(defaults, "ui_scale", "UI scale", 0.6, 1.4, 0.1)
 	_number(defaults, "ambient_volume", "Ocean / wind volume (0-1)", 0, 1, 0.01)
 	_number(defaults, "music_volume", "Music / WAV volume (0-1)", 0, 1, 0.01)
+	_number(defaults, "hail_water_volume", "Hail water splash volume (0-1)", 0, 1, 0.01)
+	fields.hail_water_volume.tooltip_text = "Applies immediately to all hail splashes, independently of rain ambience. Locked during recording, capture, export and replay."
+	fields.hail_water_volume.value_changed.connect(_water_volume_changed)
+	_note(defaults, "Hail splash volume applies immediately; save to keep it as a default.")
 	var footprint_range: Array = PreferencesFile.RANGES.cloud_footprint_percent
 	_number(defaults, "cloud_footprint_percent", "Default cloud footprint (%)", footprint_range[0], footprint_range[1], footprint_range[2])
 	fields.cloud_footprint_percent.tooltip_text = "Width and depth relative to the instrument. Applies on placement, not to existing clouds."
@@ -68,7 +78,7 @@ func _ready() -> void:
 	_note(recording, "These set the existing recording controls, not live capture quality.\nReal-time recordings continue to use the viewport size and timing.")
 	var pause := _tab(tabs, "Pause")
 	_note(pause, "Pause always freezes the live scene and MIDI hail.\nChoose which other activity follows it. Changes apply on the next pause.")
-	_check(pause, "pause_audio", "Pause WAV music, ocean, wind and fire audio")
+	_check(pause, "pause_audio", "Pause WAV music, ocean, wind, fire and rain audio")
 	_check(pause, "pause_capture", "Pause recordings and take capture")
 	_check(pause, "pause_export", "Pause offline exports")
 	_note(pause, "Paused capture omits the paused interval. If capture is left running,\nit records the paused scene and whatever audio remains enabled.")
@@ -80,8 +90,12 @@ func _ready() -> void:
 	_note(midi, "Unchecked: fade quiet tails after the hold, then apply the cloud's\nAfter ringing delay. Lower thresholds preserve more of the decay.\nMeasured before instrument volume and camera attenuation;\nocean/wind and other clouds never affect this decision.")
 	fields.full_ring_out.toggled.connect(func(_value): _update_tail_controls())
 	var rain := _tab(tabs, "Cloud rain")
-	_note(rain, "Decorative rain appears only while each cloud's MIDI hail is playing.\nIt continues through musical rests and stops when paused or stopped.\nEnabling rain adds GPU load, especially with large or multiple clouds.")
+	_note(rain, "Rain follows MIDI hail; idle canopies can rain before playback.\nRain changes apply immediately and remain when closed.\nSave as default persists them; other tabs still require saving.")
+	rain_status = Label.new()
+	rain_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rain.add_child(rain_status)
 	_check(rain, "cloud_rain_enabled", "Enable cloud rain")
+	fields.cloud_rain_enabled.tooltip_text = "Decorative rain adds GPU load."
 	var slider := HSlider.new()
 	slider.min_value = 1.0
 	slider.max_value = 100.0
@@ -91,7 +105,23 @@ func _ready() -> void:
 	slider.tooltip_text = "1 = light, 100 = heavy"
 	_row(rain, "Rain intensity (light to heavy)").add_child(slider)
 	fields.cloud_rain_intensity = slider
-	fields.cloud_rain_enabled.toggled.connect(func(_value): _update_rain_controls())
+	_number(rain, "cloud_rain_max_drops", "Max drops per cloud", 1, PreferencesFile.MAX_CLOUD_RAIN_DROPS, 1)
+	fields.cloud_rain_max_drops.custom_arrow_step = 1024
+	fields.cloud_rain_max_drops.tooltip_text = "A maximum, not a fixed count. Higher limits increase GPU load for each raining cloud."
+	var rain_color := ColorPickerButton.new()
+	rain_color.custom_minimum_size = Vector2(100, 28)
+	rain_color.edit_alpha = false
+	_row(rain, "Rain color").add_child(rain_color)
+	fields.cloud_rain_color = rain_color
+	_number(rain, "cloud_rain_opacity", "Rain opacity (0-1)", 0.0, 1.0, 0.01)
+	_check(rain, "cloud_rain_idle_canopy", "Keep Rain Canopies raining while idle")
+	_check(rain, "cloud_rain_sound", "Play rain ambience")
+	_number(rain, "cloud_rain_volume", "Rain volume (0-1)", 0.0, 1.0, 0.01)
+	for key in ["enabled", "idle_canopy", "sound"]:
+		fields["cloud_rain_" + key].toggled.connect(_rain_changed)
+	for key in ["intensity", "max_drops", "opacity", "volume"]:
+		fields["cloud_rain_" + key].value_changed.connect(_rain_changed)
+	fields.cloud_rain_color.color_changed.connect(_rain_changed)
 	var stars := _tab(tabs, "Stars")
 	_note(stars, "NASA's real sky map is visible when weather is enabled and the sky is dark.\nUTC and location determine the sky; the Sun and Moon remain independent.\nTwinkling uses more GPU time and approximates individual bright stars.")
 	_check(stars, "stars_enabled", "Show stars")
@@ -130,16 +160,54 @@ func _ready() -> void:
 	reset_button = Button.new()
 	reset_button.text = "Restore standard defaults"
 	layout.add_child(reset_button)
-	reset_button.pressed.connect(func(): _fill(PreferencesFile.DEFAULTS); draft_menus.clear(); message.text = "Standard defaults selected and saved menu overrides cleared. Save as default to keep this reset.")
+	reset_button.pressed.connect(_reset)
 	picker = FileDialog.new()
 	picker.access = FileDialog.ACCESS_FILESYSTEM
 	picker.mode_overrides_title = false
 	dialog.add_child(picker)
 	picker.dir_selected.connect(_picked)
 	picker.file_selected.connect(_picked)
-	pressed.connect(func(): _fill(values); draft_menus = menu_defaults.duplicate(true); message.text = ""; dialog.popup_centered_clamped(Vector2i(640, 500)))
+	pressed.connect(_open)
 	dialog.confirmed.connect(_save)
 	_fill(values)
+
+
+func _process(_delta: float) -> void:
+	if not dialog.visible:
+		return
+	var locked := _rain_locked()
+	if locked != rain_was_locked:
+		rain_was_locked = locked
+		if not locked:
+			_fill_rain(app.get_node("Clouds").rain)
+		_update_rain_controls()
+		fields.hail_water_volume.editable = not locked
+	if not fields.hail_water_volume.get_line_edit().has_focus():
+		fields.hail_water_volume.set_value_no_signal(app.get_node("WaterReceiver").volume)
+
+
+func _open() -> void:
+	_fill(values)
+	_fill_rain(app.get_node("Clouds").rain)
+	fields.hail_water_volume.set_value_no_signal(app.get_node("WaterReceiver").volume)
+	rain_was_locked = _rain_locked()
+	_update_rain_controls()
+	fields.hail_water_volume.editable = not rain_was_locked
+	draft_menus = menu_defaults.duplicate(true)
+	message.text = ""
+	dialog.popup_centered_clamped(Vector2i(640, 500))
+
+
+func _reset() -> void:
+	_fill(PreferencesFile.DEFAULTS)
+	draft_menus.clear()
+	_water_volume_changed(fields.hail_water_volume.value)
+	if _rain_locked():
+		_fill_rain(app.get_node("Clouds").rain)
+		message.text = "Standard defaults selected and saved menu overrides cleared. Rain and splash volume are locked until recording or replay ends."
+	else:
+		_rain_changed(null)
+		message.text = "Standard defaults selected and saved menu overrides cleared. Rain applies now; save to keep this reset."
 
 
 func _tab(tabs: TabContainer, title: String) -> VBoxContainer:
@@ -197,6 +265,7 @@ func _check(parent: Node, key: String, title: String) -> void:
 
 func _fill(data: Dictionary) -> void:
 	draft_values = data.duplicate(true)
+	filling = true
 	for key in fields:
 		var field: Control = fields[key]
 		if field is LineEdit:
@@ -205,10 +274,14 @@ func _fill(data: Dictionary) -> void:
 			field.value = data[key]
 		elif field is HSlider:
 			field.value = data[key]
+		elif field is ColorPickerButton:
+			var components: Array = data[key]
+			field.color = Color(components[0], components[1], components[2])
 		elif field is OptionButton:
 			field.select(int(data[key]))
 		elif field is CheckBox:
 			field.button_pressed = data[key]
+	filling = false
 	_update_tail_controls()
 	_update_rain_controls()
 	_update_star_controls()
@@ -220,7 +293,84 @@ func _update_tail_controls() -> void:
 
 
 func _update_rain_controls() -> void:
-	fields.cloud_rain_intensity.editable = fields.cloud_rain_enabled.button_pressed
+	var enabled: bool = fields.cloud_rain_enabled.button_pressed
+	var locked := _rain_locked()
+	fields.cloud_rain_enabled.disabled = locked
+	fields.cloud_rain_intensity.editable = enabled and not locked
+	fields.cloud_rain_max_drops.editable = enabled and not locked
+	fields.cloud_rain_color.disabled = not enabled or locked
+	fields.cloud_rain_opacity.editable = enabled and not locked
+	fields.cloud_rain_idle_canopy.disabled = not enabled or locked
+	fields.cloud_rain_sound.disabled = not enabled or locked
+	fields.cloud_rain_volume.editable = enabled and fields.cloud_rain_sound.button_pressed and not locked
+	rain_status.visible = locked
+	rain_status.text = "Rain controls are locked during recording, capture, export or replay." if locked else ""
+
+
+func _rain_locked() -> bool:
+	var recorder = app.get_node("Recorder")
+	return app.get_node("TakeCapture").active or app.get_node("OfflineExport").active \
+		or recorder.state != recorder.State.IDLE or app.get_node("Hail").replaying
+
+
+func _water_volume_changed(value: float) -> void:
+	if filling:
+		return
+	var water = app.get_node("WaterReceiver")
+	if _rain_locked():
+		fields.hail_water_volume.set_value_no_signal(water.volume)
+		return
+	water.set_volume(value)
+
+
+func _fill_rain(rain: Dictionary, keep_focus: bool = false) -> void:
+	filling = true
+	for key in RAIN_KEYS:
+		var field: Control = fields["cloud_rain_" + key]
+		if keep_focus and field is SpinBox and field.get_line_edit().has_focus():
+			continue
+		if keep_focus and field is ColorPickerButton and field.get_popup().visible:
+			continue
+		if field is CheckBox:
+			field.button_pressed = rain[key]
+		elif field is ColorPickerButton:
+			var color: Array = rain[key]
+			field.color = Color(color[0], color[1], color[2])
+		else:
+			field.value = rain[key]
+	filling = false
+
+
+func _rain_changed(_value: Variant) -> void:
+	if filling:
+		return
+	_update_rain_controls()
+	if _rain_locked():
+		_fill_rain(app.get_node("Clouds").rain)
+		return
+	var clouds = app.get_node("Clouds")
+	var color: Color = fields.cloud_rain_color.color
+	var rain := {
+		"enabled": fields.cloud_rain_enabled.button_pressed,
+		"intensity": fields.cloud_rain_intensity.value,
+		"max_drops": int(fields.cloud_rain_max_drops.value),
+		"color": [color.r, color.g, color.b], "opacity": fields.cloud_rain_opacity.value,
+		"idle_canopy": fields.cloud_rain_idle_canopy.button_pressed,
+		"sound": fields.cloud_rain_sound.button_pressed, "volume": fields.cloud_rain_volume.value,
+		"clock": clouds.rain.clock,
+	}
+	var error: String = clouds.validate_rain(rain)
+	if not error.is_empty():
+		message.text = error
+		return
+	clouds.apply_rain(rain)
+
+
+func _rain_settings(data: Dictionary, clock: float) -> Dictionary:
+	return {"enabled": data.cloud_rain_enabled, "intensity": data.cloud_rain_intensity, "clock": clock,
+		"max_drops": int(data.cloud_rain_max_drops),
+		"idle_canopy": data.cloud_rain_idle_canopy, "sound": data.cloud_rain_sound, "volume": data.cloud_rain_volume,
+		"color": data.cloud_rain_color.duplicate(), "opacity": data.cloud_rain_opacity}
 
 
 func _update_star_controls() -> void:
@@ -237,9 +387,12 @@ func _read() -> Dictionary:
 			# Hidden tabs may not have populated their edit text yet.
 			if field.get_line_edit().has_focus():
 				field.apply()
-			data[key] = field.value
+			data[key] = int(field.value) if key == "cloud_rain_max_drops" else field.value
 		elif field is HSlider:
 			data[key] = field.value
+		elif field is ColorPickerButton:
+			var color: Color = field.color
+			data[key] = [color.r, color.g, color.b]
 		elif field is OptionButton:
 			data[key] = field.selected
 		elif field is CheckBox:
@@ -266,8 +419,8 @@ func _picked(path: String) -> void:
 
 
 func _save() -> void:
-	if app.take_capture.active or app.offline_export.active or app.recorder.state != app.recorder.State.IDLE or app.get_node("Clouds").any_active():
-		message.text = "Stop recording, offline rendering and MIDI hail before applying general settings."
+	if _rain_locked() or app.get_node("Clouds").any_active():
+		message.text = "Stop recording, capture, offline rendering, replay and MIDI hail before saving general settings."
 		return
 	var data := _read()
 	var error := preferences.validate(data)
@@ -340,6 +493,7 @@ func apply_defaults() -> String:
 		app.get_window().content_scale_factor = values.ui_scale
 	app.ambient_volume_slider.value = values.ambient_volume
 	app.music_volume_slider.value = values.music_volume
+	app.get_node("WaterReceiver").set_volume(values.hail_water_volume)
 	app.record_mode.select(int(values.record_mode))
 	app.resolution_choice.select(int(values.resolution))
 	app.fps_choice.select(int(values.frame_rate))
@@ -348,7 +502,7 @@ func apply_defaults() -> String:
 	hail.quiet_threshold_db = values.quiet_threshold_db
 	hail.quiet_hold_seconds = values.quiet_hold_seconds
 	var clouds = app.get_node("Clouds")
-	clouds.apply_rain({"enabled": values.cloud_rain_enabled, "intensity": values.cloud_rain_intensity, "clock": clouds.rain.clock})
+	clouds.apply_rain(_rain_settings(values, clouds.rain.clock))
 	var star_defaults: Dictionary = preferences.StarSky.from_preferences(values)
 	if app.weather.stars.utc == star_defaults.utc:
 		star_defaults.elapsed = app.weather.stars.elapsed
@@ -401,12 +555,10 @@ func _inline_button(parent: Node, scope: String) -> void:
 func _sync_scene_preferences(menus: Dictionary, data: Dictionary) -> void:
 	for scope in ["scene", "main"]:
 		if menus.has(scope):
-			for key in ["ambient_volume", "music_volume"]:
+			for key in ["ambient_volume", "music_volume", "hail_water_volume"]:
 				menus[scope].playback[key] = data[key]
 	if menus.has("scene"):
-		menus.scene.cloud_rain = {
-			"enabled": data.cloud_rain_enabled, "intensity": data.cloud_rain_intensity, "clock": 0.0,
-		}
+		menus.scene.cloud_rain = _rain_settings(data, 0.0)
 		if menus.scene.get("weather") is Dictionary:
 			var stars: Dictionary = preferences.StarSky.from_preferences(data)
 			var previous: Variant = menus.scene.weather.get("stars")
@@ -467,6 +619,7 @@ func save_menu(scope: String, button: Button) -> void:
 			if scope == "scene":
 				data.ambient_volume = app.ambient_volume_slider.value
 				data.music_volume = app.music_volume_slider.value
+				data.hail_water_volume = app.get_node("WaterReceiver").volume
 				data.record_mode = app.record_mode.selected
 				data.resolution = app.resolution_choice.selected
 				data.frame_rate = app.fps_choice.selected

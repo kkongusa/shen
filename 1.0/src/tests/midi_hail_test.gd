@@ -698,6 +698,8 @@ func test_water_mix(scene: Node) -> void:
 	var water = scene.get_node("WaterReceiver")
 	var camera: Camera3D = scene.ocean.get_node("Camera")
 	var pose := camera.global_transform
+	var previous_volume: float = water.volume
+	water.set_volume(1.0)
 	hail.clear()
 	camera.global_position = Vector3(70, water.global_position.y + 8, 40)
 	camera.look_at(Vector3(70, water.global_position.y, 30))
@@ -719,11 +721,12 @@ func test_water_mix(scene: Node) -> void:
 	for frame in capture.get_buffer(capture.get_frames_available()):
 		peak = maxf(peak, maxf(absf(frame.x), absf(frame.y)))
 	check(contacts.size() == 32, "all overlapping stones produce actual water contacts")
-	check(peak > 0.0001 and peak < 0.95 and capture.get_discarded_frames() == 0, "32 overlapping sampled splashes remain audible without clipping the water bus")
+	check(peak > 0.0001 and peak < 0.95 and capture.get_discarded_frames() == 0, "32 overlapping boosted splashes at maximum volume remain audible without clipping the water bus")
 	print("32-splash post-limiter peak: %.2f dBFS" % linear_to_db(peak))
 	hail.collided.disconnect(on_contact)
 	AudioServer.remove_bus_effect(bus, 1)
 	hail.clear()
+	water.set_volume(previous_volume)
 	camera.global_transform = pose
 
 

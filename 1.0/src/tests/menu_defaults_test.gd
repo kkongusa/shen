@@ -50,6 +50,7 @@ func _test_scene_defaults(folder: String) -> void:
 	scene.resolution_choice.select(0)
 	scene.fps_choice.select(1)
 	scene.ambient_volume_slider.value = 0.17
+	scene.get_node("WaterReceiver").set_volume(0.34)
 	check(scene.weather.set_preset("winter_snow", 0.0).is_empty(), "select the saved weather")
 	check(scene.weather.set_sun_direction(137.0).is_empty() and scene.weather.set_sun_elevation(8.0).is_empty(), "compose the saved sun")
 	var moon = scene.weather.moon
@@ -61,6 +62,8 @@ func _test_scene_defaults(folder: String) -> void:
 	settings.default_buttons.main.pressed.emit()
 	var saved: Dictionary = model.load_preferences(path)
 	check(saved.menus.keys() == ["scene"], "main Save as default replaces older menu overrides with a complete scene")
+	check(is_equal_approx(saved.values.hail_water_volume, 0.34) and is_equal_approx(saved.menus.scene.playback.hail_water_volume, 0.34),
+		"main scene defaults retain the current global splash volume")
 	for field in ["position", "rotation"]:
 		for i in 3:
 			check(absf(float(saved.menus.scene.camera[field][i]) - float(camera_settings[field][i])) < 1e-10, "saved camera %s[%d] retains numeric precision" % [field, i])
@@ -89,11 +92,13 @@ func _test_scene_defaults(folder: String) -> void:
 	check(restored_moon.state.enabled and is_equal_approx(restored_moon.state.phase, 0.25) and is_equal_approx(restored_moon.state.direction, 77.0) and is_equal_approx(restored_moon.state.elevation, moon_elevation), "main defaults restore lunar phase and position")
 	check(restored_moon.state.held and is_equal_approx(restored_moon.state.elapsed, 36.0) and is_equal_approx(restored_moon.state.softness, 2.0) and restored_moon.color_for("color").is_equal_approx(restored_moon.PALETTES["Blood red"]), "main defaults restore Moon appearance and held motion progress")
 	check(restarted.record_mode.selected == 1 and restarted.resolution_choice.selected == 0 and restarted.fps_choice.selected == 1, "main defaults also retain recording configuration")
+	check(is_equal_approx(restarted.get_node("WaterReceiver").volume, 0.34), "main scene defaults restore splash volume")
 	check(not restarted.music.playing and not restarted.get_node("Clouds").any_active() and not restarted.auto_flight.active and restarted.recorder.state == restarted.recorder.State.IDLE, "complete scene defaults never restart music, MIDI, camera flight or recording")
 	restarted.flight_controls.duration.value = 64
 	restarted.general_settings.default_buttons.flight.pressed.emit()
 	restarted.general_settings.pressed.emit()
 	restarted.general_settings.fields.ambient_volume.value = 0.21
+	restarted.general_settings.fields.hail_water_volume.value = 0.62
 	restarted.general_settings.dialog.confirmed.emit()
 	saved = model.load_preferences(path)
 	restarted.queue_free()
@@ -103,6 +108,8 @@ func _test_scene_defaults(folder: String) -> void:
 	root.add_child(overridden)
 	await process_frame
 	check(overridden.flight_controls.duration.value == 64 and overridden.ocean.get_node("Camera").position.is_equal_approx(position) and overridden.weather.enabled and is_equal_approx(overridden.ambient_volume_slider.value, 0.21), "later menu and general-volume saves override only their portion of the startup scene")
+	check(is_equal_approx(overridden.get_node("WaterReceiver").volume, 0.62),
+		"later general splash defaults update the saved startup scene")
 	overridden.queue_free()
 	await process_frame
 	saved.menus.scene.playback.midi_path = folder.path_join("unavailable.mid")

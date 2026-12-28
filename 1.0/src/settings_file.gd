@@ -85,6 +85,7 @@ func _snapshot(app: Node) -> Dictionary:
 			"mode": app.mode, "midi_path": app.midi_path, "audio_path": app.audio_path,
 			"smoothing": app.smoothing_slider.value, "strength": app.strength_slider.value,
 			"ambient_volume": app.ambient_volume_slider.value, "music_volume": app.music_volume_slider.value,
+			"hail_water_volume": app.get_node("WaterReceiver").volume,
 		},
 		"mood": app.weather.base_mood.duplicate(true) if app.weather.enabled else app.mood.settings_snapshot(),
 		"weather": app.weather.settings_snapshot(),
@@ -167,6 +168,12 @@ func _validate(data: Dictionary, app: Node) -> String:
 	error = _check_steps(playback, {"smoothing": 0.1, "strength": 0.1, "ambient_volume": 0.01, "music_volume": 0.01})
 	if not error.is_empty():
 		return "Playback " + error
+	if playback.has("hail_water_volume"):
+		error = _check_numbers(playback, {"hail_water_volume": [0.0, 1.0]})
+		if error.is_empty():
+			error = _check_steps(playback, {"hail_water_volume": 0.01})
+		if not error.is_empty():
+			return "Playback " + error
 	for field in ["midi_path", "audio_path"]:
 		if not playback.has(field) or typeof(playback[field]) != TYPE_STRING:
 			return "Missing or invalid playback " + field
@@ -469,6 +476,8 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	app.strength_slider.value = playback.strength
 	app.ambient_volume_slider.value = playback.ambient_volume
 	app.music_volume_slider.value = playback.music_volume
+	if playback.has("hail_water_volume"):
+		app.get_node("WaterReceiver").set_volume(playback.hail_water_volume)
 	apply_ocean(app, data.ocean)
 	app.ocean_controls.refresh()
 	app.mood.apply_settings(data.mood)

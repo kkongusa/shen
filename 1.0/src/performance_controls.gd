@@ -2,6 +2,7 @@ extends Button
 
 const MenuWindow = preload("res://menu_window.gd")
 const Moon = preload("res://moon.gd")
+const Stage = preload("res://ensemble_stage.gd")
 
 @onready var app = get_node("../../../../..")
 @onready var clouds = app.get_node("Clouds")
@@ -11,6 +12,14 @@ const Moon = preload("res://moon.gd")
 var dialog: AcceptDialog
 var cloud_choice: OptionButton
 var instrument_choice: OptionButton
+var ensemble_choice: OptionButton
+var ensemble_status: Label
+var ensemble_mix_rows: VBoxContainer
+var ensemble_mix_inputs := {}
+var ensemble_mix_labels := {}
+var ensemble_id := ""
+var displayed_ensemble := ""
+var ensemble_transitioning := false
 var cloud_id := ""
 var instrument_id := "xylophone"
 var displayed_instrument := ""
@@ -46,6 +55,13 @@ func emitter() -> Node:
 	return null
 
 
+func ensemble() -> Node:
+	var index: int = clouds.find_cloud_index(ensemble_id)
+	if index < 0 or not clouds.conductors[index].enabled:
+		return null
+	return clouds.conductors[index]
+
+
 func _ready() -> void:
 	dialog = AcceptDialog.new()
 	dialog.title = "Performance"
@@ -58,6 +74,7 @@ func _ready() -> void:
 	var layout := VBoxContainer.new()
 	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(layout)
+	_build_ensemble_controls(layout)
 	var row := _row(layout, "Cloud")
 	cloud_choice = OptionButton.new()
 	cloud_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -132,11 +149,6 @@ func _ready() -> void:
 	sound.item_selected.connect(func(index): receiver().sound_bank = index)
 	row = _row(layout, "Instrument volume")
 	_number(row, "volume", 0.0, 1.0, 0.01, func(value): receiver().set_volume(value))
-	var water_label := Label.new()
-	water_label.text = "Water"
-	row.add_child(water_label)
-	_number(row, "water_volume", 0.0, 1.0, 0.01, func(value): app.get_node("WaterReceiver").set_volume(value))
-	numbers.water_volume.tooltip_text = "Water splash volume (0-1)."
 	_toggle(layout, "ring_out", "Full sample ring-out (global)", func(value): hail.full_ring_out = value)
 	row = _row(layout, "Weather")
 	weather_choice = OptionButton.new()
@@ -334,6 +346,63 @@ func _ready() -> void:
 	call_deferred("_refresh")
 
 
+func _build_ensemble_controls(layout: VBoxContainer) -> void:
+	var title := Label.new()
+	title.text = "Ensemble"
+	layout.add_child(title)
+	var row := _row(layout, "Conductor")
+	ensemble_choice = OptionButton.new()
+	ensemble_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(ensemble_choice)
+	ensemble_choice.item_selected.connect(func(index):
+		_commit_focus()
+		ensemble_id = ensemble_choice.get_item_metadata(index)
+		_refresh()
+	)
+	var transport := HFlowContainer.new()
+	layout.add_child(transport)
+	_button(transport, "ensemble_play", "Play ensemble", func(): _ensemble_action("play"))
+	_button(transport, "ensemble_pause", "Pause", func(): _ensemble_action("pause"))
+	_button(transport, "ensemble_stop", "Stop", func(): _ensemble_action("stop"))
+	_button(transport, "ensemble_rise", "Rise ensemble", func(): _ensemble_action("rise"))
+	_button(transport, "ensemble_lower", "Lower ensemble", func(): _ensemble_action("lower"))
+	_toggle(layout, "ensemble_loop", "Loop ensemble", func(value): _ensemble_loop(value))
+	row = _row(layout, "Ensemble volume (dB)")
+	_number(row, "ensemble_gain", clouds.CloudConductor.MIN_GAIN_DB, clouds.CloudConductor.MAX_GAIN_DB,
+		clouds.CloudConductor.GAIN_STEP_DB, func(value): _ensemble_gain(value), false)
+	_button(row, "ensemble_auto", "Auto level", func(): _ensemble_action("auto"))
+	_button(row, "ensemble_reset", "Reset trims", func(): _ensemble_action("reset"))
+	ensemble_mix_rows = VBoxContainer.new()
+	layout.add_child(ensemble_mix_rows)
+	ensemble_status = Label.new()
+	ensemble_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ensemble_status.custom_minimum_size.x = 520
+	layout.add_child(ensemble_status)
+	layout.add_child(HSeparator.new())
+	var sound_title := Label.new()
+	sound_title.text = "Global rain and water sounds (all clouds)"
+	layout.add_child(sound_title)
+	var rain_options := HFlowContainer.new()
+	layout.add_child(rain_options)
+	_toggle(rain_options, "rain_enabled", "Cloud rain", func(value): _change_rain("enabled", value))
+	_toggle(rain_options, "rain_sound", "Rain ambience", func(value): _change_rain("sound", value))
+	_toggle(rain_options, "rain_idle", "Idle canopy rain", func(value): _change_rain("idle_canopy", value))
+	row = _row(layout, "Rain ambience volume (0-1)")
+	_number(row, "rain_volume", 0.0, 1.0, 0.01, func(value): _change_rain("volume", value), false)
+	row = _row(layout, "Hail water splash volume (0-1)")
+	_number(row, "water_volume", 0.0, 1.0, 0.01, _water_volume_changed)
+	numbers.water_volume.tooltip_text = "Water splash volume for hail from every cloud."
+	var note := Label.new()
+	note.text = "Rain and splash controls apply to all clouds. Save their defaults in Settings."
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size.x = 520
+	layout.add_child(note)
+	layout.add_child(HSeparator.new())
+	title = Label.new()
+	title.text = "Individual cloud and instrument"
+	layout.add_child(title)
+
+
 func _row(parent: Node, title: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	parent.add_child(row)
@@ -376,6 +445,90 @@ func _number(parent: Node, key: String, minimum: float, maximum: float, step: fl
 	)
 	input.get_line_edit().focus_exited.connect(input.apply)
 	numbers[key] = input
+
+
+func _water_volume_locked() -> bool:
+	return hail.replaying or app.take_capture.active or app.offline_export.active \
+		or app.recorder.state != app.recorder.State.IDLE
+
+
+func _water_volume_changed(value: float) -> void:
+	var water = app.get_node("WaterReceiver")
+	if _water_volume_locked():
+		numbers.water_volume.set_value_no_signal(water.volume)
+		return
+	water.set_volume(value)
+
+
+func _change_rain(key: String, value: Variant) -> void:
+	if _water_volume_locked():
+		_refresh()
+		return
+	var rain: Dictionary = clouds.rain.duplicate(true)
+	rain[key] = value
+	var error: String = clouds.validate_rain(rain)
+	if error.is_empty():
+		clouds.apply_rain(rain)
+		if app.general_settings.dialog.visible:
+			app.general_settings._fill_rain(clouds.rain, true)
+			app.general_settings._update_rain_controls()
+	_report(error)
+
+
+func _ensemble_action(action: String) -> void:
+	_commit_focus()
+	var current := ensemble()
+	if current == null:
+		_report("Select an enabled conductor in Clouds... first.")
+		return
+	if action in ["play", "pause", "stop"] and (hail.replaying or app.offline_export.active):
+		_report("Ensemble transport is unavailable during replay or offline export.")
+		return
+	if action in ["play", "pause"] and app.preview_paused:
+		_report("Resume the preview before changing ensemble playback.")
+		return
+	if action == "play" and (current.active or current.ensemble_cue_pending):
+		_report("Stop the ensemble and finish any pending cue before playing.")
+		return
+	if action in ["rise", "lower"] and current.ensemble_cue_pending:
+		_report("An ensemble cue is already in progress.")
+		return
+	var error := ""
+	match action:
+		"play":
+			error = current.play()
+			if error.is_empty():
+				app._stop_music()
+		"pause":
+			current.set_paused(not current.paused)
+		"stop":
+			current.stop()
+		"rise", "lower":
+			error = Stage.move_ensemble(app, current, action == "rise")
+			if error.is_empty():
+				app.status.text = current.status
+		"auto":
+			error = current.auto_level_mix()
+		"reset":
+			error = current.reset_mix_trims()
+	_report(error)
+
+
+func _ensemble_loop(value: bool) -> void:
+	var current := ensemble()
+	if current == null:
+		_report("Select an enabled conductor first.")
+	elif hail.replaying or app.offline_export.active or app.preview_paused or current.ensemble_cue_pending:
+		_report("Finish replay, export or the pending cue and resume preview before changing ensemble looping.")
+	else:
+		_report(current.set_loop(value))
+
+
+func _ensemble_gain(value: float, instrument_id: String = "") -> void:
+	if ensemble_transitioning:
+		return
+	var current := ensemble()
+	_report("Select an enabled conductor first." if current == null else current.set_mix_gain(value, instrument_id))
 
 
 func _sun_number(parent: Node, key: String, minimum: float, maximum: float, step: float, action: Callable, slider: bool = false) -> void:
@@ -466,9 +619,97 @@ func _sync_choices(control: OptionButton, items: Array, selected: String) -> voi
 	control.disabled = items.is_empty()
 
 
+func _refresh_ensemble() -> void:
+	var items := []
+	for index in clouds.configurations.size():
+		if clouds.conductors[index].enabled:
+			items.append([clouds.configurations[index].id, "Cloud %d conductor" % (index + 1)])
+	if ensemble() == null:
+		var focused := dialog.gui_get_focus_owner()
+		if not ensemble_id.is_empty() and focused != null and (focused == numbers.ensemble_gain.get_line_edit() \
+				or ensemble_mix_inputs.values().any(func(input): return focused == input.get_line_edit())):
+			ensemble_transitioning = true
+			focused.release_focus()
+			ensemble_transitioning = false
+			message.text = "Uncommitted ensemble mix edit discarded because its conductor is no longer available."
+		ensemble_id = items[0][0] if not items.is_empty() else ""
+	var has_ensemble := not items.is_empty()
+	if not has_ensemble:
+		items.append(["", "No configured ensemble"])
+	_sync_choices(ensemble_choice, items, ensemble_id)
+	ensemble_choice.disabled = not has_ensemble
+	var current := ensemble()
+	var replay: bool = hail.replaying or app.offline_export.active
+	var ready: bool = current != null and not current.active and not current.ensemble_cue_pending and not replay and not app.preview_paused
+	actions.ensemble_play.disabled = not ready or current.path.is_empty() or current.routes.is_empty()
+	actions.ensemble_pause.disabled = current == null or not current.active or replay or app.preview_paused
+	actions.ensemble_pause.text = "Resume" if current != null and current.paused else "Pause"
+	actions.ensemble_stop.disabled = current == null or not current.active or replay
+	toggles.ensemble_loop.disabled = not ready
+	toggles.ensemble_loop.set_pressed_no_signal(current != null and current.looping)
+	var motion_error := Stage.guard(app, current, true)
+	if motion_error.is_empty() and current.ensemble_cue_pending:
+		motion_error = "An ensemble cue is already in progress."
+	if motion_error.is_empty():
+		motion_error = Stage.members(app, current, true).get("error", "")
+	actions.ensemble_rise.disabled = not motion_error.is_empty()
+	actions.ensemble_lower.disabled = not motion_error.is_empty()
+	actions.ensemble_rise.tooltip_text = motion_error
+	actions.ensemble_lower.tooltip_text = motion_error
+
+	var labels := {}
+	if current != null:
+		for instrument in current.mix_instruments().values():
+			labels[instrument.instrument_id] = instrument.instrument_label
+	if labels != ensemble_mix_labels:
+		ensemble_mix_labels = labels
+		ensemble_mix_inputs.clear()
+		for child in ensemble_mix_rows.get_children():
+			ensemble_mix_rows.remove_child(child)
+			child.queue_free()
+		for id in labels:
+			var input := SpinBox.new()
+			input.min_value = clouds.CloudConductor.MIN_GAIN_DB
+			input.max_value = clouds.CloudConductor.MAX_GAIN_DB
+			input.step = clouds.CloudConductor.GAIN_STEP_DB
+			input.custom_minimum_size.x = 105
+			_row(ensemble_mix_rows, labels[id] + " trim (dB)").add_child(input)
+			input.value_changed.connect(func(value): _ensemble_gain(value, id))
+			input.get_line_edit().focus_exited.connect(input.apply)
+			ensemble_mix_inputs[id] = input
+	var mix_locked: bool = current == null or current.mix_locked()
+	numbers.ensemble_gain.editable = not mix_locked
+	_sync_number("ensemble_gain", current.master_gain_db if current != null else 0.0, displayed_ensemble != ensemble_id)
+	actions.ensemble_auto.disabled = mix_locked or labels.size() < 2
+	actions.ensemble_reset.disabled = mix_locked or current.instrument_gains_db.is_empty()
+	for id in ensemble_mix_inputs:
+		var input: SpinBox = ensemble_mix_inputs[id]
+		input.editable = not mix_locked
+		if displayed_ensemble != ensemble_id or not input.get_line_edit().has_focus():
+			input.set_value_no_signal(current.instrument_gains_db.get(id, 0.0))
+	displayed_ensemble = ensemble_id
+	if current == null:
+		ensemble_status.text = "Configure an ensemble in Clouds... > Conductor."
+	else:
+		ensemble_status.text = ("%s\n" % current.selected_path.get_file() if not current.selected_path.is_empty() else "") + current.status
+		if current.active and not current.members.is_empty():
+			ensemble_status.text += "\n" + current.members[0].progress_text()
+
+	var rain_locked := _water_volume_locked()
+	toggles.rain_enabled.disabled = rain_locked
+	toggles.rain_sound.disabled = rain_locked or not clouds.rain.enabled
+	toggles.rain_idle.disabled = rain_locked or not clouds.rain.enabled
+	toggles.rain_enabled.set_pressed_no_signal(clouds.rain.enabled)
+	toggles.rain_sound.set_pressed_no_signal(clouds.rain.sound)
+	toggles.rain_idle.set_pressed_no_signal(clouds.rain.idle_canopy)
+	numbers.rain_volume.editable = not rain_locked and clouds.rain.enabled and clouds.rain.sound
+	_sync_number("rain_volume", clouds.rain.volume)
+
+
 func _refresh() -> void:
 	if not is_instance_valid(progress):
 		return
+	_refresh_ensemble()
 	if emitter() == null:
 		cloud_id = clouds.configurations[0].id if not clouds.configurations.is_empty() else ""
 	if receiver() == null:
@@ -529,7 +770,7 @@ func _refresh() -> void:
 	sound.disabled = selected == null or selected.instrument_type != "mallet" or replay
 	if not sound.disabled:
 		sound.select(selected.sound_bank)
-	numbers.water_volume.editable = not replay
+	numbers.water_volume.editable = not _water_volume_locked()
 	_sync_number("water_volume", app.get_node("WaterReceiver").volume)
 	var busy: bool = app.take_capture.active or app.offline_export.active or app.recorder.state != app.recorder.State.IDLE
 	actions.capture.disabled = busy or app.preview_paused or replay
@@ -624,7 +865,7 @@ func _update_progress() -> void:
 		var current = clouds.conductor_for(score.cloud)
 		if current.enabled:
 			song = current.selected_path.get_file() if not current.selected_path.is_empty() else song
-			cloud_status = "Conductor: configure and control it in Clouds > Conductor. " + current.status
+			cloud_status = "Conductor: use Ensemble controls above; configure in Clouds > Conductor. " + current.status
 		elif is_instance_valid(score.conductor_owner):
 			song = score.conductor_owner.selected_path.get_file()
 			cloud_status = "Conducted reference: %s. %s" % [reference, score.progress_text()]
