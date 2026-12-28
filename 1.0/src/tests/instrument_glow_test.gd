@@ -36,6 +36,56 @@ func same_settings(a: Dictionary, b: Dictionary) -> bool:
 	return Color(a.color[0], a.color[1], a.color[2]).is_equal_approx(Color(b.color[0], b.color[1], b.color[2]))
 
 
+func piano_texture(piano: Node) -> void:
+	var panel: MeshInstance3D = piano.get_node("CabinetLowerPanel")
+	var original: StandardMaterial3D = panel.material_override
+	var saved: Dictionary = piano.glow.settings.duplicate(true)
+	var config: Dictionary = saved.duplicate(true)
+	config.mode = "always"
+	config.color = [1.0, 1.0, 1.0]
+	config.energy = 2.0
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(256, 128)
+	viewport.own_world_3d = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var environment := WorldEnvironment.new()
+	environment.environment = Environment.new()
+	environment.environment.background_mode = Environment.BG_COLOR
+	environment.environment.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	environment.environment.tonemap_mode = Environment.TONE_MAPPER_REINHARDT
+	viewport.add_child(environment)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 8.0
+	camera.position.z = 20.0
+	viewport.add_child(camera)
+	var surface := MeshInstance3D.new()
+	surface.mesh = panel.mesh
+	viewport.add_child(surface)
+	for blend in [0.0, 1.0]:
+		config.tint = blend
+		check(piano.glow.configure(config).is_empty(), "enable textured piano glow")
+		var material: StandardMaterial3D = panel.material_override
+		check(material.albedo_texture == original.albedo_texture and material.emission_texture == original.albedo_texture and material.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY, "piano emission retains the wood grain at blend " + str(blend))
+		surface.material_override = material
+		await ticks(3)
+		await RenderingServer.frame_post_draw
+		var image := viewport.get_texture().get_image()
+		var darkest := 1.0
+		var brightest := 0.0
+		for y in range(32, 96):
+			for x in range(48, 208):
+				var brightness := image.get_pixel(x, y).get_luminance()
+				darkest = minf(darkest, brightness)
+				brightest = maxf(brightest, brightness)
+		print("Piano glow wood-grain contrast (blend %.1f): %.3f (%.3f..%.3f)" % [blend, brightest - darkest, darkest, brightest])
+		check(brightest > 0.02 and brightest - darkest > 0.05, "piano wood grain stays visible without external lighting at blend " + str(blend))
+	check(piano.glow.configure(saved).is_empty() and panel.material_override == original and original.emission_texture == null, "disabling piano glow restores the untouched original wood material")
+	viewport.queue_free()
+	await process_frame
+
+
 func _run() -> void:
 	var scene = load("res://waves1.tscn").instantiate()
 	scene.use_preferences = false
@@ -80,6 +130,7 @@ func _run() -> void:
 		check(receiver.emergence.lower(0.3).is_empty() and receiver.glow.strength() == 1.0, "lowering retains glow")
 		await finish_motion(receiver.emergence)
 		check(receiver.glow.strength() == 0.0 and receiver.glow.bindings.is_empty(), "fully lowered instruments restore original materials")
+	await piano_texture(receivers[2])
 	var data: Dictionary = mallet.glow.settings.duplicate(true)
 	data.fade_seconds = 0.5
 	check(mallet.glow.configure(data).is_empty() and mallet.emergence.rise(1.0).is_empty(), "start gradual glow")
@@ -131,6 +182,12 @@ func _run() -> void:
 	expected.a = 1.0
 	check(binding.material.emission.is_equal_approx(expected), "clearing hit flashes preserves configured glow: " + str(binding.material.emission))
 	editor.select_instance(mallet.instrument_id)
+	editor.glow_inputs.energy.value = 0.01
+	expected = (Color(0.2, 0.5, 1.0).srgb_to_linear() * 0.01).linear_to_srgb()
+	expected.a = 1.0
+	check(is_equal_approx(mallet.glow.settings.energy, 0.01) and binding.material.emission.is_equal_approx(expected), "brightness control applies 0.01 without rounding away faint emission")
+	editor.glow_inputs.energy.value += editor.glow_inputs.energy.step
+	check(is_equal_approx(mallet.glow.settings.energy, 0.02), "brightness control increments faint glow by 0.01")
 	editor.glow_inputs.energy.value = 4.0
 	editor.glow_mode.item_selected.emit(1)
 	editor.glow_color.color_changed.emit(Color(0.3, 0.6, 0.9))
@@ -144,9 +201,10 @@ func _run() -> void:
 	check(mallet.glow.settings.energy == 6.5 and receivers[1].glow.settings.energy == 2.0, "switching instruments commits typed glow only to its original instance")
 	editor.dialog.hide()
 	editor.select_instance(mallet.instrument_id)
+	editor.glow_inputs.energy.value = 0.01
 	var saved: Array = manager.settings_snapshot()
 	check(manager.validate_settings(saved).is_empty(), "glow snapshot validates")
-	check(manager.apply_settings(saved).is_empty() and mallet.glow.settings.energy == 6.5, "scene restoration retains independent glow configuration")
+	check(manager.apply_settings(saved).is_empty() and is_equal_approx(mallet.glow.settings.energy, 0.01), "scene restoration retains faint glow without rounding")
 	scene.general_settings.default_buttons.instrument.pressed.emit()
 	var defaults: Dictionary = preload("res://preferences_file.gd").new().load_preferences(scene.preferences_path)
 	check(same_settings(defaults.menus.instruments[0].glow, mallet.glow.settings), "menu defaults retain glow settings")

@@ -652,9 +652,10 @@ The dialog also offers:
   cancelling halfway keeps the stopped instrument lit. **Glow always on** is
   useful for lighting a manually positioned underwater instrument.
   - The color picker selects the emission color; **Glow brightness** ranges
-    from 0 to 16 (default 2).
+    from 0 to 16 in 0.01 steps (default 2); use values below 0.1 for faint glow.
   - **Glow color blend** ranges from 0 (each surface's original color) to 1
-    (the selected color), default 0.6. A partial blend retains material detail.
+    (the selected color), default 0.6. Surface textures, including piano wood
+    grain, also modulate the glow and remain visible at either blend setting.
   - **Glow fade in / out** is 0-5 seconds, default 0.35. Fades follow the rise
     and lower timeline and pause with preview; 0 switches instantly.
   - This is self-illumination of the actual opaque surfaces, not a lamp or

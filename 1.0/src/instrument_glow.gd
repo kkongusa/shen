@@ -2,7 +2,7 @@ extends Node
 
 const DEFAULTS := {"mode": "off", "color": [0.15, 0.65, 1.0], "energy": 2.0, "tint": 0.6, "fade_seconds": 0.35}
 const MODES := ["off", "emergence", "always"]
-const RANGES := {"energy": [0.0, 16.0, 0.1], "tint": [0.0, 1.0, 0.05], "fade_seconds": [0.0, 5.0, 0.05]}
+const RANGES := {"energy": [0.0, 16.0, 0.01], "tint": [0.0, 1.0, 0.05], "fade_seconds": [0.0, 5.0, 0.05]}
 
 @onready var receiver = get_parent()
 var settings: Dictionary = DEFAULTS.duplicate(true)
@@ -89,6 +89,9 @@ func refresh() -> void:
 				push_error("Instrument glow requires a StandardMaterial3D: " + str(mesh.get_path()))
 				continue
 			var material: StandardMaterial3D = source.duplicate()
+			if source.albedo_texture != null:
+				material.emission_texture = source.albedo_texture
+				material.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
 			bindings.append({"mesh": mesh, "original": source, "material": material})
 			mesh.material_override = material
 		dirty = false
