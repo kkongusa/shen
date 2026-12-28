@@ -771,7 +771,10 @@ func _edit(field: String, axis: int = -1) -> void:
 	var data: Dictionary = clouds.configurations[selected]
 	match field:
 		"position":
-			data.position[axis] = position_inputs[axis].value
+			var location := Vector3(data.position[0], data.position[1], data.position[2])
+			location[axis] = position_inputs[axis].value
+			clouds.move_cloud(selected, location)
+			return
 		"size":
 			data.size[axis] = size_inputs[axis].value
 		"density":

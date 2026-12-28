@@ -333,6 +333,9 @@ func _validate(data: Dictionary, app: Node) -> String:
 				return "Invalid Rain Canopy appearance setting."
 			if not cloud.get("natural_canopy", false) is bool or (cloud.get("natural_canopy", false) and not cloud.get("rain_canopy", false)):
 				return "Invalid natural Rain Canopy appearance setting."
+			var canopy_offset: Variant = cloud.get("canopy_manual_height_offset", 0.0)
+			if not (canopy_offset is int or canopy_offset is float) or not is_finite(float(canopy_offset)) or absf(float(canopy_offset)) > Clouds.MAX_CANOPY_MANUAL_HEIGHT:
+				return "Invalid manual Rain Canopy height offset."
 			if cloud.has("id"):
 				if not cloud.id is String or cloud.id.is_empty() or cloud.id.length() > 64 or "\n" in cloud.id or "\r" in cloud.id or cloud_ids.has(cloud.id):
 					return "Invalid or duplicate cloud identity."

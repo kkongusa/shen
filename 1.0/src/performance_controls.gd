@@ -74,6 +74,16 @@ func _ready() -> void:
 	var layout := VBoxContainer.new()
 	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(layout)
+	_toggle(layout, "camera_navigation", "Camera navigation while Performance is focused", func(value):
+		app.ocean.get_node("Camera").set_navigation_window(dialog if value else null)
+	)
+	toggles.camera_navigation.tooltip_text = "W/A/S/D and Q/E move; hold right mouse to look. Text entry and other dialogs take priority."
+	dialog.window_input.connect(func(event): app.ocean.get_node("Camera").navigation_window_input(dialog, event))
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible:
+			toggles.camera_navigation.set_pressed_no_signal(false)
+			app.ocean.get_node("Camera").set_navigation_window(null)
+	)
 	_build_ensemble_controls(layout)
 	var row := _row(layout, "Cloud")
 	cloud_choice = OptionButton.new()

@@ -11,20 +11,40 @@ extends Camera3D
 @onready var _velocity = default_velocity
 
 var enable_camera_movement := true
+var navigation_window: Window
+
+func set_navigation_window(window: Window) -> void:
+	if navigation_window != window and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	navigation_window = window
 
 func _gui_captures_input() -> bool:
-	if not get_window().has_focus():
+	var navigating_window := is_instance_valid(navigation_window) and navigation_window.visible and navigation_window.has_focus()
+	if not get_window().has_focus() and not navigating_window:
 		return true
 	var viewport := get_viewport()
-	var focus := viewport.gui_get_focus_owner()
+	var focus := navigation_window.gui_get_focus_owner() if navigating_window else viewport.gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit:
 		return true
 	for window in viewport.get_embedded_subwindows():
-		if window.visible and window.has_focus():
+		if window.visible and window != navigation_window and (window.has_focus() or (navigating_window and window.exclusive)):
 			return true
+	if navigating_window:
+		for window in navigation_window.get_embedded_subwindows():
+			if window.visible:
+				return true
 	return false
 
 func _input(event):
+	_camera_input(event, false)
+
+func navigation_window_input(window: Window, event: InputEvent) -> void:
+	if window != navigation_window or not window.has_focus() or not is_processing_input():
+		return
+	if event is InputEventMouseMotion or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT):
+		_camera_input(event, true)
+
+func _camera_input(event: InputEvent, from_navigation_window: bool) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
 		if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
@@ -39,8 +59,13 @@ func _input(event):
 			rotation.x = clamp(rotation.x, PI/-2, PI/2)
 
 	if event is InputEventMouseButton:
-		if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED and get_viewport().gui_get_hovered_control() != null:
-			return
+		if Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
+			if from_navigation_window:
+				var hovered := navigation_window.gui_get_hovered_control()
+				if hovered is LineEdit or hovered is TextEdit:
+					return
+			elif get_viewport().gui_get_hovered_control() != null:
+				return
 		match event.button_index:
 			MOUSE_BUTTON_RIGHT:
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED if event.pressed else Input.MOUSE_MODE_VISIBLE)

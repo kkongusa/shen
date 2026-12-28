@@ -460,7 +460,12 @@ func _canopy_plan(playing_poses: Dictionary, natural: bool, height_offset: float
 		var render_size: Vector3 = manager.canopy_render_size(core_size, natural)
 		var base_clearance := render_size.y * 0.25 if natural else 0.0
 		var drop_height: float = maxf(1.0, manager.emitters[index].drop_height + base_clearance + height_offset)
+		drop_height += float(manager.configurations[index].get("canopy_manual_height_offset", 0.0))
+		if drop_height < 1.0:
+			return {"error": "Rain Canopy %d is too low. Raise it so hail starts at least 1 m above its instruments and water." % (index + 1)}
 		center.y = maxf(bounds.end.y, water.global_position.y) + drop_height + render_size.y * 0.12
+		if absf(center.y) > 1000000.0:
+			return {"error": "Rain Canopy %d is outside the supported world height." % (index + 1)}
 		group.position = center
 		group.size = render_size
 		group.core_size = core_size
@@ -515,6 +520,7 @@ func fit_canopies(plan: Dictionary) -> void:
 		var dimensions := [size.x, size.y, size.z]
 		if data.position == location and data.size == dimensions and data.rotation == [0.0, 0.0, 0.0] \
 				and data.get("rain_canopy", false) and data.get("natural_canopy", false) == group.natural:
+			manager.get_parent().take_capture.record_canopy_fit(data)
 			continue
 		data.rain_canopy = true
 		if group.natural:

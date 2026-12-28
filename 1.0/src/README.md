@@ -51,7 +51,8 @@ independently. Drag their title bars to arrange them; reopening a menu retains
 its position for this session, and opening an already-visible menu focuses it.
 New windows are staggered so one does not completely cover another. Keyboard
 camera movement is suspended while a tool window or text field has focus;
-click the scene to resume navigation. General settings, recording destination
+click the scene to resume navigation. Performance also offers an opt-in camera
+navigation mode for moving while that panel has focus. General settings, recording destination
 confirmations and file pickers remain modal.
 
 - **Waves:** separate pages for each cascade (overlapping wave layer), with
@@ -694,6 +695,12 @@ guards permit it. The master dB gain, per-instrument trims, **Auto level** and
 **Reset trims** use the conductor's existing mixer. Its mix is saved in scenes
 and takes, and is locked during capture, recording, replay and export.
 
+Enable **Camera navigation while Performance is focused** to use W/A/S/D, Q/E
+and Shift and hold the right mouse button to look without clicking the scene.
+The mouse wheel still scrolls the panel; change flight speed over the scene.
+Text fields and other focused windows take priority. Navigation mode turns off
+when Performance closes, and automatic flight and export retain camera control.
+
 The **Global rain and water sounds** section controls cloud rain, rain ambience,
 idle canopy rain, ambience volume and hail water splash volume. These are shared
 across all clouds, not just the selected ensemble. Changes apply immediately,
@@ -1225,7 +1232,11 @@ Ensemble flights avoid the hail core but may pass through the outer cloud.
 Use **Height offset (m)** to raise or lower the conductor's assigned canopies
 relative to their automatic height without moving the instruments. Change the
 profile or height between performances. The canopy will not release hail less
-than 1 m above its highest playing surface or the water, and playback rejects
+than 1 m above its highest playing surface or the water. Manually changing a
+canopy cloud's Y position also retains that individual height adjustment when
+it refits or starts playing; X/Z and the footprint remain automatically fitted
+to the instruments. A manual height that is too low is reported rather than
+reset silently, and playback rejects
 settings that would require more than six seconds of hail flight. Terrain
 and nearby objects don't limit fitting, but the fitted core cannot exceed
 360 m on either side. During playback the footprint and launch maps stay fixed,

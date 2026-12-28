@@ -19,6 +19,7 @@ const FIGURINE_DEFAULTS := {
 const MAX_CLOUDS := 16
 const MAX_FOOTPRINT_SIZE := 360.0
 const MAX_HEIGHT := 80.0
+const MAX_CANOPY_MANUAL_HEIGHT := 2000000.0
 const MAX_RAIN_DROPS := PreferencesFile.MAX_CLOUD_RAIN_DROPS
 const MAX_RAIN_FALL := 200.0
 const RAIN_DEFAULTS := {"enabled": false, "intensity": 50.0, "clock": 0.0, "sound": false, "volume": 0.4, "idle_canopy": false,
@@ -514,7 +515,18 @@ func set_cloud_visibility(indices: Array[int], value: bool) -> String:
 
 func move_cloud(index: int, location: Vector3) -> void:
 	location = location.clamp(Vector3.ONE * -1000000.0, Vector3.ONE * 1000000.0)
-	configurations[index].position = [location.x, location.y, location.z]
+	var data: Dictionary = configurations[index]
+	if data.get("rain_canopy", false):
+		var previous := Vector3(data.position[0], data.position[1], data.position[2])
+		var height_change := (global_basis * (location - previous)).y
+		if not is_zero_approx(height_change):
+			var offset := float(data.get("canopy_manual_height_offset", 0.0)) + height_change
+			if not is_finite(offset) or absf(offset) > MAX_CANOPY_MANUAL_HEIGHT:
+				get_parent().status.text = "Rain Canopy manual height adjustment is out of range."
+				changed.emit()
+				return
+			data.canopy_manual_height_offset = offset
+	data.position = [location.x, location.y, location.z]
 	update_cloud(index)
 
 

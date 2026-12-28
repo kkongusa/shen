@@ -19,6 +19,108 @@ func ticks(count: int) -> void:
 		await process_frame
 
 
+func navigation_key(pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_W
+	event.physical_keycode = KEY_W
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func test_camera_navigation(scene: Node) -> void:
+	var panel = scene.performance_controls
+	var camera = scene.ocean.get_node("Camera")
+	panel.dialog.grab_focus()
+	panel.toggles.camera_navigation.grab_focus()
+	await ticks(2)
+	var pose: Transform3D = camera.global_transform
+	navigation_key(true)
+	await ticks(4)
+	navigation_key(false)
+	check(camera.global_transform.is_equal_approx(pose), "performance focus blocks camera movement by default")
+	panel.toggles.camera_navigation.button_pressed = true
+	navigation_key(true)
+	await ticks(4)
+	navigation_key(false)
+	check(not camera.global_transform.is_equal_approx(pose), "navigation mode moves the camera while Performance has focus")
+	var edit: LineEdit = panel.numbers.duration.get_line_edit()
+	edit.grab_focus()
+	await ticks(1)
+	pose = camera.global_transform
+	navigation_key(true)
+	await ticks(4)
+	navigation_key(false)
+	check(camera.global_transform.is_equal_approx(pose), "typing in a Performance field cannot move the camera")
+	edit.release_focus()
+	panel.toggles.camera_navigation.grab_focus()
+	await ticks(1)
+	var position := Vector2(panel.dialog.position) + Vector2(50, 125)
+	var motion := InputEventMouseMotion.new()
+	motion.position = position
+	motion.global_position = position
+	root.push_input(motion, true)
+	var right := InputEventMouseButton.new()
+	right.button_index = MOUSE_BUTTON_RIGHT
+	right.pressed = true
+	right.position = position
+	right.global_position = position
+	root.push_input(right, true)
+	check(Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED, "right-drag over Performance captures the camera")
+	var previous_rotation: Vector3 = camera.rotation
+	motion.relative = Vector2(15, -8)
+	root.push_input(motion, true)
+	check(is_equal_approx(camera.rotation.y, previous_rotation.y - 15.0 / 1000.0 * camera.sensitivity),
+		"right-drag over Performance rotates the camera exactly once")
+	right.pressed = false
+	root.push_input(right, true)
+	check(Input.get_mouse_mode() == Input.MOUSE_MODE_VISIBLE, "releasing right mouse restores the pointer")
+	var speed: float = camera._velocity
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	wheel.position = position
+	wheel.global_position = position
+	root.push_input(wheel, true)
+	check(is_equal_approx(camera._velocity, speed), "scrolling Performance does not change camera speed")
+	scene.cloud_controls.pressed.emit()
+	await ticks(2)
+	pose = camera.global_transform
+	navigation_key(true)
+	await ticks(4)
+	navigation_key(false)
+	check(camera.global_transform.is_equal_approx(pose), "another focused tool window blocks camera navigation")
+	scene.cloud_controls.dialog.hide()
+	panel.dialog.grab_focus()
+	panel.toggles.camera_navigation.grab_focus()
+	await ticks(1)
+	right.pressed = true
+	root.push_input(right, true)
+	check(Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED, "camera look can be restarted before opening a dialog")
+	scene.general_settings.pressed.emit()
+	await ticks(2)
+	check(Input.get_mouse_mode() == Input.MOUSE_MODE_VISIBLE, "opening a modal dialog releases camera look")
+	pose = camera.global_transform
+	navigation_key(true)
+	await ticks(4)
+	navigation_key(false)
+	check(camera.global_transform.is_equal_approx(pose), "a modal settings dialog blocks camera navigation")
+	scene.general_settings.dialog.hide()
+	panel.dialog.grab_focus()
+	panel.toggles.camera_navigation.grab_focus()
+	await ticks(1)
+	camera.set_process_input(false)
+	right.pressed = true
+	root.push_input(right, true)
+	check(Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED, "navigation respects disabled camera input")
+	camera.set_process_input(true)
+	panel.dialog.hide()
+	check(not panel.toggles.camera_navigation.button_pressed and camera.navigation_window == null,
+		"closing Performance disables its navigation mode")
+	panel.pressed.emit()
+	await ticks(1)
+
+
 func click(button: Button) -> void:
 	check(not button.disabled, "performance action is enabled: " + button.text)
 	if button.disabled:
@@ -81,6 +183,7 @@ func _run() -> void:
 	panel.pressed.emit()
 	await ticks(3)
 	check(panel.dialog.visible and not panel.dialog.exclusive, "the compact performance panel opens non-modally")
+	await test_camera_navigation(scene)
 	var scroll: ScrollContainer = panel.dialog.find_children("*", "ScrollContainer", true, false)[0]
 	check(scroll.get_child(0).get_combined_minimum_size().x <= scroll.size.x, "compact controls fit without clipping horizontal content")
 	var args := OS.get_cmdline_user_args()
@@ -339,17 +442,76 @@ func _test_ensemble() -> void:
 	panel.numbers.water_volume.value = 0.23
 	general.dialog.get_cancel_button().pressed.emit()
 
+	var other_canopy: int = clouds.create_cloud()
+	var other_canopy_id: String = clouds.configurations[other_canopy].id
+	check(conductor.set_route(other_canopy_id, [0], [], true, 0, mallet.instrument_id).is_empty(),
+		"configure a second Rain Canopy")
+	await create_timer(0.4).timeout
+	var other_canopy_y: float = clouds.objects[other_canopy].global_position.y
+	var cloud_ui = scene.cloud_controls
+	cloud_ui._select(canopy_index)
+	var old_canopy_y: float = clouds.objects[canopy_index].global_position.y
+	cloud_ui.position_inputs[1].value = old_canopy_y + 12.0
+	var raised_canopy_y: float = clouds.objects[canopy_index].global_position.y
+	check(raised_canopy_y > old_canopy_y + 11.9, "manually raise the Rain Canopy in Clouds")
+	check(is_equal_approx(clouds.objects[other_canopy].global_position.y, other_canopy_y),
+		"manually raising one canopy leaves the other canopy unchanged")
+	check(conductor.set_route(other_canopy_id, [0], [], false, 0, mallet.instrument_id).is_empty(),
+		"remove the extra canopy route")
+	clouds.delete_cloud(other_canopy)
+	clouds.move_cloud(canopy_index, clouds.objects[canopy_index].position + Vector3.UP * 2.0)
+	raised_canopy_y = clouds.objects[canopy_index].global_position.y
+	kit.move_receiver(kit.global_position + Vector3.UP * 2.0)
+	await create_timer(0.5).timeout
+	raised_canopy_y += 2.0
+	check(is_equal_approx(clouds.objects[canopy_index].global_position.y, raised_canopy_y),
+		"automatic refitting follows the instrument while retaining manual height edits")
+	cloud_ui._select(canopy_index)
+	cloud_ui.position_inputs[1].value = old_canopy_y - 100.0
+	check(conductor.canopy_plan().get("error", "").contains("too low"),
+		"a manually lowered canopy reports unsafe clearance")
+	cloud_ui.position_inputs[1].value = raised_canopy_y
+	raised_canopy_y = clouds.objects[canopy_index].global_position.y
+	var settings = scene.SettingsFile.new()
+	var scene_data: Dictionary = settings._snapshot(scene)
+	check(scene_data.clouds[canopy_index].has("canopy_manual_height_offset") and settings._validate(scene_data, scene).is_empty(),
+		"the per-canopy adjustment is included in valid scene settings")
+	var invalid_scene: Dictionary = scene_data.duplicate(true)
+	invalid_scene.clouds[canopy_index].canopy_manual_height_offset = INF
+	check(not settings._validate(invalid_scene, scene).is_empty(), "non-finite canopy height offsets are rejected")
+	invalid_scene.clouds[canopy_index].canopy_manual_height_offset = clouds.MAX_CANOPY_MANUAL_HEIGHT + 1.0
+	check(not settings._validate(invalid_scene, scene).is_empty(), "out-of-range canopy height offsets are rejected")
+	var legacy_scene: Dictionary = scene_data.duplicate(true)
+	legacy_scene.clouds[canopy_index].erase("canopy_manual_height_offset")
+	check(settings._validate(legacy_scene, scene).is_empty(), "older scenes without manual offsets remain valid")
+	var fitted_plan: Dictionary = conductor.canopy_plan()
+	conductor.fit_canopies(fitted_plan)
+	raised_canopy_y = clouds.objects[canopy_index].global_position.y
+	var capture = scene.take_capture
+	capture.settings = legacy_scene.duplicate(true)
+	capture.active = true
+	conductor.fit_canopies(fitted_plan)
+	capture.active = false
+	check(is_equal_approx(capture.settings.clouds[canopy_index].canopy_manual_height_offset,
+		clouds.configurations[canopy_index].canopy_manual_height_offset),
+		"a fitted canopy updates the manual offset in captured scene settings even when its geometry is unchanged")
 	panel.toggles.ensemble_loop.button_pressed = true
 	check(conductor.looping, "panel enables ensemble looping")
 	panel.actions.ensemble_play.pressed.emit()
 	check(conductor.active and conductor.members.size() == 2 and not other.active,
 		"panel plays both ordinary and canopy routes on the selected conductor")
+	check(is_equal_approx(clouds.objects[canopy_index].global_position.y, raised_canopy_y),
+		"starting the ensemble preserves the manually raised canopy height")
 	check(clouds.objects[musician_index].has_node("Rain") and clouds.objects[canopy_index].has_node("Rain"),
 		"decorative rain follows all playing ensemble clouds, including the canopy")
 	var canopy_member: Node
 	for member in conductor.members:
 		if member.cloud == clouds.objects[canopy_index]:
 			canopy_member = member
+	if canopy_member != null:
+		var release_y: float = raised_canopy_y - clouds.objects[canopy_index].get_node("Volume").mesh.size.y * 0.12
+		check(canopy_member.trajectory_plan.paths.values().all(func(drop): return is_equal_approx(drop.position.y, release_y)),
+			"canopy trajectory timing uses the manually raised launch height")
 	var sources := {}
 	var hail = scene.get_node("Hail")
 	var contact := func(stone, receiver, _note):
@@ -408,6 +570,15 @@ func _test_ensemble() -> void:
 	panel.actions.ensemble_stop.pressed.emit()
 	check(not conductor.active and conductor.members.is_empty(), "panel stops the whole ensemble")
 	hail.clear()
+	await create_timer(0.5).timeout
+	var saved_plan: Dictionary = conductor.canopy_plan()
+	check(not saved_plan.has("error"), "calculate the stopped ensemble's refitted canopy")
+	var saved_canopy_y: float = saved_plan.groups[canopy_index].position.y
+	var saved_offset: float = clouds.configurations[canopy_index].canopy_manual_height_offset
+	var scene_path := "user://performance-canopy-height-%d.json" % Time.get_ticks_usec()
+	check(settings.export_settings(scene, scene_path).is_empty(), "save the adjusted canopy scene")
+	var conductor_id: String = clouds.configurations[conductor_index].id
+	var canopy_id: String = clouds.configurations[canopy_index].id
 	var master_edit: LineEdit = panel.numbers.ensemble_gain.get_line_edit()
 	master_edit.grab_focus()
 	await process_frame
@@ -431,6 +602,21 @@ func _test_ensemble() -> void:
 	check(other.set_enabled(false).is_empty(), "disable the unused conductor")
 	panel._refresh()
 	check(panel.ensemble() == null and panel.actions.ensemble_play.disabled, "removed conductors cannot remain selected")
+	check(settings.import_settings(scene, scene_path).is_empty(), "restore the adjusted canopy scene")
+	await create_timer(0.5).timeout
+	var restored_canopy: int = clouds.find_cloud_index(canopy_id)
+	var restored_conductor: int = clouds.find_cloud_index(conductor_id)
+	check(restored_canopy >= 0 and restored_conductor >= 0, "restored scene retains the conductor and canopy")
+	if restored_canopy >= 0 and restored_conductor >= 0:
+		check(is_equal_approx(clouds.objects[restored_canopy].global_position.y, saved_canopy_y),
+			"saved manual canopy height survives scene restore and automatic refitting")
+		check(is_equal_approx(clouds.configurations[restored_canopy].canopy_manual_height_offset, saved_offset),
+			"scene restore preserves the per-canopy manual height adjustment")
+		var restored = clouds.conductors[restored_conductor]
+		check(restored.play().is_empty() and is_equal_approx(clouds.objects[restored_canopy].global_position.y, saved_canopy_y),
+			"restored manual canopy height survives ensemble playback")
+		restored.stop()
+	check(DirAccess.remove_absolute(ProjectSettings.globalize_path(scene_path)) == OK, "remove isolated canopy scene fixture")
 	scene.queue_free()
 	await process_frame
 	check(DirAccess.remove_absolute(fixture) == OK, "remove isolated ensemble MIDI")

@@ -289,6 +289,10 @@ func record_canopy_fit(data: Dictionary) -> void:
 				saved[field] = data[field].duplicate()
 			saved.rain_canopy = data.rain_canopy
 			saved.natural_canopy = data.get("natural_canopy", false)
+			if data.has("canopy_manual_height_offset"):
+				saved.canopy_manual_height_offset = data.canopy_manual_height_offset
+			else:
+				saved.erase("canopy_manual_height_offset")
 			return
 	score_camera.issue = "A Rain Canopy was added after capture began."
 
