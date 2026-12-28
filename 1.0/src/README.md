@@ -1141,6 +1141,13 @@ changing the ensemble volume. This also works during playback.
 
 ##### Rain Canopy: one cloud for several instruments
 
+Use **Clouds… → Appearance → Visible** to show or hide a selected cloud, its
+light, figurine, and decorative rain. Visibility is saved with the scene and
+does not affect MIDI or physical hail. In the **Conductor** tab, **Musician
+clouds → Hide all** or **Show all** applies to ordinary musician clouds,
+including individual clouds referencing instruments assigned to the Rain
+Canopy. It leaves canopy and conductor clouds unchanged.
+
 Enable and position your instruments, then create a musician cloud and a
 separate conductor cloud. Load the MIDI on the conductor. In its **Conductor**
 tab, select **Rain Canopy N - Instrument** rows with the same cloud number

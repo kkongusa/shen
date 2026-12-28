@@ -59,6 +59,9 @@ var conductor_loop: CheckBox
 var conductor_master_gain: SpinBox
 var conductor_auto_level: Button
 var conductor_reset_trims: Button
+var show_musician_clouds: Button
+var hide_musician_clouds: Button
+var cloud_visible: CheckBox
 var conductor_instrument_gains: VBoxContainer
 var conductor_gain_inputs := {}
 var conductor_gain_labels := {}
@@ -147,6 +150,11 @@ func _ready() -> void:
 	appearance.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	appearance_scroll.add_child(appearance)
 	layout = appearance
+	cloud_visible = CheckBox.new()
+	cloud_visible.text = "Visible"
+	cloud_visible.tooltip_text = "Show the cloud, its light, figurine and decorative rain. MIDI hail still works when hidden."
+	layout.add_child(cloud_visible)
+	cloud_visible.toggled.connect(_set_cloud_visible)
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
 	place_button = _button(placement, "Place ahead of camera", _place)
@@ -369,6 +377,10 @@ func _build_conductor_tab() -> void:
 	var scroll_layout := VBoxContainer.new()
 	scroll_layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(scroll_layout)
+	var visibility_tools := _row(scroll_layout, "Musician clouds")
+	show_musician_clouds = _button(visibility_tools, "Show all", func(): _report_conductor(conductor().set_musician_cloud_visibility(true)))
+	hide_musician_clouds = _button(visibility_tools, "Hide all", func(): _report_conductor(conductor().set_musician_cloud_visibility(false)))
+	hide_musician_clouds.tooltip_text = "Hide individual clouds for assigned instruments, leaving Rain Canopies and conductor clouds unchanged."
 	conductor_instrument_gains = VBoxContainer.new()
 	scroll_layout.add_child(conductor_instrument_gains)
 	var heading := _row(scroll_layout, "Musician cloud")
@@ -637,6 +649,23 @@ func _process(_delta: float) -> void:
 	if dialog.visible and tabs.get_current_tab_control().name == "Conductor":
 		_update_canopy_lock(current)
 		_update_mix_lock(current)
+	if dialog.visible:
+		_update_cloud_visibility_controls(current)
+
+
+func _set_cloud_visible(value: bool) -> void:
+	var indices: Array[int] = [selected]
+	_report(clouds.set_cloud_visibility(indices, value))
+	_update_cloud_visibility_controls(conductor())
+
+
+func _update_cloud_visibility_controls(current: Node) -> void:
+	var locked: bool = clouds.visibility_locked()
+	cloud_visible.disabled = selected < 0 or locked
+	cloud_visible.set_pressed_no_signal(selected >= 0 and clouds.objects[selected].visible)
+	var no_members: bool = current == null or current.musician_cloud_indices().is_empty()
+	show_musician_clouds.disabled = locked or no_members
+	hide_musician_clouds.disabled = locked or no_members
 
 
 func _update_mix_lock(current: Node) -> void:
@@ -906,6 +935,7 @@ func update_controls() -> void:
 		conductor_status.text = "Create or select a cloud to configure its conductor role."
 	_refresh_conductor_routes()
 	_refresh_conductor_mix(current)
+	_update_cloud_visibility_controls(current)
 	if staging_dialog != null and staging_dialog.visible:
 		_refresh_staging()
 

@@ -127,6 +127,11 @@ func _run() -> void:
 	check(controller.route_for(melody_id).channels == [0, 1] and ui.conductor_status.text.contains("1 to 16"), "an empty filter cannot silently select all channels")
 
 	var settings = preload("res://settings_file.gd").new()
+	ui._select(drum_index)
+	ui.cloud_visible.button_pressed = false
+	check(not clouds.objects[drum_index].get_node("Volume").is_visible_in_tree()
+		and not clouds.objects[drum_index].get_node("Light").is_visible_in_tree(), "individual visibility hides the cloud and its light")
+	ui._select(controller_index)
 	ui.conductor_master_gain.value = -3.0
 	ui.conductor_gain_inputs[kit.instrument_id].value = 6.0
 	var snapshot: Dictionary = settings._snapshot(scene)
@@ -164,6 +169,7 @@ func _run() -> void:
 	drums = clouds.emitters[drum_index]
 	ui._select(controller_index)
 	check(controller.enabled and not controller.active and controller.routes.size() == 2, "restored conductor remains stopped")
+	check(not drums.cloud.visible and melody.cloud.visible, "hidden clouds stay hidden on scene round-trip and older clouds default to visible")
 	check(controller.route_for(melody_id).offset_ms == -50 and ui.conductor_rows[melody_id].offset.text == "-50", "saved timing offset round-trips into the UI")
 	check(ui.conductor_master_gain.value == -3.0 and ui.conductor_gain_inputs[kit.instrument_id].value == 6.0
 		and ui.conductor_gain_inputs[mallet.instrument_id].value == 0.0, "saved mix round-trips into the UI")
@@ -183,6 +189,9 @@ func _run() -> void:
 	drums.impact.connect(func(expected_time, actual_time, note, _velocity): drum_impacts.append([expected_time, actual_time, note]))
 	ui.conductor_play.pressed.emit()
 	check(controller.active and melody.active and drums.active, "one UI action starts the ensemble: " + ui.conductor_status.text)
+	ui.hide_musician_clouds.pressed.emit()
+	check(controller.cloud.visible and not melody.cloud.visible and not drums.cloud.visible
+		and melody.active and drums.active, "hide all affects musician clouds without stopping MIDI or hiding the conductor")
 	var listener := root.get_camera_3d()
 	var previous_camera_position := listener.global_position
 	var near_trim: SpinBox = ui.conductor_gain_inputs[melody.instrument.instrument_id]
@@ -343,6 +352,17 @@ func _check_canopy(scene: Node, controller: Node, index: int, mallet: Node3D, ki
 	check(controller.set_enabled(true).is_empty() and controller.load_file(fixture).is_empty(), "configure canopy conductor")
 	check(controller.set_route(id, [0], [0], true, 0, mallet.instrument_id).is_empty(), "assign mallet to canopy")
 	check(controller.set_route(id, [0, 9], [0], true, 0, kit.instrument_id).is_empty(), "assign kit with an overlapping channel to the same canopy")
+	var individual: int = clouds.create_cloud()
+	check(clouds.emitters[individual].set_target(kit.instrument_id).is_empty(), "reference the canopy kit from a separate individual cloud")
+	var unrelated: int = clouds.create_cloud()
+	check(clouds.emitters[unrelated].set_target("water").is_empty(), "create a cloud outside the ensemble")
+	var cloud_ui = scene.cloud_controls
+	cloud_ui._select(clouds.objects.find(controller.cloud))
+	cloud_ui.hide_musician_clouds.pressed.emit()
+	check(not clouds.objects[individual].visible and clouds.objects[index].visible
+		and clouds.objects[unrelated].visible and controller.cloud.visible, "hide all finds individual canopy musicians but leaves the canopy and unrelated clouds visible")
+	cloud_ui.show_musician_clouds.pressed.emit()
+	check(clouds.objects[individual].visible, "show all restores an individual canopy musician cloud")
 	controller.set_loop(true)
 	var original: Dictionary = controller.canopy_plan()
 	kit.move_receiver(kit.global_position + Vector3(-25.0, -5.0, 12.0))

@@ -211,6 +211,7 @@ static func canopy_render_size(core: Vector3, natural: bool) -> Vector3:
 func update_cloud(index: int) -> void:
 	var data: Dictionary = configurations[index]
 	var cloud: Node3D = objects[index]
+	cloud.visible = data.get("visible", true)
 	cloud.position = Vector3(data.position[0], data.position[1], data.position[2])
 	var angles: Array = data.get("rotation", [0.0, 0.0, 0.0])
 	cloud.rotation = Vector3(angles[0], angles[1], angles[2])
@@ -455,6 +456,27 @@ func _update_rain_clock(cloud: Node3D) -> void:
 	material.set_shader_parameter("ocean_level", water.global_position.y)
 
 
+func visibility_locked() -> bool:
+	var scene := get_parent()
+	return not scene.is_node_ready() or scene.ensemble_preview_active or scene.take_capture.active or scene.offline_export.active \
+		or scene.get_node("Hail").replaying or scene.recorder.state != scene.recorder.State.IDLE
+
+
+func set_cloud_visibility(indices: Array[int], value: bool) -> String:
+	if visibility_locked():
+		return "Finish the preview, capture, recording, replay or export before changing cloud visibility."
+	if indices.is_empty():
+		return "No musician clouds to show or hide."
+	for index in indices:
+		if index < 0 or index >= objects.size():
+			return "The selected cloud is no longer available."
+	for index in indices:
+		configurations[index].visible = value
+		objects[index].visible = value
+	changed.emit()
+	return ""
+
+
 func move_cloud(index: int, location: Vector3) -> void:
 	location = location.clamp(Vector3.ONE * -1000000.0, Vector3.ONE * 1000000.0)
 	configurations[index].position = [location.x, location.y, location.z]
@@ -507,6 +529,8 @@ func pick(origin: Vector3, direction: Vector3) -> Dictionary:
 	var closest := INF
 	var result := {}
 	for index in objects.size():
+		if not objects[index].is_visible_in_tree():
+			continue
 		var radius: Vector3 = objects[index].get_node("Volume").mesh.size * 0.5
 		var relative := objects[index].to_local(origin) / radius
 		var ray := (objects[index].global_basis.inverse() * direction) / radius

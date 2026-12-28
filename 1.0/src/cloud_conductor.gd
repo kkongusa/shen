@@ -385,6 +385,37 @@ func route_instrument(route: Dictionary) -> Node3D:
 	return manager.target(route.instrument_id)
 
 
+func musician_cloud_indices() -> Array[int]:
+	var result: Array[int] = []
+	if not enabled:
+		return result
+	var ordinary := {}
+	var canopy_instruments := {}
+	for route in routes:
+		var target: String = route.get("instrument_id", "")
+		if target.is_empty():
+			ordinary[route.cloud_id] = true
+		else:
+			canopy_instruments[target] = true
+	var canopy_clouds := {}
+	for owner in manager.conductors:
+		if owner.enabled:
+			for route in owner.routes:
+				if not route.get("instrument_id", "").is_empty():
+					canopy_clouds[route.cloud_id] = true
+	for index in manager.configurations.size():
+		var data: Dictionary = manager.configurations[index]
+		if manager.conductors[index].enabled or canopy_clouds.has(data.id) or data.get("rain_canopy", false):
+			continue
+		if ordinary.has(data.id) or canopy_instruments.has(manager.emitters[index].target_id):
+			result.append(index)
+	return result
+
+
+func set_musician_cloud_visibility(value: bool) -> String:
+	return manager.set_cloud_visibility(musician_cloud_indices(), value)
+
+
 func canopy_plan(playing_poses: Dictionary = {}) -> Dictionary:
 	return _canopy_plan(playing_poses, natural_canopy, canopy_height_offset)
 

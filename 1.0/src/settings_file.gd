@@ -320,6 +320,8 @@ func _validate(data: Dictionary, app: Node) -> String:
 		for cloud in data.clouds:
 			if typeof(cloud) != TYPE_DICTIONARY:
 				return "Invalid cloud object."
+			if not cloud.get("visible", true) is bool:
+				return "Invalid cloud visibility setting."
 			if not cloud.get("rain_canopy", false) is bool:
 				return "Invalid Rain Canopy appearance setting."
 			if not cloud.get("natural_canopy", false) is bool or (cloud.get("natural_canopy", false) and not cloud.get("rain_canopy", false)):
