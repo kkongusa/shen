@@ -6,6 +6,7 @@ const DEFAULTS := {
 	"midi_directory": "", "audio_directory": "", "output_directory": "",
 	"scene_file": "", "load_scene_on_start": false,
 	"ui_scale": 1.0, "ambient_volume": 0.1, "music_volume": 1.0,
+	"cloud_footprint_percent": 120.0,
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
 	"pause_audio": true, "pause_capture": true, "pause_export": true,
 	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
@@ -18,6 +19,7 @@ const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "flight", "rip
 const RANGES := {
 	"ui_scale": [0.6, 1.4, 0.1], "ambient_volume": [0.0, 1.0, 0.01],
 	"music_volume": [0.0, 1.0, 0.01],
+	"cloud_footprint_percent": [100.0, 200.0, 1.0],
 	"record_mode": [0, 1, 1], "resolution": [0, 4, 1], "frame_rate": [0, 2, 1],
 	"quiet_threshold_db": [-90.0, -20.0, 1.0], "quiet_hold_seconds": [0.05, 2.0, 0.05],
 	"cloud_rain_intensity": [1.0, 100.0, 1.0],

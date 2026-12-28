@@ -933,6 +933,15 @@ func _check_water_inspection(scene: Node, conductor: Node, controls: Node, playe
 	controls._apply_staging()
 	check(not scene.ensemble_preview_active and players.all(func(player): return player.emergence.state == "submerged"), "Apply retains submerged geometry and releases the preview lock")
 	check(Stage.undo(scene, conductor).is_empty() and players.map(func(player): return player.global_transform) == original, "water-level Apply retains original geometry for Undo")
+	var assigned: Array = Stage.members(scene, conductor).items
+	var enlarged_cloud = assigned[0].musicians[0]
+	scene.general_settings.values.cloud_footprint_percent = 200.0
+	check(enlarged_cloud.place_above_reference().is_empty(), "place a musician cloud at 200%")
+	scene.general_settings.values.cloud_footprint_percent = 120.0
+	var size_before := {}
+	for item in assigned:
+		for score in item.musicians:
+			size_before[score] = score.geometry().size
 	check(Stage.move_ensemble(scene, conductor, false).is_empty(), "one conductor command lowers every assigned instrument")
 	check(players.all(func(player): return player.emergence.state == "lowering"), "group lowering starts each unique instrument simultaneously")
 	controls.update_controls()
@@ -946,7 +955,8 @@ func _check_water_inspection(scene: Node, conductor: Node, controls: Node, playe
 	check(players.all(func(player): return player.emergence.is_at_surface_target()), "group rising reaches each existing playing-surface target")
 	for item in Stage.members(scene, conductor).items:
 		for musician in item.musicians:
-			check(musician.launch_map == item.instrument.launch_points(), "group rising refits and recalibrates every musician, including shared instruments")
+			check(musician.geometry().size == size_before[musician], "group rising keeps each cloud's dimensions, including the 200% fit")
+			check(musician.launch_map == item.instrument.launch_points(), "group rising recalibrates every musician, including shared instruments")
 	check(conductor.status.contains("recalibrated"), "group motion reports completion")
 	check(Stage._restore(scene, surfaced.snapshot).is_empty(), "restore geometry after group-motion tests")
 	var before_failure: Array = players.map(func(player): return player.global_transform)

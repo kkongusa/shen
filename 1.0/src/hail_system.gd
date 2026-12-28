@@ -93,7 +93,7 @@ func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin
 		if height < 0.5:
 			height = water_height
 	if height < 0.5:
-		return {"error": "The cloud's emission region must be at least 0.5 m above its launch map. Use Place above reference."}
+		return {"error": "The cloud's emission region must be at least 0.5 m above its launch map. Place the cloud above its instrument or water reference."}
 	var fall_steps := (sqrt(1.0 + 8.0 * height / (gravity * step * step)) - 1.0) * 0.5
 	var steps := maxi(4, floori(fall_steps) if aimed else ceili(fall_steps))
 	if (steps + 1) * step > MAX_FLIGHT:
@@ -114,7 +114,7 @@ func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin
 				return {"error": "Rain Canopy hail exceeds 6 seconds of flight for an assigned instrument."}
 		var velocity: Vector3 = path.velocity
 		if Vector2(velocity.x, velocity.z).length() > MAX_SIDEWAYS_SPEED:
-			return {"error": "The cloud is too far sideways for its launch map. Use Place above reference and recalibrate."}
+			return {"error": "The cloud is too far sideways for its launch map. Place it above its instrument or water reference to recalibrate."}
 		var distance := maxf(0.0, path.position.y - water.global_position.y - RADIUS)
 		var water_time := (velocity.y + sqrt(velocity.y * velocity.y + 2.0 * gravity * distance)) / gravity
 		airtime = maxf(airtime, minf(LIFETIME, water_time + step * 2.0))

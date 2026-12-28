@@ -57,6 +57,9 @@ func _ready() -> void:
 	_number(defaults, "ui_scale", "UI scale", 0.6, 1.4, 0.1)
 	_number(defaults, "ambient_volume", "Ocean / wind volume (0-1)", 0, 1, 0.01)
 	_number(defaults, "music_volume", "Music / WAV volume (0-1)", 0, 1, 0.01)
+	var footprint_range: Array = PreferencesFile.RANGES.cloud_footprint_percent
+	_number(defaults, "cloud_footprint_percent", "Default cloud footprint (%)", footprint_range[0], footprint_range[1], footprint_range[2])
+	fields.cloud_footprint_percent.tooltip_text = "Width and depth relative to the instrument. Applies on placement, not to existing clouds."
 	_note(defaults, "Save instrument instances in Instruments... > Save as default.\nEach cloud stores its own instrument reference and MIDI settings.")
 	var recording := _tab(tabs, "Recording")
 	_choice(recording, "record_mode", "Default recording mode", ["Real time", "Offline"])

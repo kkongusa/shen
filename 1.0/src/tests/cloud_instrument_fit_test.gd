@@ -33,7 +33,10 @@ func _run() -> void:
 	controls._select(index)
 	check(score.set_target("water").is_empty(), "select water")
 	controls.update_controls()
-	check(controls.fit_instrument.disabled and not score.fit_above_instrument().is_empty(), "unbounded water is not an instrument footprint")
+	var water_size: Vector3 = score.geometry().size
+	check(controls.keep_cloud_size.disabled and controls.place_target.text == "Place above water", "water offers placement without footprint fitting")
+	controls.place_target.pressed.emit()
+	check(score.geometry().size == water_size and score.launch_map.size() == 128, "water placement preserves size and calibrates the water map")
 	var kinds := ["mallet", "drum", "piano", "drum_kit"]
 	var saved_kit_id := ""
 	for i in kinds.size():
@@ -57,14 +60,14 @@ func _run() -> void:
 			saved_kit_id = receiver.instrument_id
 		check(score.set_target(receiver.instrument_id).is_empty(), "select " + kind)
 		controls.update_controls()
-		check(not controls.fit_instrument.disabled, "fit action is available for " + kind)
-		controls.fit_instrument.pressed.emit()
+		check(not controls.place_target.disabled, "placement is available for " + kind)
+		controls.place_target.pressed.emit()
 		check(score.launch_map == receiver.launch_points(), "fit captures the instance's actual note map for " + kind)
 		var cloud: Node3D = clouds.objects[index]
 		var old_cloud: Dictionary = score.geometry()
 		receiver.global_position.x += 2.0
 		check(score.geometry() == old_cloud and score.launch_map != receiver.launch_points(), "moving " + kind + " does not silently refit the cloud")
-		controls.fit_instrument.pressed.emit()
+		controls.place_target.pressed.emit()
 		check(score.launch_map == receiver.launch_points(), "explicit refit updates the moved " + kind)
 		var size: Vector3 = cloud.get_node("Volume").mesh.size
 		var reference := Transform3D(receiver.global_basis.orthonormalized(), receiver.hail_placement(0.0))
@@ -135,6 +138,23 @@ func _run() -> void:
 		if not placed_plan.has("error"):
 			for trajectory in placed_plan.paths.values():
 				check(Vector2(trajectory.position.x, trajectory.position.z).is_equal_approx(Vector2(trajectory.target.x, trajectory.target.z)), "placed fitted cloud retains vertical alignment for " + kind)
+		if kind == "mallet":
+			var performance = scene.performance_controls
+			performance.cloud_id = clouds.configurations[index].id
+			performance._refresh()
+			var previous: Dictionary = score.geometry()
+			scene.general_settings.values.cloud_footprint_percent = 150.0
+			check(score.geometry() == previous, "changing the default does not resize a placed cloud")
+			performance.actions.place.pressed.emit()
+			var custom_fit: Dictionary = score.geometry()
+			check(is_equal_approx(custom_fit.size.x, footprint.size.x * 1.5)
+				and is_equal_approx(custom_fit.size.z, footprint.size.z * 1.5), "Performance placement also uses the adjustable footprint default")
+			controls.keep_cloud_size.button_pressed = true
+			scene.general_settings.values.cloud_footprint_percent = 120.0
+			check(performance.toggles.keep_cloud_size.button_pressed, "both panels share the cloud's Keep current size option")
+			performance.actions.place.pressed.emit()
+			check(score.geometry() == custom_fit and score.settings_snapshot().keep_current_size, "keeping size preserves custom dimensions at the same fitted pose")
+			controls.keep_cloud_size.button_pressed = false
 		if kind != "drum_kit":
 			check(receiver.set_enabled(false).is_empty(), "disable " + kind)
 		check(clouds.settings_snapshot()[other] == other_state, "fitting does not change other clouds")

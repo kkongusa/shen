@@ -53,6 +53,7 @@ func _run() -> void:
 		"midi_directory": folder.path_join("MIDI files"), "audio_directory": folder,
 		"output_directory": folder, "scene_file": json_path, "ui_scale": 1.1,
 		"ambient_volume": 0.23, "music_volume": 0.45,
+		"cloud_footprint_percent": 150.0,
 		"record_mode": 1, "resolution": 0, "frame_rate": 1,
 		"pause_audio": false, "pause_capture": false, "pause_export": false,
 		"full_ring_out": true, "quiet_threshold_db": -54.0, "quiet_hold_seconds": 0.25,

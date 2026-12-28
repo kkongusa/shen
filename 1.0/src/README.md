@@ -454,11 +454,14 @@ IDs, not list indices or a canonical instrument. A deleted reference is shown
 as missing; an existing calibrated drop pattern can still play, but
 recalibration requires choosing an available instance.
 
-For any enabled instrument, **Fit instrument 120%** centers the selected cloud
-above the full instrument footprint and sets its width and depth to 1.2 times
-the instrument's dimensions, then calibrates its note map. The cloud volume
-has a 10% margin on each side; its wispy visible edges may not cover every
-corner. Its existing height is retained unless the range of playing-surface
+In **Clouds...** or **Performance...**, **Place above instrument** centers and
+aligns the cloud above the instrument's full footprint, sets clearance, and
+calibrates the note map. Width and depth default to 120% of the footprint
+(10% margin on each side). Change **General settings > Defaults > Default cloud
+footprint (%)** to set the size for future placements; existing clouds do not
+resize automatically. Turn on **Keep current size** for a custom cloud: placement
+uses the same center and clearance without resizing it. Its wispy visible edges
+may not cover every corner. Automatic fitting retains the existing height unless the range of playing-surface
 heights requires a taller cloud. Its appearance is unchanged.
 Refit after moving or rotating the instrument. This is an explicit action and
 does not move other clouds. Fitting is unavailable for water, whose surface is
@@ -471,7 +474,7 @@ expensive to render.
 ### Acoustic drum kit
 
 Add an **Acoustic drum kit**, create a cloud, and select the kit under
-**Clouds... > MIDI - hail > Launch-map reference**. **Fit instrument 120%**
+**Clouds... > MIDI - hail > Launch-map reference**. **Place above instrument**
 resizes and positions that cloud around the kit's complete footprint and
 calibrates the launch map. It does not resize other clouds. Refit after moving
 or rotating the kit. Enable
@@ -647,7 +650,7 @@ It uses the same per-instance controllers, not a second playback engine:
 2. Press **Use as reference** to assign that instrument to this cloud. Instrument
    selection otherwise only chooses which receiver the panel edits; it does not
    silently retarget an active MIDI performer.
-3. **Choose MIDI...**, set cloud drop height, then **Place above reference**.
+3. **Choose MIDI...**, set cloud drop height, then **Place above instrument**.
    Placement captures the launch map; **Calibrate** refreshes it without moving
    the cloud. As in the advanced menu, placement/calibration require a stable,
    enabled reference and stopped cloud.
@@ -1088,7 +1091,7 @@ and interpolates that visual state rather than rerunning the animation.
 
 1. Enable the instruments and create a separate musician cloud for each one.
    In each musician cloud's **MIDI - hail** tab, choose its instrument as the
-   launch-map reference and use **Fit instrument 120%**.
+   launch-map reference and use **Place above instrument**.
 2. Create another cloud, select its **Conductor** tab, and enable **Use this
    cloud as a conductor**. This cloud coordinates the others rather than
    emitting its own MIDI hail.
@@ -1297,7 +1300,8 @@ positions and the conductor cloud remain unchanged. During MIDI playback or an
 unpaused take capture, musician clouds and their launch maps stay fixed, including
 after rising; existing hail is not moved or retargeted. Lowering instruments can
 therefore let hail fall into the water, producing splash sounds and ripples.
-Without playback/capture, rising refits/recalibrates the musician clouds as before.
+Without playback/capture, rising realigns and recalibrates the musician clouds
+without resizing them.
 Status reports whether clouds were preserved. Pause, another active emergence,
 flight, rendering/replay, real-time recording and temporary previews still block
 starting these group commands.
@@ -1338,8 +1342,8 @@ older **MIDI notes + matching WAV** ocean-reactivity mode.
 1. Select/enable an instance in **Instruments...** and configure its sound and volume.
 2. In **Clouds...**, create/select a cloud and open **MIDI - hail**.
    Choose the desired named instance as its **Launch-map reference**, set **Placement drop clearance** and click
-   **Place above reference**. This positions and rotates the cloud to match the
-   reference, then captures the reference's
+   **Place above instrument**. This fits the cloud unless **Keep current size**
+   is set, then captures the instrument's
    layout as a cloud-relative drop pattern, also retaining world positions for
    optional aimed playback. Then **Choose MIDI...**.
    The filename, playable-note
@@ -1371,20 +1375,20 @@ The option defaults **off**, including for older settings without an explicit
 choice. Stop playback to change modes; scene JSON and cloud defaults retain it.
 Ocean/wind settings do not currently apply wind forces to physical hail.
 Older calibrations infer a pattern center from their saved points; use
-**Place above reference** once if an old pattern needs realignment.
+**Place above instrument** once if an old pattern needs realignment.
 
 Use **Calibrate map** while stopped to recapture the reference layout and optional
-world targets without moving the cloud. **Place above reference** moves the cloud
+world targets without moving the cloud. **Place above instrument** moves the cloud
 into positional and rotational alignment and also recalibrates. The cloud's
 orientation and calibration frame are saved with scene JSON, cloud defaults and
 takes. Older scenes without these fields retain their original axis-aligned
-behavior; click **Place above reference** to realign them after rotating an
+behavior; click **Place above instrument** to realign them after rotating an
 instrument. First Play
 calibrates automatically only if no map exists. Moving a receiver never changes
 an existing pattern, including between loops or later plays. A saved pattern can play
 even with its original receiver disabled. Changing the reference clears the old
 map. For a water-only performance, choose **Water (flat mean-level surface)** and
-**Place above reference**; its 128-note spatial grid emits hail over the water
+**Place above water**; it preserves size and its 128-note spatial grid emits hail over the water
 without requiring an instrument.
 
 By default, **Play MIDI** adds pre-roll equal to the actual cloud flight time,
@@ -1541,7 +1545,7 @@ stones or triggers sound on a timer. MIDI velocity still controls sample dynamic
 independently of the trajectory.
 
 Cloud altitude determines flight time. **Placement drop clearance** (0.5-80 m,
-default 4 m) sets the emission clearance used by **Place above reference**;
+default 4 m) sets the emission clearance used by cloud placement;
 changing it alone does not teleport the cloud. The helper moves the actual
 cloud while preserving its size, shape and lighting.
 Default drops require the calibrated pattern to fit inside the cloud; enlarge

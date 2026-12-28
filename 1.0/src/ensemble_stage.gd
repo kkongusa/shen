@@ -429,9 +429,9 @@ static func move_ensemble(scene: Node, conductor: Node, rising: bool, on_finishe
 					if preserve_clouds or musician.active or is_instance_valid(musician.conductor_owner) or scene.take_capture.active:
 						preserved.value = true
 						continue
-					var fit_error: String = musician.fit_above_instrument()
-					if not fit_error.is_empty():
-						problem = "%s's cloud refit failed: %s" % [assigned.instrument.instrument_label, fit_error]
+					var placement_error: String = musician.fit_above_instrument(true)
+					if not placement_error.is_empty():
+						problem = "%s's cloud realignment failed: %s" % [assigned.instrument.instrument_label, placement_error]
 						break
 			motion.remaining -= 1
 			if not problem.is_empty() and motion.error.is_empty():

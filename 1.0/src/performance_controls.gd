@@ -104,7 +104,10 @@ func _ready() -> void:
 	_toggle(row, "velocity", "Ignore velocity", func(value): emitter().ignore_velocity = value)
 	row = _row(layout, "Cloud drop height (m)")
 	_number(row, "cloud_height", 0.5, 80.0, 0.1, func(value): emitter().drop_height = value)
-	_button(row, "place", "Place above reference", func(): _commit_focus(); _report(emitter().place_above_target()))
+	row = HBoxContainer.new()
+	layout.add_child(row)
+	_button(row, "place", "Place above instrument", func(): _commit_focus(); _report(emitter().place_above_reference()))
+	_toggle(row, "keep_cloud_size", "Keep current size", func(value): emitter().set_keep_current_size(value))
 	_button(row, "calibrate", "Calibrate", func(): _report(emitter().calibrate()))
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -491,6 +494,10 @@ func _refresh() -> void:
 	actions.play.disabled = actions.play.disabled or score.notes.is_empty()
 	var stable: bool = score != null and is_instance_valid(score.instrument) and score.instrument.enabled and (score.instrument.emergence == null or score.instrument.emergence.is_playable())
 	actions.place.disabled = actions.place.disabled or not stable
+	var water_reference: bool = score != null and score.target_id == "water"
+	actions.place.text = "Place above water" if water_reference else "Place above instrument"
+	toggles.keep_cloud_size.disabled = actions.place.disabled or water_reference
+	toggles.keep_cloud_size.set_pressed_no_signal(score != null and not water_reference and score.keep_current_size)
 	actions.calibrate.disabled = actions.calibrate.disabled or not stable
 	actions.reference.disabled = actions.reference.disabled or selected == null
 	actions.pause.disabled = score == null or not score.active or conducted or conductor_role or replay or app.preview_paused

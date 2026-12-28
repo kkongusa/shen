@@ -7,10 +7,11 @@ signal interrupted(message: String)
 signal show_action_result(action: String, request_id: String, error: String)
 
 const MidiFile = preload("res://midi_file.gd")
+const PreferencesFile = preload("res://preferences_file.gd")
 const HailSystem = preload("res://hail_system.gd")
 const HIT_LINGER := HailSystem.HIT_LINGER
 const MAX_SILENCE := 3600.0
-const FIT_FOOTPRINT_SCALE := 1.2
+const FIT_FOOTPRINT_SCALE := PreferencesFile.DEFAULTS.cloud_footprint_percent / 100.0
 const DEFAULTS := {
 	"target": "", "file": "", "include_percussion": false,
 	"loop": false, "custom_silence": false, "silence_before": 0.0, "silence_after": 0.0,
@@ -66,6 +67,7 @@ var launch_origin := Vector3.ZERO
 var launch_basis := Basis.IDENTITY
 var aimed_trajectories := false
 var fit_centered := false
+var keep_current_size := false
 var canopy_lane := false
 var missed := 0
 var performance_launch_until := INF
@@ -119,6 +121,8 @@ static func validate_settings(data: Variant) -> String:
 		return "Invalid aimed trajectories checkbox."
 	if data.has("fit_centered") and not data.fit_centered is bool:
 		return "Invalid fitted cloud alignment."
+	if data.has("keep_current_size") and not data.keep_current_size is bool:
+		return "Invalid keep current cloud size checkbox."
 	return ""
 
 
@@ -142,7 +146,7 @@ func settings_snapshot() -> Dictionary:
 		"silence_after": silence_after, 		"ignore_velocity": ignore_velocity, "drop_height": drop_height, "launch_map": points,
 		"launch_origin": [launch_origin.x, launch_origin.y, launch_origin.z],
 		"launch_rotation": [angles.x, angles.y, angles.z], "aimed_trajectories": aimed_trajectories,
-		"fit_centered": fit_centered}
+		"fit_centered": fit_centered, "keep_current_size": keep_current_size}
 
 
 func apply_settings(data: Dictionary) -> String:
@@ -161,6 +165,7 @@ func apply_settings(data: Dictionary) -> String:
 	silence_after = data.silence_after
 	aimed_trajectories = data.get("aimed_trajectories", false)
 	fit_centered = data.get("fit_centered", false)
+	keep_current_size = data.get("keep_current_size", false)
 	launch_map.clear()
 	for note in data.get("launch_map", {}):
 		var point: Array = data.launch_map[note]
@@ -289,7 +294,7 @@ func focus_camera() -> String:
 	return ""
 
 
-func place_above_target(minimum_surface_y: float = -INF) -> String:
+func place_above_target() -> String:
 	if active:
 		return "Stop this cloud before placing it."
 	if not is_instance_valid(instrument) or not instrument.enabled:
@@ -303,13 +308,24 @@ func place_above_target(minimum_surface_y: float = -INF) -> String:
 	var size: Vector3 = cloud.get_node("Volume").mesh.size
 	var orientation := instrument.global_basis.orthonormalized()
 	var origin: Vector3 = reference.origin
-	origin.y = maxf(origin.y, minimum_surface_y + HailSystem.RADIUS)
 	var location: Vector3 = origin + Vector3.UP * drop_height + orientation.y * size.y * 0.12
 	manager.place_cloud(manager.objects.find(cloud), location, orientation)
 	return calibrate()
 
 
-func instrument_fit_plan(allow_resting: bool = false) -> Dictionary:
+func place_above_reference() -> String:
+	if not is_instance_valid(instrument) or not manager.get_node("../Instruments").objects.has(instrument):
+		return place_above_target()
+	var percent: float = manager.get_parent().general_settings.values.cloud_footprint_percent
+	return fit_above_instrument(keep_current_size, percent / 100.0)
+
+
+func set_keep_current_size(value: bool) -> void:
+	keep_current_size = value
+	status_changed.emit()
+
+
+func instrument_fit_plan(allow_resting: bool = false, scale: float = FIT_FOOTPRINT_SCALE, keep_size: bool = false) -> Dictionary:
 	if active:
 		return {"error": "Stop this cloud before fitting it."}
 	if not is_instance_valid(instrument) or not manager.get_node("../Instruments").objects.has(instrument) or not instrument.enabled:
@@ -323,15 +339,17 @@ func instrument_fit_plan(allow_resting: bool = false) -> Dictionary:
 	if geometry.has("error"):
 		return geometry
 	var bounds: AABB = geometry.bounds
-	var width := bounds.size.x * FIT_FOOTPRINT_SCALE
-	var depth := bounds.size.z * FIT_FOOTPRINT_SCALE
+	var current_size: Vector3 = cloud.get_node("Volume").mesh.size
+	var width := current_size.x if keep_size else bounds.size.x * scale
+	var depth := current_size.z if keep_size else bounds.size.z * scale
 	if width < 2.0 or depth < 2.0:
 		return {"error": "The fitted instrument footprint is smaller than the minimum cloud size."}
 	if width > manager.MAX_FOOTPRINT_SIZE or depth > manager.MAX_FOOTPRINT_SIZE:
 		return {"error": "The fitted instrument exceeds the maximum cloud footprint."}
 	var center := bounds.get_center()
 	origin += orientation * Vector3(center.x, 0.0, center.z)
-	var current_height: float = cloud.get_node("Volume").mesh.size.y
+	var calibration_origin := origin
+	var current_height := current_size.y
 	var required_height := current_height
 	var lowest_world_offset := 0.0
 	for target in geometry.targets.values():
@@ -341,24 +359,30 @@ func instrument_fit_plan(allow_resting: bool = false) -> Dictionary:
 		required_height = maxf(required_height, maxf(-local_y / 0.38, local_y / 0.62))
 		lowest_world_offset = minf(lowest_world_offset, point.y - origin.y)
 	if required_height > current_height:
+		if keep_size:
+			return {"error": "The current cloud is too short for the instrument's playing surfaces. Increase its height or turn off Keep current size."}
 		required_height = ceilf(required_height * 2.0) / 2.0
 	if required_height > manager.MAX_HEIGHT:
 		return {"error": "The instrument's playing surfaces exceed the maximum cloud height."}
 	var minimum_surface: float = (reference * bounds).end.y - lowest_world_offset
 	origin.y = maxf(origin.y, minimum_surface + HailSystem.RADIUS)
 	var location := origin + Vector3.UP * drop_height + orientation.y * required_height * 0.12
-	return {"size": Vector3(width, required_height, depth), "transform": Transform3D(orientation, location), "minimum_surface": minimum_surface}
+	return {"size": Vector3(width, required_height, depth), "transform": Transform3D(orientation, location), "calibration_origin": calibration_origin}
 
 
-func fit_above_instrument() -> String:
-	var plan := instrument_fit_plan()
+func fit_above_instrument(keep_size: bool = false, scale: float = FIT_FOOTPRINT_SCALE) -> String:
+	var plan := instrument_fit_plan(false, scale, keep_size)
 	if plan.has("error"):
 		return plan.error
 	var index: int = manager.objects.find(cloud)
+	var pose: Transform3D = plan.transform
+	var points: Dictionary = instrument.launch_points()
+	stop()
 	fit_centered = true
 	manager.configurations[index].size = [plan.size.x, plan.size.y, plan.size.z]
-	manager.update_cloud(index)
-	return place_above_target(plan.minimum_surface)
+	manager.place_cloud(index, pose.origin, pose.basis)
+	apply_calibration({"map": points, "origin": plan.calibration_origin, "basis": cloud.global_basis.orthonormalized()})
+	return ""
 
 
 func _status(message: String) -> void:

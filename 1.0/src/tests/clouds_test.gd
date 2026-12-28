@@ -89,7 +89,7 @@ func _run() -> void:
 	for angle in [90.0, -37.0, 0.0, rad_to_deg(0.35)]:
 		scene.xylophone.global_rotation.y = deg_to_rad(angle)
 		controls.place_target.pressed.emit()
-		check(score.cloud.global_basis.is_equal_approx(scene.xylophone.global_basis), "Place above reference aligns the cloud with the rotated keyboard at %.1f degrees" % angle)
+		check(score.cloud.global_basis.is_equal_approx(scene.xylophone.global_basis), "Place above instrument aligns the cloud with the rotated keyboard at %.1f degrees" % angle)
 		if angle == 90.0:
 			var size: Vector3 = score.cloud.get_node("Volume").mesh.size
 			var picked: Dictionary = clouds.pick(score.cloud.to_global(Vector3(size.x * 0.4, 0, size.z + 10)), -score.cloud.global_basis.z)

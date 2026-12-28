@@ -47,7 +47,7 @@ var midi_after: SpinBox
 var ignore_velocity: CheckBox
 var drop_height: SpinBox
 var place_target: Button
-var fit_instrument: Button
+var keep_cloud_size: CheckBox
 var view_target: Button
 var calibrate_button: Button
 var midi_status: Label
@@ -223,17 +223,19 @@ func _build_midi_tab() -> void:
 	drop_height.max_value = 80.0
 	drop_height.step = 0.1
 	_row(layout, "Placement drop clearance (m)").add_child(drop_height)
-	drop_height.tooltip_text = "Place above reference uses this emission clearance. Actual cloud altitude controls MIDI flight time."
+	drop_height.tooltip_text = "Placement uses this emission clearance. Actual cloud altitude controls MIDI flight time."
 	drop_height.value_changed.connect(func(value):
 		if emitter() != null:
 			emitter().drop_height = value
 	)
 	var placement := HBoxContainer.new()
 	layout.add_child(placement)
-	place_target = _button(placement, "Place above reference", _place_target)
-	place_target.tooltip_text = "Match the reference's position and orientation, then capture its drop pattern. Hail still falls vertically."
-	fit_instrument = _button(placement, "Fit instrument 120%", _fit_instrument)
-	fit_instrument.tooltip_text = "Center and resize the cloud to 120% of the instrument's width and depth."
+	place_target = _button(placement, "Place above instrument", _place_target)
+	place_target.tooltip_text = "Place and align the cloud, fit the instrument footprint unless size is kept, and calibrate its drop pattern."
+	keep_cloud_size = CheckBox.new()
+	keep_cloud_size.text = "Keep current size"
+	placement.add_child(keep_cloud_size)
+	keep_cloud_size.toggled.connect(func(value): emitter().set_keep_current_size(value))
 	calibrate_button = _button(placement, "Calibrate map", func(): _report(emitter().calibrate()))
 	calibrate_button.tooltip_text = "Capture the reference layout. Default drops follow the cloud, not the receiver. Optional aimed trajectories use the captured world positions."
 	view_target = _button(placement, "View launch map", _view_target)
@@ -608,18 +610,10 @@ func _set_playback_options() -> void:
 
 func _place_target() -> void:
 	_stop_moving()
-	var error: String = emitter().place_above_target()
+	var error: String = emitter().place_above_reference()
 	_report(error)
 	if error.is_empty():
 		app.status.text = "Cloud placed, rotation aligned and pattern calibrated. Default drops follow the cloud, not the receiver."
-
-
-func _fit_instrument() -> void:
-	_stop_moving()
-	var error: String = emitter().fit_above_instrument()
-	_report(error)
-	if error.is_empty():
-		app.status.text = "Cloud fitted to 120% of the instrument footprint and calibrated."
 
 
 func _view_target() -> void:
@@ -854,7 +848,10 @@ func update_controls() -> void:
 	ignore_velocity.disabled = score == null or is_conductor
 	drop_height.editable = score != null and not locked and not is_conductor
 	place_target.disabled = not reference_available or locked or is_conductor
-	fit_instrument.disabled = not reference_available or locked or is_conductor or not instruments.objects.has(score.instrument)
+	var water_reference: bool = score != null and score.target_id == "water"
+	place_target.text = "Place above water" if water_reference else "Place above instrument"
+	keep_cloud_size.disabled = place_target.disabled or water_reference
+	keep_cloud_size.set_pressed_no_signal(score != null and not water_reference and score.keep_current_size)
 	calibrate_button.disabled = not reference_available or locked or is_conductor
 	view_target.disabled = not available or app.preview_paused or is_conductor
 	midi_play.disabled = not available or locked or app.preview_paused or is_conductor or score.notes.is_empty()
