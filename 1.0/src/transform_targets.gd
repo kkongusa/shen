@@ -23,6 +23,11 @@ func objects() -> Array:
 			result.append({"kind": "torch", "id": torch.state.id, "node": torch, "label": torch.state.label})
 	if app.get_node("Bonfire").state.enabled:
 		result.append({"kind": "bonfire", "id": "bonfire", "node": app.get_node("Bonfire"), "label": "Bonfire"})
+	var scenery = app.get_node("IslandObjects")
+	for object in scenery.objects:
+		if object.is_visible_in_tree():
+			var id: String = object.get_meta("scenery_id")
+			result.append({"kind": "island_object", "id": id, "node": object, "label": scenery.states[id].label})
 	return result
 
 
@@ -70,7 +75,7 @@ func error(target: Dictionary) -> String:
 
 
 func anchored(target: Dictionary) -> bool:
-	return target.get("kind") in ["torch", "bonfire"]
+	return target.get("kind") in ["torch", "bonfire", "island_object"]
 
 
 func bounds(target: Dictionary) -> AABB:
@@ -99,6 +104,8 @@ func snapshot(target: Dictionary) -> Dictionary:
 	elif target.kind == "cloud":
 		var clouds = app.get_node("Clouds")
 		data.canopy_offset = clouds.configurations[clouds.find_cloud_index(target.id)].get("canopy_manual_height_offset", 0.0)
+	elif target.kind == "island_object":
+		data.scenery = app.get_node("IslandObjects").states[target.id].duplicate(true)
 	return data
 
 
@@ -113,6 +120,8 @@ func same(a: Dictionary, b: Dictionary) -> bool:
 		return false
 	if a.get("clouds", {}) != b.get("clouds", {}):
 		return false
+	if a.get("scenery", {}) != b.get("scenery", {}):
+		return false
 	if a.has("emergence"):
 		for key in a.emergence:
 			if key not in ["effects_time", "activity"] and a.emergence[key] != b.emergence[key]:
@@ -124,13 +133,16 @@ func apply(target: Dictionary, pose: Transform3D, restored: Dictionary = {}) -> 
 	var message := error(target)
 	if not message.is_empty():
 		return message
-	if not pose.origin.is_finite() or not pose.basis.is_finite() or absf(pose.basis.determinant()) < 0.000001:
+	var minimum_determinant := 0.000000000001 if target.kind == "island_object" else 0.000001
+	if not pose.origin.is_finite() or not pose.basis.is_finite() or absf(pose.basis.determinant()) < minimum_determinant:
 		return "Use finite, nonsingular object transforms."
 	for coordinate in [pose.origin.x, pose.origin.y, pose.origin.z]:
 		if absf(coordinate) > 1000000.0:
 			return "Object position must stay within the world bounds."
 	var node: Node3D = target.node
 	match target.kind:
+		"island_object":
+			return app.get_node("IslandObjects").apply_pose(target.id, pose, restored.get("scenery", {}))
 		"cloud":
 			var clouds = app.get_node("Clouds")
 			var index: int = clouds.find_cloud_index(target.id)

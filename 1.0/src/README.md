@@ -222,6 +222,8 @@ Use **Save as default** in these locations:
 - **Offline recording options:** recording mode, resolution and frame rate.
 - **Bonfire:** the single fire's placement, appearance, lighting and audio.
 - **Torches:** all tiki-torch instances, placements, flames, lights and audio.
+- **Scenery:** individually edited huts, palms, plants and rocks, their surface,
+  scale and height offsets, and deleted generated-object identities.
 - **Swarm:** the applied show configuration and playhead. Transport restarts
   held; use Resume or Start explicitly.
 
@@ -457,7 +459,7 @@ Both offline takes and real-time recordings include live cloud edits.
 ### Moving and rotating scene objects
 
 Open **Move / rotate...** from the main controls, or beside the placement controls
-in **Clouds**, **Instruments**, **Torches** or **Bonfire**. Select an enabled,
+in **Clouds**, **Instruments**, **Torches**, **Bonfire** or **Scenery**. Select an enabled,
 visible object in the dropdown or by clicking its geometry. A gold bounding
 outline and colored handles identify the selected object. Opening the tool stops
 automatic flight and exits the older click-placement modes.
@@ -475,6 +477,7 @@ automatic flight and exits the older click-placement modes.
   Left/right arrow keys adjust heading, up/down adjust pitch, and Page Up/Down
   adjust roll. Instruments and clouds rotate around their geometry center.
   Surface-mounted fires rotate around their anchored base and support heading only.
+  Scenery also turns around its base, preserving its original model tilt and scale.
 - **Tap an arrow** for one **Nudge m** or **Nudge degrees** increment (defaults
   0.1 m and 1 degree). In Move mode, Page Up/Down adjusts height. Holding a key
   begins continuous movement after a short delay, at an independently set
@@ -504,6 +507,11 @@ report an error and retain the last valid pose. Instruments cannot be edited
 during rise/lower motion, and playing/conductor-owned clouds retain their geometry
 locks. Manually placing an instrument resets its emergence state, just as the
 existing position controls do; Undo restores that state.
+
+Scenery follows its selected ground/water surface while moving horizontally.
+Use **Scenery → Height offset** to raise or submerge it. Invalid ground or water
+placements leave the previous pose intact. Undo restores the original pose and
+whether a generated object had been edited.
 
 Typing in numeric fields or using a focused/modal tool window does not move
 objects. Transform editing is unavailable during preview pause, ensemble preview,
@@ -2141,7 +2149,8 @@ Open **Details...** for:
   rocks and 30 huts. Placement is deterministic for the same seed and settings.
   Objects avoid water and steep ground; huts also need sufficiently level space,
   so actual counts can be lower on small or steep islands. Disable population
-  and generate to remove the objects.
+  and generate to remove untouched generated objects. Individually edited and
+  manually created objects remain independent; remove those in **Scenery...**.
 - **Choose assets & materials...** opens an on-demand thumbnail gallery. Switch
   between **Huts**, **Palms**, **Plants** and **Rocks**, then click a model.
   Cards identify the source pack; hover for details. Close with **Done**, then
@@ -2170,6 +2179,40 @@ Open **Details...** for:
   Choices work independently of population and beach sand, and are saved in
   settings and offline takes after generation. Active textures replace the
   Grass/Rock picker colors; switch to Original color to use those pickers.
+
+### Independent scenery objects
+
+Open **Scenery...** to select any existing hut, palm, plant or rock. The current
+population becomes independent objects in place: the same models retain their
+positions, headings, model tilts and sizes, with no second copy left in the terrain.
+They are also selectable by geometry or dropdown in **Move / rotate...**.
+
+- Choose **New object model**, then **Add on land...** or **Add on water...** and
+  left-click the desired surface within 1.5 km. **Esc** cancels, and right mouse
+  still flies the camera. All catalog huts, palms, vines and rocks are available.
+- **Duplicate and place...** copies the selected object's model, orientation,
+  scale and height offset with a new identity. Up to 256 additional objects can
+  be created, independently of the procedural population limits.
+- Use **Placement surface**, then **Place selected...** or **Snap / change
+  surface** to relocate an existing object or change its surface. Merely changing
+  the dropdown does not move it. Ground placement needs visible dry terrain;
+  huts additionally need level ground across their footprint.
+- **Height offset from surface** raises or submerges the model relative to its
+  normal ground/water anchor. **Model scale** resizes only that object. Water
+  placement is stationary at mean water level, not buoyancy or wave bobbing;
+  these decorative objects do not gain physical collisions or block hail.
+- Moving, rotating, renaming or resizing a generated object pins its identity and
+  exact placement. Subsequent island regeneration, seed/asset/density changes or
+  disabling population leave those edits intact. Untouched generated objects
+  continue to follow procedural settings. **Remove** remembers deleted generated
+  identities so they do not reappear after regeneration. Hidden island terrain
+  does not hide independent objects.
+- **Save as default** in Scenery stores these edits and deletions for the next
+  launch; the main Save as default also includes them in the complete scene.
+  Export/import scene JSON and offline takes preserve them as well. Older scenes
+  without object edits reproduce their original deterministic population.
+  Scenery editing is locked during pause, ensemble preview, recording, take
+  capture, replay, offline rendering and automatic camera flight.
 
 The shoreline uses a terrain height map to reduce wave displacement in shallow
 water, hide water below the ground, add foam, and darken wet sand. These are

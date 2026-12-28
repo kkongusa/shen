@@ -12,7 +12,8 @@ const Bonfire = preload("res://bonfire.gd")
 const Torches = preload("res://torches.gd")
 const Swarm = preload("res://swarm.gd")
 const Hail = preload("res://hail_system.gd")
-const MAX_FILE_SIZE := 1024 * 1024
+const IslandObjects = preload("res://island_objects.gd")
+const MAX_FILE_SIZE := 4 * 1024 * 1024
 const OCEAN_RESOLUTIONS := [128, 256, 512, 1024]
 const OCEAN_OPTICS_DEFAULTS := {"underwater_visibility": true, "water_clarity": 12.0, "refraction_strength": 8.0}
 const OCEAN_OPTICS_RANGES := {"water_clarity": [0.5, 100.0], "refraction_strength": [0.0, 24.0]}
@@ -36,7 +37,7 @@ func export_settings(app: Node, path: String) -> String:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return "Cannot open file: " + error_string(FileAccess.get_open_error())
-	file.store_string(JSON.stringify(data, "\t") + "\n")
+	file.store_string(JSON.stringify(data, "\t", true, true) + "\n")
 	file.flush()
 	var write_error := file.get_error()
 	file.close()
@@ -51,7 +52,7 @@ func import_settings(app: Node, path: String) -> String:
 	if file == null:
 		return "Cannot open file: " + error_string(FileAccess.get_open_error())
 	if file.get_length() > MAX_FILE_SIZE:
-		return "Settings file is larger than 1 MiB."
+		return "Settings file is larger than 4 MiB."
 	var text := file.get_as_text()
 	var read_error := file.get_error()
 	file.close()
@@ -94,6 +95,7 @@ func _snapshot(app: Node) -> Dictionary:
 		"torches": app.torches.settings_snapshot(),
 		"swarm": app.swarm.settings_snapshot(),
 		"island": app.island_controls.settings_snapshot(),
+		"island_objects": app.island_objects.settings_snapshot(),
 		"flight": app.flight_controls.settings_snapshot(),
 		"ripples": app.ripple_controls.settings_snapshot(),
 		"clouds": app.get_node("Clouds").settings_snapshot(),
@@ -159,6 +161,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 		var torch_error := Torches.validate(data.torches)
 		if not torch_error.is_empty():
 			return torch_error
+	if data.has("island_objects"):
+		var scenery_error := IslandObjects.validate(data.island_objects)
+		if not scenery_error.is_empty():
+			return scenery_error
 	if data.has("cloud_rain"):
 		var rain_error := Clouds.validate_rain(data.cloud_rain)
 		if not rain_error.is_empty():
@@ -500,6 +506,9 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	app.cloud_controls.apply_settings(data.get("clouds", []))
 	if data.has("cloud_rain"):
 		app.get_node("Clouds").apply_rain(data.cloud_rain)
+	var scenery_error: String = app.island_objects.apply_settings(data.get("island_objects", IslandObjects.EMPTY))
+	if not scenery_error.is_empty():
+		return scenery_error
 	if data.has("island"):
 		app.island_controls.apply_settings(data.island)
 	else:

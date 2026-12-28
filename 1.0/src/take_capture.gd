@@ -187,7 +187,7 @@ func stop() -> void:
 			data["score_camera"] = score_camera
 			data["score_emergence"] = score_emergence
 			error = TakeFile.validate_score_emergence(score_emergence, settings, score_camera)
-		var content := JSON.stringify(data, "\t") + "\n"
+		var content := JSON.stringify(data, "\t", true, true) + "\n"
 		if not error.is_empty():
 			error = "Cannot save captured emergence: " + error
 		elif content.to_utf8_buffer().size() > TakeFile.MAX_FILE_SIZE:

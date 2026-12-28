@@ -16,11 +16,14 @@ var asset_selections := Catalog.defaults()
 
 
 func rebuild(island, terrain: PackedFloat32Array) -> void:
+	var objects = island.get_node("../IslandObjects")
+	objects.begin_population()
 	for child in get_children():
 		child.free()
 	placements.clear()
 	occupied.clear()
 	if not island.populate_enabled:
+		objects.end_population()
 		return
 	heights = terrain
 	resolution = island.resolution
@@ -37,6 +40,7 @@ func rebuild(island, terrain: PackedFloat32Array) -> void:
 	_scatter(island.island_seed + 303, "foliage", mini(roundi(120.0 * area_scale * island.plant_density / 100.0), 800))
 	_scatter(island.island_seed + 404, "rock", mini(roundi(24.0 * area_scale * island.plant_density / 100.0), 160))
 	heights = PackedFloat32Array()
+	objects.end_population()
 
 
 func _scatter(seed_value: int, kind: String, target: int) -> void:
@@ -99,6 +103,7 @@ func _scatter(seed_value: int, kind: String, target: int) -> void:
 		instance.position.y += float(item.get("offset_y", 0.0))
 		instance.scale = Vector3.ONE * scale_factor
 		placements.append({"kind": kind, "asset_id": item.id, "transform": instance.transform})
+		get_node("../../IslandObjects").adopt_generated(instance, kind, placed, item.id)
 		if kind == "house" or kind == "palm":
 			occupied.append({"position": point, "radius": clearance})
 		placed += 1

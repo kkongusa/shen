@@ -199,7 +199,8 @@ func open_tool(target: Dictionary = {}) -> void:
 	app.cloud_controls._stop_moving()
 	app.torch_controls.placing = false
 	app.bonfire_controls.placing = false
-	for editor in [app.cloud_controls, app.xylophone_controls, app.torch_controls, app.bonfire_controls]:
+	app.island_object_controls.placing = false
+	for editor in [app.cloud_controls, app.xylophone_controls, app.torch_controls, app.bonfire_controls, app.island_object_controls]:
 		var focus: Control = editor.dialog.gui_get_focus_owner()
 		if focus != null:
 			focus.release_focus()
@@ -291,6 +292,8 @@ func _camera() -> Camera3D:
 func movement_basis() -> Basis:
 	match frame.selected:
 		1:
+			if targets.anchored(selected):
+				return Basis(Vector3.UP, selected.node.global_basis.orthonormalized().get_euler().y)
 			return selected.node.global_basis.orthonormalized()
 		2:
 			return Basis.IDENTITY
@@ -467,7 +470,7 @@ func _exact(rotation: bool, axis: int, value: float) -> void:
 	if rotation:
 		var angles := pose.basis.orthonormalized().get_euler()
 		angles[axis] = deg_to_rad(value)
-		pose.basis = Basis.from_euler(angles).scaled(pose.basis.get_scale())
+		pose.basis = Basis.from_euler(angles) * Basis.from_scale(pose.basis.get_scale())
 	else:
 		pose.origin[axis] = value
 	var error: String = targets.apply(selected, pose)
@@ -508,7 +511,7 @@ func _key_step(key: int, distance: float, degrees: float) -> void:
 	else:
 		var axis := 1 if key in [KEY_LEFT, KEY_RIGHT] else (0 if key in [KEY_UP, KEY_DOWN] else 2)
 		if targets.anchored(selected) and axis != 1:
-			_report("Surface-mounted fires support heading rotation only.")
+			_report("Surface-mounted objects support heading rotation only.")
 			return
 		var sign := 1.0 if key in [KEY_LEFT, KEY_UP, KEY_PAGEUP] else -1.0
 		if gesture.has("rotation_axis") and gesture.rotation_axis != axis:
