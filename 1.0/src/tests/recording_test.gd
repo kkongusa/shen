@@ -37,7 +37,9 @@ func _run() -> void:
 	check(recorder.state == recorder.State.IDLE, "invalid destination does not start recording")
 	var original_3d_disabled := root.disable_3d
 	var effect_count := AudioServer.get_bus_effect_count(0)
+	scene.transform_tool.open_tool()
 	check(recorder.start(output, scene.ocean.get_node("Camera")).is_empty(), "early-stop recording starts preparing")
+	check(not scene.transform_tool.active and not scene.transform_tool.layer.visible, "recording immediately hides and locks object transform overlays")
 	recorder.stop()
 	var deadline := Time.get_ticks_msec() + 15000
 	while recorder.state != recorder.State.IDLE and Time.get_ticks_msec() < deadline:

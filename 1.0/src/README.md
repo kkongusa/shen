@@ -405,6 +405,7 @@ record which clouds are hailing for offline replay. Older takes without this
 information do not display decorative rain. Older scene files without rain
 settings leave the current gear setting unchanged.
 
+- **Move / rotate...** opens the shared direct-manipulation tool described below.
 - **Position X/Y/Z** moves the cloud in world metres; Y controls altitude.
   **Place ahead of camera** brings a cloud back into view.
 - **Move in view...** closes the dialog and stops automatic flight. Left-click
@@ -442,6 +443,66 @@ Settings export/import and offline takes preserve all cloud positions, sizes,
 shapes, densities and lights. Older settings/takes without clouds load an empty
 cloud list. Cloud geometry editing is locked while that cloud plays MIDI.
 Both offline takes and real-time recordings include live cloud edits.
+
+### Moving and rotating scene objects
+
+Open **Move / rotate...** from the main controls, or beside the placement controls
+in **Clouds**, **Instruments**, **Torches** or **Bonfire**. Select an enabled,
+visible object in the dropdown or by clicking its geometry. A gold bounding
+outline and colored handles identify the selected object. Opening the tool stops
+automatic flight and exits the older click-placement modes.
+
+- **Move:** drag the object across a horizontal plane without changing its
+  height, or drag an individual colored axis handle. The green vertical handle
+  adjusts height independently. **Screen-plane drag** instead moves across the
+  camera-facing plane, including altitude.
+- **View-relative** is the default movement frame: arrow keys move left/right
+  and horizontally forward/back relative to the camera, not fixed world X/Z.
+  **Object-local** follows the object's orientation; **World** uses X/Y/Z.
+  **Movement heading** supplies an exact bearing without turning the object:
+  0 degrees points along world -Z, with positive angles rotating about world +Y.
+- **Rotate:** drag a colored ring, or drag the object to turn about vertical.
+  Left/right arrow keys adjust heading, up/down adjust pitch, and Page Up/Down
+  adjust roll. Instruments and clouds rotate around their geometry center.
+  Surface-mounted fires rotate around their anchored base and support heading only.
+- **Tap an arrow** for one **Nudge m** or **Nudge degrees** increment (defaults
+  0.1 m and 1 degree). In Move mode, Page Up/Down adjusts height. Holding a key
+  begins continuous movement after a short delay, at an independently set
+  **Travel m/s** or **Turn deg/s** speed; it does not enlarge the next tap.
+- Hold **Shift** for one-tenth movement/rotation sensitivity, or **Ctrl** for
+  five-times sensitivity. Changing modifiers during a drag does not jump back
+  toward its starting point. Right mouse still controls camera navigation and
+  finishes any current object gesture; camera navigation never also nudges objects.
+- **Settings / exact...** expands the compact panel to show continuous speeds,
+  movement heading, exact world position and Euler rotation, and optional
+  **Snap dragging**. Movement snaps relative to the gesture's start using
+  **Nudge m**, while **Angle snap** sets an independent rotation interval.
+  Shift temporarily bypasses snapping; keyboard taps always use their own
+  selected nudge increment. Collapse the panel again to keep more of the view free.
+- Release the mouse or held keys to accept an edit. **Enter** also accepts.
+  **Esc** reverts the current gesture; press Esc when idle to leave the tool.
+  **Undo / Redo** or **Ctrl+Z / Ctrl+Shift+Z** operate on entire gestures, not
+  individual frames. The last 100 transforms are kept for this application
+  session. Undo also restores the original Rain Canopy manual-height adjustment
+  and an instrument's pre-edit emergence state. Deleted/replaced objects and
+  external edits cannot be silently overwritten by stale history.
+
+Torches remain attached to their selected land/water placement surface, and the
+bonfire follows dry, fairly level island terrain. They cannot be raised or tilted
+with this tool; use their pole/flame-height settings instead. Invalid placements
+report an error and retain the last valid pose. Instruments cannot be edited
+during rise/lower motion, and playing/conductor-owned clouds retain their geometry
+locks. Manually placing an instrument resets its emergence state, just as the
+existing position controls do; Undo restores that state.
+
+Typing in numeric fields or using a focused/modal tool window does not move
+objects. Transform editing is unavailable during preview pause, ensemble preview,
+capture, recording, replay or export. Starting capture/recording/export closes the
+tool and accepts the current pose before capture; editor overlays are not part of
+the video. Positions and rotations use the existing scene/default/take persistence.
+Tool mode, precision/speed preferences and Undo history are session-only. This is
+single-object editing; ensemble arrangement and attached figurine offsets retain
+their existing dedicated controls.
 
 ### Instrument instances
 

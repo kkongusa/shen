@@ -47,6 +47,8 @@ func start(path: String, scene: Node) -> String:
 		return "Resume the preview before capturing a take."
 	if not path.to_lower().ends_with(".json"):
 		return "Choose a take filename ending in .json."
+	if scene.transform_tool != null:
+		scene.transform_tool.close_tool()
 	var snapshot: Dictionary = SettingsFile.new()._snapshot(scene)
 	var error: String = SettingsFile.new()._validate(snapshot, scene)
 	if not error.is_empty():

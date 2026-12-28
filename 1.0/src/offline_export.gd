@@ -158,6 +158,8 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 		watchdog_pid = OS.create_process(OS.get_executable_path(), watchdog_arguments)
 		if watchdog_pid < 0:
 			watchdog_error = "Debug watchdog could not start."
+	if scene.transform_tool != null:
+		scene.transform_tool.close_tool()
 	active = true
 	cancelling = false
 	last_progress = ""

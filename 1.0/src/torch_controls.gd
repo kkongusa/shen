@@ -241,6 +241,8 @@ func _start(create: bool, mode: String, duplicate: bool = false) -> void:
 		_report("Torch limit reached (%d)." % Torches.MAX_TORCHES)
 		return
 	copy_id = selected if duplicate else ""
+	if app.transform_tool != null:
+		app.transform_tool.close_tool()
 	creating = create
 	placement_mode = mode
 	placing = true

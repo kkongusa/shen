@@ -162,6 +162,8 @@ func _place() -> void:
 	if _locked():
 		_report("Resume the preview and stop offline rendering before placing a bonfire.")
 		return
+	if app.transform_tool != null:
+		app.transform_tool.close_tool()
 	dialog.hide()
 	placing = true
 	app.status.text = "Bonfire: left-click dry beach ground to place or move. Esc cancels; right mouse still flies."

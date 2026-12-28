@@ -105,6 +105,8 @@ func start(path: String, source: Camera3D) -> String:
 	viewport.add_child(camera)
 	_sync_camera()
 	camera.current = true
+	if get_parent().transform_tool != null:
+		get_parent().transform_tool.close_tool()
 	state = State.PREPARING
 	var thread_error := writer.start(_write_video)
 	if thread_error != OK:

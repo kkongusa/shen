@@ -104,6 +104,7 @@ var paused_audio: Array[Node] = []
 var use_preferences := true
 var preferences_path := "user://preferences.cfg"
 var swarm_midi_cue: RefCounted
+var transform_tool: Node
 
 func _ready() -> void:
 	_set_default_window_size()
@@ -166,6 +167,9 @@ func _ready() -> void:
 	general_settings.install_default_buttons()
 	if use_preferences:
 		general_settings.initialize()
+	transform_tool = preload("res://transform_tool.gd").new()
+	transform_tool.name = "TransformTool"
+	add_child(transform_tool)
 
 func _swarm_midi_message(text: String) -> void:
 	status.text = ("Swarm MIDI: " if swarm.state.ensemble_conductor_id.is_empty() else "Swarm ensemble: ") + text

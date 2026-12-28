@@ -504,12 +504,12 @@ func update_controls() -> void:
 		for key in glow_inputs:
 			_set_number(glow_inputs[key], instrument.glow.settings[key])
 	_update_glow_lock()
-	play_hint.visible = instruments.any_enabled()
+	play_hint.visible = instruments.any_enabled() and not (app.transform_tool != null and app.transform_tool.active)
 	displayed_id = selected_id
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if app.preview_paused or app.cloud_controls.moving:
+	if app.preview_paused or app.cloud_controls.moving or (app.transform_tool != null and app.transform_tool.active):
 		return
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		return
