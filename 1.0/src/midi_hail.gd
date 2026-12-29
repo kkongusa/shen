@@ -713,6 +713,11 @@ func _advance_note() -> void:
 		launch_cycle += 1
 
 
+# Written length of a stone's note in seconds, or -1 when the score gives none.
+func note_duration(id: String) -> float:
+	return float(pending.get(id, {}).get("duration", -1.0))
+
+
 func on_impact(stone: RigidBody3D, note: int, velocity: int) -> void:
 	on_impact_id(stone.get_meta("launch_id"), note, velocity)
 

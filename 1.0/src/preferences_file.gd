@@ -12,6 +12,7 @@ const DEFAULTS := {
 	"auto_adjust_instrument_clouds": true,
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
 	"pause_audio": true, "pause_capture": true, "pause_export": true,
+	"respect_note_length": true,
 	"full_ring_out": false, "quiet_threshold_db": -60.0, "quiet_hold_seconds": 0.15,
 	"cloud_rain_enabled": false, "cloud_rain_intensity": 50.0,
 	"cloud_rain_max_drops": 4096,

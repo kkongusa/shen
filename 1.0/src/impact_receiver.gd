@@ -11,6 +11,7 @@ const AUDIO_UNIT_SIZE := 50.0
 const AUDIO_MAX_DISTANCE := 240.0
 const STRIKE_GAIN_DB := -12.0
 const STRIKE_MAX_DB := 3.0
+const DAMPER_SECONDS := 0.25
 
 @onready var hail_system = $"../Hail"
 @onready var camera: Camera3D = $"../Ocean/Camera"
@@ -30,6 +31,7 @@ var audio_bus := ""
 var voices: Array[AudioStreamPlayer3D] = []
 var next_voice := 0
 var fades: Dictionary = {}
+var releases: Dictionary = {}  # voice -> seconds until it is damped
 var paused: bool:
 	get:
 		return hail_system.preview_paused
@@ -84,6 +86,7 @@ func play_impact_event(sample: Dictionary, location: Vector3, emitter: Node, mid
 	var voice := voices[chosen]
 	next_voice = (chosen + 1) % voices.size()
 	fades.erase(voice)
+	releases.erase(voice)
 	voice.stream = sample.stream
 	voice.pitch_scale = sample.get("pitch_scale", 1.0)
 	voice.global_position = location
@@ -123,6 +126,7 @@ func clear_emitter(emitter: Node) -> void:
 	for voice in voices:
 		if HailSystem.owner_of(voice) == emitter:
 			fades.erase(voice)
+			releases.erase(voice)
 			voice.stop()
 			voice.remove_meta("emitter")
 
@@ -153,6 +157,16 @@ func fade_emitter(emitter: Node, seconds: float) -> void:
 
 
 func update_fades(delta: float) -> void:
+	for voice in releases.keys():
+		var emitter := HailSystem.owner_of(voice)
+		if paused or (is_instance_valid(emitter) and emitter.paused):
+			continue
+		releases[voice] -= delta
+		if releases[voice] > 0.000001:
+			continue
+		releases.erase(voice)
+		if voice.playing and not fades.has(voice):
+			fades[voice] = {"remaining": DAMPER_SECONDS, "duration": DAMPER_SECONDS, "gain": voice.volume_db}
 	for voice in fades.keys():
 		var emitter := HailSystem.owner_of(voice)
 		if paused or (is_instance_valid(emitter) and emitter.paused):

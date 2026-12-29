@@ -9,7 +9,7 @@ const DEFAULTS := {
 	"activation_depart": "wait", "deactivation_depart": "wait",
 	"activation_delay": 0.0, "deactivation_delay": 0.0, "song_gap": 0.0,
 	"hover_height": 8.0, "flash_color": [0.2, 0.8, 1.0], "word_cues": [],
-	"quiet_end": true, "quiet_db": -60.0,
+	"quiet_end": true, "quiet_db": -60.0, "debounce": false,
 	"rain_flash": true, "rain_flash_style": "together", "rain_flash_color": [1.0, 1.0, 1.0],
 	"rain_flash_color2": [0.6, 0.2, 1.0], "rain_flash_seconds": 2.5, "rain_flash_rate": 2.0,
 }
@@ -96,6 +96,8 @@ static func validate(data: Variant) -> String:
 	if not data.get("quiet_end", DEFAULTS.quiet_end) is bool \
 			or not (quiet_db is int or quiet_db is float) or not is_finite(float(quiet_db)) or quiet_db < -90.0 or quiet_db > -20.0:
 		return "The quiet song ending threshold must be between -90 and -20 dBFS."
+	if not data.get("debounce", DEFAULTS.debounce) is bool:
+		return "Invalid swarm hail debounce setting."
 	if not data.get("rain_flash", DEFAULTS.rain_flash) is bool \
 			or data.get("rain_flash_style", DEFAULTS.rain_flash_style) not in RAIN_FLASH_STYLES:
 		return "Invalid swarm rain summoning flash."
@@ -336,6 +338,7 @@ func stop(message: String = "") -> void:
 	active = false
 	generation += 1
 	swarm.state.flash_age = -1.0
+	_set_single_hit(false)
 	_resume_movements()
 	pending_movements.clear()
 	if is_instance_valid(conductor) and conductor.active:
@@ -369,6 +372,11 @@ func _disconnect() -> void:
 		conductor.playback_ended.disconnect(_playback_ended)
 
 
+func _set_single_hit(value: bool) -> void:
+	if is_instance_valid(app):
+		app.get_node("Hail").single_hit = value
+
+
 func _playback_ended(completed: bool, message: String) -> void:
 	score_finished = completed
 	if not completed:
@@ -394,6 +402,7 @@ func _start_song(number: int) -> String:
 		warnings.append("Playlist item %d: %s" % [number + 1, warning])
 	song_sources.assign(conductor.members)
 	swarm.state.flash_age = 0.0
+	_set_single_hit(swarm.state.show.get("debounce", DEFAULTS.debounce))
 	song_offset = -conductor.lead_time - show_clock
 	score_finished = false
 	score_error = ""
@@ -637,6 +646,7 @@ func _process(delta: float) -> void:
 	elif phase == "home" and elapsed >= float(motion.duration) and pending_movements.is_empty():
 		active = false
 		swarm.state.running = false
+		_set_single_hit(false)
 		_disconnect()
 		swarm.changed.emit()
 		_error("Show complete; swarm returned home.")

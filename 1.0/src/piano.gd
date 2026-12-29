@@ -312,11 +312,32 @@ func _string_struck(_hammer_speed: float, index: int) -> void:
 		get_parent().status.text = "Piano sample is missing for MIDI %d." % (FIRST_NOTE + index)
 		deferred_impact_resolved.emit(emitter, event.launch, FIRST_NOTE + index, event.velocity, false)
 		return
+	# Read before resolving the impact, which discards the emitter's record of the note.
+	var length: float = emitter.note_duration(event.launch) if is_instance_valid(emitter) and emitter.has_method("note_duration") else -1.0
 	if not play_impact_event(sample, actions[index].hammer.global_position, emitter, event.midi, event.speed, event.velocity):
 		deferred_impact_resolved.emit(emitter, event.launch, FIRST_NOTE + index, event.velocity, false)
 		return
+	var struck: AudioStreamPlayer3D = voices[posmod(next_voice - 1, voices.size())]
+	struck.set_meta("key", index)
+	if hail_system.respect_note_length:
+		_damp_string(struck, index, length)
 	deferred_impact_resolved.emit(emitter, event.launch, FIRST_NOTE + index, event.velocity, true)
 	impact_played.emit(FIRST_NOTE + index, event.speed)
+
+
+# One string per key: a new strike replaces its ringing, and the damper falls when the note ends.
+func _damp_string(struck: AudioStreamPlayer3D, key: int, length: float) -> void:
+	for voice in voices:
+		if voice == struck or not voice.playing or voice.get_meta("key", -1) != key:
+			continue
+		# A doubled note keeps the key down as long as its longest part.
+		if length >= 0.0:
+			length = maxf(length, releases.get(voice, 0.0))
+		releases.erase(voice)
+		if not fades.has(voice):
+			fades[voice] = {"remaining": HailSystem.TAIL_FADE_SECONDS, "duration": HailSystem.TAIL_FADE_SECONDS, "gain": voice.volume_db}
+	if length >= 0.0:
+		releases[struck] = length
 
 
 func _physics_process(delta: float) -> void:

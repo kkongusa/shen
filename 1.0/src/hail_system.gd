@@ -31,7 +31,10 @@ var ice_shape: SphereShape3D
 var ice_physics: PhysicsMaterial
 var preview_paused := false
 var replaying := false
+# Each stone stops colliding after its first hit, so it cannot bounce back onto a key.
+var single_hit := false
 var full_ring_out: bool = PreferencesFile.DEFAULTS.full_ring_out
+var respect_note_length: bool = PreferencesFile.DEFAULTS.respect_note_length
 var quiet_threshold_db: float = PreferencesFile.DEFAULTS.quiet_threshold_db
 var quiet_hold_seconds: float = PreferencesFile.DEFAULTS.quiet_hold_seconds
 var appearance: Dictionary = APPEARANCE_DEFAULTS.duplicate(true)
@@ -311,6 +314,9 @@ func _physics_process(delta: float) -> void:
 			continue
 		var age: float = stone.get_meta("age") + delta
 		stone.set_meta("age", age)
+		if single_hit and stone.has_meta("hit_age"):
+			stone.collision_layer = 0
+			stone.collision_mask = 0
 		if not stone.get_meta("sounded"):
 			stone.set_meta("incoming_speed", maxf(stone.get_meta("incoming_speed"), stone.linear_velocity.length()))
 		var spent := stone.has_meta("hit_age") and age >= float(stone.get_meta("hit_age")) + HIT_LINGER
@@ -400,5 +406,6 @@ func clear() -> void:
 	for receiver in receivers():
 		receiver.cancel_pending_impacts()
 		receiver.fades.clear()
+		receiver.releases.clear()
 		for voice in receiver.voices:
 			voice.stop()

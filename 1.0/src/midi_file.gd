@@ -95,13 +95,39 @@ func load_file(path: String) -> Dictionary:
 	var last_tick := 0
 	var seconds := 0.0
 	var notes: Array = []
+	var held := {}  # [channel, note] -> notes whose key is still down
+	var sustained := {}  # channel -> released notes the pedal still holds
+	var pedals := {}
 	for event in events:
 		seconds += float(event.tick - last_tick) * (seconds_per_tick if seconds_per_tick > 0 else float(tempo) / (float(division) * 1000000.0))
 		last_tick = event.tick
 		if event.kind == "tempo":
 			tempo = event.value
 		elif event.kind == "note":
-			notes.append({"time": seconds, "note": event.note, "velocity": event.velocity, "channel": event.channel, "track": event.track})
+			var note := {"time": seconds, "note": event.note, "velocity": event.velocity, "channel": event.channel, "track": event.track}
+			notes.append(note)
+			var key := [event.channel, event.note]
+			if not held.has(key):
+				held[key] = []
+			held[key].append(note)
+		elif event.kind == "off":
+			var down: Array = held.get([event.channel, event.note], [])
+			if down.is_empty():
+				continue
+			var note: Dictionary = down.pop_front()
+			if pedals.get(event.channel, false):
+				if not sustained.has(event.channel):
+					sustained[event.channel] = []
+				sustained[event.channel].append(note)
+			else:
+				note.duration = seconds - note.time
+		elif event.kind == "pedal":
+			pedals[event.channel] = event.down
+			if not event.down:
+				for note in sustained.get(event.channel, []):
+					note.duration = seconds - note.time
+				sustained.erase(event.channel)
+	# A note that is never released has no duration and rings out.
 	return {"notes": notes, "duration": seconds}
 
 func _read_track(events: Array, track_index: int) -> void:
@@ -163,6 +189,10 @@ func _read_track(events: Array, track_index: int) -> void:
 				return
 			if kind == 0x90 and second_data > 0:
 				events.append({"tick": tick, "order": track_index * 100000000 + sequence, "kind": "note", "note": first_data, "velocity": second_data, "channel": status & 0x0f, "track": track_index})
+			elif kind == 0x80 or kind == 0x90:
+				events.append({"tick": tick, "order": track_index * 100000000 + sequence, "kind": "off", "note": first_data, "channel": status & 0x0f})
+			elif kind == 0xb0 and first_data == 64:
+				events.append({"tick": tick, "order": track_index * 100000000 + sequence, "kind": "pedal", "down": second_data >= 64, "channel": status & 0x0f})
 		else:
 			_fail("Unsupported MIDI system event.")
 		sequence += 1

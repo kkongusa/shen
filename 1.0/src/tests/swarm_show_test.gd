@@ -107,6 +107,7 @@ func _check_quiet_end(scene: Node, swarm: Node, base: Dictionary, prefix: String
 				check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument for the quiet ending")
 		var config := base.duplicate(true)
 		config.playlist = [path]
+		config.debounce = quiet_end
 		check(swarm.configure({"show": config, "words": ["HI"]}).is_empty(), "configure the quiet ending show")
 		panel._load()
 		panel.quiet_toggle.button_pressed = quiet_end
@@ -127,6 +128,7 @@ func _check_quiet_end(scene: Node, swarm: Node, base: Dictionary, prefix: String
 				started = show.show_clock
 				sources = conductor.members.duplicate()
 				check(swarm.state.flash_age >= 0.0, "cueing a song starts the rain summoning flash")
+				check(scene.get_node("Hail").single_hit == quiet_end, "the show applies its hail debounce setting")
 		conductor.playback_ended.disconnect(ended)
 		check(swarm.state.flash_age > 1.0, "the summoning flash advances with the show")
 		var length: float = ends[0][1] - started if not ends.is_empty() else -1.0
@@ -139,6 +141,7 @@ func _check_quiet_end(scene: Node, swarm: Node, base: Dictionary, prefix: String
 		else:
 			check(length > 10.0, "without the threshold the whole file plays (%.2f s)" % length)
 		show.stop()
+		check(not scene.get_node("Hail").single_hit, "debounce ends with the show")
 		swarm.command("stop")
 
 

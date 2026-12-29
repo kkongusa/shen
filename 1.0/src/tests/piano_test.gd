@@ -199,6 +199,50 @@ func _run() -> void:
 	for impact in timing:
 		check(impact.y >= -0.0001 and impact.y <= 0.1, "MIDI hammer impact is within 100 ms of its scheduled note: " + str(impact))
 	score.stop()
+	for index in 180:
+		await physics_frame
+		await process_frame
+	# 480 ticks per quarter at 120 BPM: one tick is 1/960 s. Key 60 is let go after
+	# 0.25 s; key 62 is let go at once but the pedal holds it until 1.5 s.
+	var track := PackedByteArray([0, 0x90, 60, 100, 0x81, 0x70, 0x80, 60, 0,
+		0, 0xb0, 64, 127, 0, 0x90, 62, 100, 0x81, 0x70, 0x90, 62, 0,
+		0x89, 0x30, 0xb0, 64, 0, 0, 0x90, 64, 100, 0, 0xff, 0x2f, 0])
+	var midi := "MThd".to_ascii_buffer()
+	midi.append_array(PackedByteArray([0, 0, 0, 6, 0, 0, 0, 1, 1, 0xe0]))
+	midi.append_array("MTrk".to_ascii_buffer())
+	midi.append_array(PackedByteArray([0, 0, 0, track.size()]))
+	midi.append_array(track)
+	var midi_path := ProjectSettings.globalize_path("user://piano-length-%d.mid" % OS.get_process_id())
+	FileAccess.open(midi_path, FileAccess.WRITE).store_buffer(midi)
+	var parsed: Array = preload("res://midi_file.gd").new().load_file(midi_path).get("notes", [])
+	DirAccess.remove_absolute(midi_path)
+	check(parsed.size() == 3 and is_equal_approx(parsed[0].get("duration", -1.0), 0.25) and is_equal_approx(parsed[1].get("duration", -1.0), 1.5) and not parsed[2].has("duration"),
+		"note length follows the key release and sustain pedal; an unreleased note has none: " + str(parsed))
+	var sounding := func(key: int) -> int:
+		return piano.voices.filter(func(voice): return voice.playing and voice.get_meta("key", -1) == key).size()
+	for respect in [true, false]:
+		scene.get_node("Hail").respect_note_length = respect
+		notes.clear()
+		score.source_notes = [{"time": 0.2, "note": 60, "velocity": 100, "channel": 0, "duration": 0.25},
+			{"time": 0.2, "note": 62, "velocity": 100, "channel": 0},
+			{"time": 1.2, "note": 62, "velocity": 100, "channel": 0}]
+		score.duration = 1.4
+		score._filter_notes()
+		check(score.play().is_empty(), "play notes with written lengths")
+		deadline = Time.get_ticks_msec() + 20000
+		while notes.size() < 3 and Time.get_ticks_msec() < deadline:
+			await physics_frame
+			await process_frame
+		for index in 60:
+			await physics_frame
+			await process_frame
+		check(sounding.call(39) == (0 if respect else 1), "a released key is damped only when note length is respected")
+		check(sounding.call(41) == (1 if respect else 2), "a restruck string replaces its earlier sound only when note length is respected")
+		score.stop()
+		for index in 180:
+			await physics_frame
+			await process_frame
+	scene.get_node("Hail").respect_note_length = true
 	var take_path := ProjectSettings.globalize_path("user://piano-take-%d-%d.json" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var recorder = scene.take_capture
 	piano.focus_camera()

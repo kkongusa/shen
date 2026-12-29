@@ -53,6 +53,7 @@ var rain_style: OptionButton
 var rain_colors: Array[ColorPickerButton] = []
 var rain_seconds: SpinBox
 var rain_rate: SpinBox
+var debounce_toggle: CheckBox
 var lint_label: Label
 var box_toggle: CheckBox
 var box_preview: OptionButton
@@ -523,6 +524,9 @@ func _show_configuration(layout: VBoxContainer) -> void:
 	quiet_row.add_child(quiet_db)
 	_row(layout, "End each song when quieter than").add_child(quiet_row)
 	quiet_toggle.toggled.connect(func(_value): _refresh())
+	debounce_toggle = CheckBox.new()
+	debounce_toggle.tooltip_text = "Each hailstone stops colliding after its first hit, so it cannot bounce back onto a key."
+	_row(layout, "Debounce hail (one hit per stone)").add_child(debounce_toggle)
 	flash_color = ColorPickerButton.new()
 	flash_color.edit_alpha = false
 	flash_color.custom_minimum_size = Vector2(150, 28)
@@ -704,6 +708,7 @@ func _load() -> void:
 	_load_duration()
 	finale_text.text = "|".join(Swarm.Lettering.lines(swarm.state.show.get("finale", "")))
 	finale_hold.value = swarm.state.show.get("finale_hold", Swarm.Show.DEFAULTS.finale_hold)
+	debounce_toggle.set_pressed_no_signal(swarm.state.show.get("debounce", Swarm.Show.DEFAULTS.debounce))
 	quiet_toggle.set_pressed_no_signal(swarm.state.show.get("quiet_end", Swarm.Show.DEFAULTS.quiet_end))
 	quiet_db.value = swarm.state.show.get("quiet_db", Swarm.Show.DEFAULTS.quiet_db)
 	for index in 2:
@@ -769,6 +774,7 @@ func _refresh() -> void:
 	finale_text.editable = not editing_locked
 	finale_hold.editable = not editing_locked
 	quiet_toggle.disabled = editing_locked
+	debounce_toggle.disabled = editing_locked
 	quiet_db.editable = not editing_locked and quiet_toggle.button_pressed
 	box_edit.disabled = editing_locked
 	progress.editable = not editing_locked
@@ -809,6 +815,7 @@ func _action(action: String) -> void:
 		finale_hold.apply()
 		show.finale_hold = finale_hold.value
 		show.quiet_end = quiet_toggle.button_pressed
+		show.debounce = debounce_toggle.button_pressed
 		show.quiet_db = quiet_db.value
 		show.word_cues = []
 		if cue_toggle.button_pressed:

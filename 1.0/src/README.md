@@ -1635,8 +1635,17 @@ Enable **Custom silence (replace MIDI edge rests)** to set:
   are faded out over 50 ms after the configured quiet hold, rather than waiting
   through the entire recording. Use **gear > MIDI > Wait for full sample
   ring-out** to preserve the original full-decay behavior. MIDI note-offs
-  do not define the end of ringing. Other clouds can still be sounding; their
+  do not define the end of a piece; on the piano they damp the string (see
+  **Note length** below). Other clouds can still be sounding; their
   voices do not delay this cloud's ending or next loop.
+
+**Note length** (**gear > MIDI > Respect note length (piano dampers)**, on by
+default): a piano string is damped, with a short 0.25 s release, once its MIDI
+note has lasted its written length from the hammer strike. The sustain pedal
+(controller 64) holds released notes until it is lifted, and striking a key
+again replaces its earlier sound. A note with no note-off rings out. Mallet bars,
+drums and water have no dampers and always ring out, as do hand-dropped hail.
+Turn the option off for the previous full ring-out of every strike.
 
 Quiet-tail detection starts only after all this cloud's pending hail has
 collided or expired. It sums conservative peak bounds from the remaining PCM
@@ -1864,6 +1873,10 @@ Controls:
   second (0.25-10; more than 3 can trouble light-sensitive viewers). This only
   affects shows with a conductor playlist, and overrides the instrument-visit
   color if the two overlap.
+- **Debounce hail (one hit per stone)** (off by default): during a show, each
+  stone stops colliding right after its first hit, so it cannot bounce back onto
+  a key. A stone only ever sounds one note with or without this; it changes the
+  motion, not which notes play.
 - **End each song when quieter than** (on, -60 dBFS by default): once every
   note of a song has struck and what is still ringing stays below this level for
   the gear settings' quiet hold, it fades out over 50 ms and the show moves on,

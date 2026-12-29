@@ -86,6 +86,8 @@ func _ready() -> void:
 	_check(pause, "pause_export", "Pause offline exports")
 	_note(pause, "Paused capture omits the paused interval. If capture is left running,\nit records the paused scene and whatever audio remains enabled.")
 	var midi := _tab(tabs, "MIDI")
+	_check(midi, "respect_note_length", "Respect note length (piano dampers)")
+	_note(midi, "A piano string is damped when its MIDI note or sustain pedal is released,\nand replaced when struck again. Mallet bars and drums always ring out.")
 	_note(midi, "Custom MIDI endings and loop boundaries only.\nNormal MIDI timing and notes within a phrase are unchanged.")
 	_check(midi, "full_ring_out", "Wait for full sample ring-out")
 	_number(midi, "quiet_threshold_db", "Quiet tail threshold (dBFS)", -90, -20, 1)
@@ -566,6 +568,7 @@ func apply_defaults() -> String:
 	app.fps_choice.select(int(values.frame_rate))
 	var hail = app.get_node("Hail")
 	hail.full_ring_out = values.full_ring_out
+	hail.respect_note_length = values.respect_note_length
 	hail.quiet_threshold_db = values.quiet_threshold_db
 	hail.quiet_hold_seconds = values.quiet_hold_seconds
 	var hail_error: String = hail.apply_appearance(hail.appearance_from_preferences(values))
