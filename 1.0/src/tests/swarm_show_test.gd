@@ -60,6 +60,8 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 func _check_recording(scene: Node, swarm: Node, folder: String, instruments: Array) -> void:
 	var panel = scene.swarm_controls
 	var recording = panel.recording
+	var ambient: float = scene.ambient_volume_slider.value
+	scene.ambient_volume_slider.value = 0.0
 	recording.folder = folder
 	check(recording.output_folder() == folder and not panel.record_toggle.button_pressed
 		and panel.record_size.get_item_text(panel.record_size.selected) == "3840 × 2160"
@@ -97,10 +99,30 @@ func _check_recording(scene: Node, swarm: Node, folder: String, instruments: Arr
 		if completes:
 			check(panel.record_message.text.begins_with("Saved ") and FileAccess.file_exists(show_path)
 				and FileAccess.file_exists(recording.movie_path), "a completed show is rendered offline: " + panel.record_message.text)
+			if FileAccess.file_exists(recording.movie_path) and swarm.state.show.get("fireworks", {}).get("enabled", false):
+				var raw_path: String = recording.movie_path + ".fireworks-audio"
+				var executable := "ffmpeg"
+				var arguments := PackedStringArray(["-v", "error", "-y", "-sseof", "-7", "-i", recording.movie_path,
+					"-t", "3", "-ac", "1", "-ar", "8000", "-f", "f32le", raw_path])
+				if OS.has_environment("FLATPAK_ID"):
+					executable = "/usr/bin/flatpak-spawn"
+					arguments = PackedStringArray(["--host", "ffmpeg"]) + arguments
+				var output := []
+				var code := OS.execute(executable, arguments, output, true)
+				var audio := FileAccess.open(raw_path, FileAccess.READ)
+				var peak := 0.0
+				if audio != null:
+					var bytes := audio.get_buffer(audio.get_length())
+					for offset in range(0, bytes.size() - 3, 4):
+						peak = maxf(peak, absf(bytes.decode_float(offset)))
+					audio.close()
+					DirAccess.remove_absolute(raw_path)
+				check(code == 0 and peak > 0.01, "offline movie contains audible finale audio (peak %.4f): %s" % [peak, "\n".join(output)])
 		else:
 			check(panel.record_message.text.contains("stopped early") and not FileAccess.file_exists(recording.movie_path),
 				"a stopped show is not rendered: " + panel.record_message.text)
 	panel.record_toggle.button_pressed = false
+	scene.ambient_volume_slider.value = ambient
 	for instrument in instruments:
 		if not instrument.emergence.is_at_submerged_target():
 			check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument after recording")
@@ -404,6 +426,26 @@ func _run() -> void:
 	scene.general_settings.default_buttons.swarm.pressed.emit()
 	var defaults: Dictionary = scene.general_settings.preferences.load_preferences(scene.preferences_path)
 	check(defaults.menus.swarm.show == saved_config, "swarm defaults persist the complete show configuration")
+	if "--fireworks-export-only" in OS.get_cmdline_user_args():
+		config.playlist = [midi_path]
+		config.fireworks.enabled = true
+		config.fireworks.count = 3
+		config.fireworks.delay = 0.0
+		config.fireworks.flight = 0.5
+		config.fireworks.volume = 0.5
+		check(swarm.configure({"show": config, "launch": 0.25, "return": 0.25}).is_empty(), "configure fireworks show export")
+		var folder := prefix + "-render"
+		await _check_recording(scene, swarm, folder, [first, second])
+		for recorded in DirAccess.get_files_at(folder):
+			DirAccess.remove_absolute(folder.path_join(recorded))
+		DirAccess.remove_absolute(folder)
+		DirAccess.remove_absolute(midi_path)
+		DirAccess.remove_absolute(prefix + ".cfg")
+		scene.queue_free()
+		await process_frame
+		print("Fireworks show export: ", "PASS" if failures == 0 else "FAIL")
+		quit(1 if failures else 0)
+		return
 	var transitions: Array[String] = []
 	var song_starts: Array = []
 	var song_lanes: Array = []
@@ -608,20 +650,32 @@ func _run() -> void:
 	config.activation_depart = "wait"
 	config.deactivation_depart = "delay"
 	config.deactivation_delay = 0.0
+	config.fireworks.enabled = true
+	config.fireworks.cue = "home"
+	config.fireworks.count = 3
+	config.fireworks.delay = 5.0
+	config.fireworks.flight = 0.5
+	config.fireworks.volume = 0.0
 	first.emergence.duration = 2.0
 	check(swarm.configure({"show": config, "launch": 0.25, "return": 0.25}).is_empty(), "configure a one-song show with delayed deactivation")
 	check(swarm.show_controller.start().is_empty(), "start the one-song show")
 	var home_while_lowering := false
+	var home_while_fireworks := false
 	deadline = Time.get_ticks_msec() + 70000
 	while swarm.show_controller.active and Time.get_ticks_msec() < deadline:
 		await process_frame
 		if swarm.show_controller.phase == "home" and swarm.state.elapsed >= swarm.state.show_motion.duration and first.emergence.is_active():
 			home_while_lowering = true
+		if swarm.show_controller.phase == "home" and swarm.state.elapsed >= swarm.state.show_motion.duration and scene.get_node("Fireworks").running:
+			home_while_fireworks = true
 	check(home_while_lowering, "the swarm can return home before a delayed final lowering finishes")
+	check(home_while_fireworks, "the show waits at home for its delayed fireworks finale")
 	check(not swarm.show_controller.active and swarm.show_controller.last_status.contains("Show complete") and first.emergence.is_at_submerged_target(),
 		"the one-song show finishes only after the final lowering completes")
 	check(swarm.show_controller.last_status.contains("Warning") and swarm.show_controller.last_status.contains(kit.instrument_label),
 		"the show retains a visible warning for the skipped drum route")
+	config.fireworks.enabled = false
+	check(swarm.configure({"show": config}).is_empty(), "disable fireworks for subsequent shows")
 	first.emergence.duration = 0.4
 	check(swarm.show_controller.start().is_empty(), "start a show for conductor removal coverage")
 	check(conductor.set_enabled(false).is_empty(), "disable the selected conductor during the show")
@@ -636,6 +690,11 @@ func _run() -> void:
 	var one_song: Dictionary = swarm.state.show.duplicate(true)
 	one_song.playlist = [midi_path]
 	one_song.word_cues = []
+	one_song.fireworks.enabled = true
+	one_song.fireworks.count = 3
+	one_song.fireworks.delay = 0.0
+	one_song.fireworks.flight = 0.5
+	one_song.fireworks.volume = 0.5
 	check(swarm.configure({"show": one_song}).is_empty(), "configure a show to record")
 	var render_folder := prefix + "-render"
 	await _check_recording(scene, swarm, render_folder, [first, second, kit])

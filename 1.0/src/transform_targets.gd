@@ -30,6 +30,10 @@ func objects() -> Array:
 			result.append({"kind": "island_object", "id": id, "node": object, "label": scenery.states[id].label})
 	if app.word_box != null and app.word_box.visible:
 		result.append({"kind": "word_box", "id": "word_box", "node": app.word_box, "label": "Swarm word box"})
+	var fireworks = app.get_node("Fireworks")
+	if fireworks.raft.visible:
+		result.append({"kind": "fireworks_raft", "id": "raft", "node": fireworks.raft, "label": "Fireworks raft"})
+		result.append({"kind": "fireworks_cannon", "id": "cannon", "node": fireworks.cannon, "label": "Fireworks cannon"})
 	return result
 
 
@@ -57,6 +61,8 @@ func error(target: Dictionary) -> String:
 		return message
 	if not valid(target):
 		return "The selected object was removed, replaced, hidden or disabled."
+	if target.kind in ["fireworks_raft", "fireworks_cannon"] and app.get_node("Swarm").show_controller.active:
+		return "Stop the swarm show before moving the raft or cannon."
 	if target.kind == "instrument" and target.node.emergence.is_active():
 		return "Finish or cancel this instrument's emergence before transforming it."
 	if target.kind == "instrument":
@@ -77,7 +83,7 @@ func error(target: Dictionary) -> String:
 
 
 func anchored(target: Dictionary) -> bool:
-	return target.get("kind") in ["torch", "bonfire", "island_object"]
+	return target.get("kind") in ["torch", "bonfire", "island_object", "fireworks_raft", "fireworks_cannon"]
 
 
 func bounds(target: Dictionary) -> AABB:
@@ -149,6 +155,8 @@ func apply(target: Dictionary, pose: Transform3D, restored: Dictionary = {}) -> 
 			return "Object position must stay within the world bounds."
 	var node: Node3D = target.node
 	match target.kind:
+		"fireworks_raft", "fireworks_cannon":
+			return app.get_node("Fireworks").apply_pose(target.id, pose)
 		"word_box":
 			var size: Vector2 = restored.get("box", node.box_size())
 			var angles := pose.basis.orthonormalized().get_euler() * 180.0 / PI

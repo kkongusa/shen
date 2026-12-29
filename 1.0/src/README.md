@@ -1861,6 +1861,28 @@ hive or cave.
 
 Controls:
 
+- **Fireworks finale** is off by default. Enable it and **Apply configuration**
+  to show a virtual raft and cannon. **Put raft ahead** stages a position 180 m
+  in front of the camera at still-water level. **Place cannon at raft center**
+  immediately centers the cannon on the deck. The
+  cannon's position and rotation are relative to the raft, so it follows the
+  raft. Use either the X/Y/Z and pitch/yaw/roll fields or the existing **Move /
+  rotate** tool to position each object. The raft is fixed at its chosen height;
+  it does not follow individual waves.
+- Select the show-start, sky-writing, deactivation or home-departure milestone
+  and an optional delay for the fireworks. Configure the number of explosions,
+  simultaneous shells per volley, average volleys per second, timing
+  randomness, burst height and spread, burst radius and its variation, rise
+  time, seed and sound volume. **Test fire** uses the applied settings without
+  waiting for a show or the configured cue delay; **Stop test** clears it.
+  Height and radius vary uniformly by the configured fraction above or below
+  their average. Spread is the maximum offset in each horizontal direction;
+  timing randomness is a fraction of the average interval between volleys.
+  Colors and spark directions also vary with the seed. Frame the sky through the camera
+  before recording. The synthesized launch and explosion sounds are included
+  in recordings. The show waits for the finale to finish before ending.
+  The seed and simulated clock reproduce the same volley distribution in the
+  fixed-step show renderer; captured takes also replay the recorded effect.
 - **Word center**, maximum width/height and pitch/yaw/roll place real 3D lettering.
   Its aspect ratio is preserved inside the selected maximum dimensions.
   **Face camera now** sets the staged orientation once; the words do not follow

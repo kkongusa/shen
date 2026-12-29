@@ -2,6 +2,7 @@ extends Node
 
 const MidiFile = preload("res://midi_file.gd")
 const Lettering = preload("res://swarm_font.gd")
+const Fireworks = preload("res://fireworks.gd")
 const DEFAULTS := {
 	"finale": "", "finale_hold": 10.0,
 	"conductor": "", "playlist": [], "activate_order": [], "deactivate_order": [],
@@ -13,6 +14,7 @@ const DEFAULTS := {
 	"rain_flash": true, "rain_flash_style": "together", "rain_flash_color": [1.0, 1.0, 1.0],
 	"rain_flash_color2": [0.6, 0.2, 1.0], "rain_flash_seconds": 2.5, "rain_flash_rate": 2.0,
 	"record_show": false, "record_height": 2160.0, "record_fps": 30.0,
+	"fireworks": Fireworks.DEFAULTS,
 }
 const RECORD_HEIGHTS := [480, 720, 1080, 2160, 4320]
 const RECORD_RATES := [24, 30, 60]
@@ -56,6 +58,9 @@ func _ready() -> void:
 static func validate(data: Variant) -> String:
 	if not data is Dictionary:
 		return "Invalid swarm show configuration."
+	var fireworks_error := Fireworks.validate(data.get("fireworks", Fireworks.DEFAULTS))
+	if not fireworks_error.is_empty():
+		return fireworks_error
 	var conductor_id: Variant = data.get("conductor")
 	if not conductor_id is String or conductor_id.length() > 64 or "\n" in conductor_id or "\r" in conductor_id:
 		return "Invalid swarm conductor identity."
@@ -364,6 +369,8 @@ func start() -> String:
 	swarm.proximity_armed = false
 	swarm.proximity_pending_completion = false
 	swarm.state.merge({"enabled": true, "running": true, "mode": "show", "anchor": []}, true)
+	app.get_node("Fireworks").stop()
+	app.get_node("Fireworks").cue("start")
 	_travel("approach", _vector(swarm.state.home), _vector(swarm.state.center))
 	_error("Flying toward the sky-writing destination.")
 	return ""
@@ -371,6 +378,7 @@ func start() -> String:
 
 func stop(message: String = "") -> void:
 	active = false
+	app.get_node("Fireworks").stop()
 	generation += 1
 	swarm.state.flash_age = -1.0
 	_set_single_hit(false)
@@ -384,6 +392,7 @@ func stop(message: String = "") -> void:
 
 
 func pause(value: bool) -> void:
+	app.get_node("Fireworks").set_audio_paused(value)
 	if is_instance_valid(conductor) and conductor.active:
 		conductor.set_paused(value)
 	if value:
@@ -527,6 +536,7 @@ func _visit() -> String:
 			_travel("to_writing", _point(), _vector(swarm.state.center))
 		else:
 			phase = "home"
+			app.get_node("Fireworks").cue("home")
 			_travel("home", _point(), _vector(swarm.state.home))
 		return ""
 	var instrument: Node3D = members.items.get(order[index])
@@ -594,6 +604,7 @@ func _process(delta: float) -> void:
 	if not active or not swarm.state.running or swarm.paused or swarm.replaying:
 		return
 	show_clock += delta
+	app.get_node("Fireworks").advance(delta)
 	if not score_error.is_empty():
 		_fail(score_error)
 		return
@@ -671,6 +682,7 @@ func _process(delta: float) -> void:
 				_fail(error)
 	elif phase == "writing" and elapsed >= float(motion.duration):
 		phase = "perform"
+		app.get_node("Fireworks").cue("writing")
 		var center := _vector(swarm.state.center)
 		if _cues().is_empty():
 			_set_motion("writing", center, center, maxf(0.25, swarm.cycle_duration * int(swarm.state.loops)))
@@ -678,7 +690,7 @@ func _process(delta: float) -> void:
 		else:
 			_set_motion("cue", center, center, 1.0, {"word": -1, "cloud_time": 0.0})
 			_error("Waiting for the first word cue.")
-	elif phase == "home" and elapsed >= float(motion.duration) and pending_movements.is_empty():
+	elif phase == "home" and elapsed >= float(motion.duration) and pending_movements.is_empty() and not app.get_node("Fireworks").running:
 		active = false
 		swarm.state.running = false
 		_set_single_hit(false)
@@ -730,6 +742,7 @@ func _process(delta: float) -> void:
 		elif song + 1 == swarm.state.show.playlist.size() and phase == "perform" and elapsed >= float(motion.duration) \
 				and next_cue >= _cues().size() and (finale_done or not _has_finale()) and show_clock - quiet_elapsed >= float(swarm.state.show.song_gap) and _all_risen():
 			direction = "deactivate"
+			app.get_node("Fireworks").cue("deactivate")
 			index = 0
 			var error := _visit()
 			if not error.is_empty():

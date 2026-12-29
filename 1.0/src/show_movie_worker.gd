@@ -80,6 +80,11 @@ func _run() -> void:
 			if not controller.last_status.begins_with("Show complete"):
 				failure = "The show stopped during rendering: " + controller.last_status
 				break
+			var fireworks: Node = scene.get_node("Fireworks")
+			var firework_config: Dictionary = scene.swarm.state.show.get("fireworks", fireworks.DEFAULTS)
+			if firework_config.enabled and fireworks.explosions != int(firework_config.count):
+				failure = "The offline show did not render every configured fireworks explosion."
+				break
 			tail += 1
 			if tail > TAIL_SECONDS * FPS:
 				break

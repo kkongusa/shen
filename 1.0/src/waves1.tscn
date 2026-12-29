@@ -1,4 +1,4 @@
-[gd_scene load_steps=36 format=3]
+[gd_scene load_steps=37 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -35,6 +35,7 @@
 [ext_resource type="Script" path="res://torch_controls.gd" id="33"]
 [ext_resource type="Script" path="res://island_objects.gd" id="34"]
 [ext_resource type="Script" path="res://island_object_controls.gd" id="35"]
+[ext_resource type="Script" path="res://fireworks.gd" id="36"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -93,6 +94,9 @@ script = ExtResource("10")
 [node name="Swarm" type="Node3D" parent="."]
 visible = false
 script = ExtResource("30")
+
+[node name="Fireworks" type="Node3D" parent="."]
+script = ExtResource("36")
 
 [node name="Music" type="AudioStreamPlayer" parent="."]
 

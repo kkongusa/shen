@@ -68,6 +68,11 @@ var lower_button: Button
 var duration_field: SpinBox
 var duration_button: Button
 var duration_mixed: Label
+var fireworks_enabled: CheckBox
+var fireworks_cue: OptionButton
+var fireworks_fields: Dictionary = {}
+var fireworks_vectors: Dictionary = {}
+var fireworks_actions: Dictionary = {}
 
 
 func _ready() -> void:
@@ -148,6 +153,7 @@ func _ready() -> void:
 	layout.add_child(words)
 	_build_cues(layout)
 	_build_finale(layout)
+	_build_fireworks(layout)
 	_build_word_box(layout)
 	row = HFlowContainer.new()
 	layout.add_child(row)
@@ -351,6 +357,128 @@ func _build_finale(layout: VBoxContainer) -> void:
 	layout.add_child(lint_label)
 	finale_text.text_changed.connect(_lint)
 	words.text_changed.connect(_lint)
+
+
+func _build_fireworks(layout: VBoxContainer) -> void:
+	var fireworks = app.get_node("Fireworks")
+	var title := Label.new()
+	title.text = "Fireworks finale"
+	layout.add_child(title)
+	fireworks_enabled = CheckBox.new()
+	fireworks_enabled.text = "Enable raft, cannon and fireworks"
+	layout.add_child(fireworks_enabled)
+	fireworks_cue = OptionButton.new()
+	for cue in fireworks.CUES:
+		fireworks_cue.add_item(fireworks.CUES[cue])
+		fireworks_cue.set_item_metadata(fireworks_cue.item_count - 1, cue)
+	_row(layout, "Fire on milestone").add_child(fireworks_cue)
+	var note := Label.new()
+	note.text = "Apply configuration before moving objects or test firing. Place cannon applies immediately. Cannon coordinates are relative to the raft; it follows the raft. Water placement uses still-water level."
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size.x = 580
+	layout.add_child(note)
+	var row := HFlowContainer.new()
+	layout.add_child(row)
+	for pair in [["ahead", "Put raft ahead"], ["place", "Place cannon at raft center"],
+			["raft", "Move / rotate raft..."], ["cannon", "Move / rotate cannon..."],
+			["test", "Test fire"], ["stop", "Stop test"]]:
+		var button := Button.new()
+		button.text = pair[1]
+		row.add_child(button)
+		fireworks_actions[pair[0]] = button
+		button.pressed.connect(func(): _fireworks_action(pair[0]))
+	for key in ["raft_position", "raft_rotation", "cannon_position", "cannon_rotation"]:
+		var label: String = {
+			"raft_position": "Raft position X / Y / Z (m)",
+			"raft_rotation": "Raft pitch / yaw / roll (deg)",
+			"cannon_position": "Cannon offset from raft X / Y / Z (m)",
+			"cannon_rotation": "Cannon relative pitch / yaw / roll (deg)",
+		}[key]
+		var line := _row(layout, label)
+		var values: Array[SpinBox] = []
+		for axis in 3:
+			var number := SpinBox.new()
+			number.min_value = -100000.0
+			number.max_value = 100000.0
+			number.step = 0.01
+			number.custom_minimum_size.x = 95
+			line.add_child(number)
+			values.append(number)
+		fireworks_vectors[key] = values
+	var labels := {
+		"delay": "Delay after milestone (s)", "count": "Number of explosions",
+		"volley_size": "Simultaneous shells per volley",
+		"frequency": "Average volleys per second", "jitter": "Volley-time randomness (0–1)",
+		"height": "Average burst height (m)", "height_variation": "Height randomness (0–1)",
+		"spread": "Horizontal burst spread (m)", "radius": "Average burst radius (m)",
+		"radius_variation": "Burst-size randomness (0–1)", "flight": "Rise time (s)",
+		"seed": "Fireworks random seed", "volume": "Fireworks sound volume",
+	}
+	for key in labels:
+		var number := SpinBox.new()
+		number.min_value = fireworks.RANGES[key][0]
+		number.max_value = fireworks.RANGES[key][1]
+		number.step = 1.0 if key in ["count", "volley_size", "seed"] else 0.01
+		number.custom_minimum_size.x = 150
+		_row(layout, labels[key]).add_child(number)
+		fireworks_fields[key] = number
+	fireworks.placement_changed.connect(_load_fireworks_placement)
+
+
+func _load_fireworks_placement(kind: String = "") -> void:
+	var config: Dictionary = swarm.state.show.get("fireworks", app.get_node("Fireworks").DEFAULTS)
+	for key in fireworks_vectors:
+		if not kind.is_empty() and not key.begins_with(kind + "_"):
+			continue
+		for axis in 3:
+			fireworks_vectors[key][axis].set_value_no_signal(config[key][axis])
+
+
+func _fireworks_config() -> Dictionary:
+	var config: Dictionary = swarm.state.show.get("fireworks", app.get_node("Fireworks").DEFAULTS).duplicate(true)
+	config.enabled = fireworks_enabled.button_pressed
+	config.cue = fireworks_cue.get_selected_metadata()
+	for key in fireworks_fields:
+		config[key] = fireworks_fields[key].value
+	for key in fireworks_vectors:
+		config[key] = [fireworks_vectors[key][0].value, fireworks_vectors[key][1].value, fireworks_vectors[key][2].value]
+	return config
+
+
+func _fireworks_action(action: String) -> void:
+	var fireworks = app.get_node("Fireworks")
+	if _locked() or swarm.show_controller.active:
+		_report("Stop the show and resume preview before editing or testing fireworks.")
+		return
+	if action == "ahead":
+		var camera: Camera3D = app.ocean.get_node("Camera")
+		var direction := -camera.global_basis.z
+		direction.y = 0.0
+		if direction.length_squared() < 0.000001:
+			_report("Aim the camera toward the horizon before placing the raft.")
+			return
+		var point := camera.global_position + direction.normalized() * 180.0
+		point.y = app.ocean.get_node("Water").global_position.y
+		for axis in 3:
+			fireworks_vectors.raft_position[axis].value = point[axis]
+		message.text = "Raft placement staged; select Apply configuration."
+	elif action == "place":
+		var error: String = fireworks.center_cannon()
+		_report(error)
+		if error.is_empty():
+			message.text = "Cannon centered on the raft."
+	elif action in ["raft", "cannon"]:
+		app.transform_tool.open_object("fireworks_" + action, action)
+	elif action == "test":
+		var config: Dictionary = swarm.state.show.get("fireworks", fireworks.DEFAULTS)
+		if not config.enabled:
+			_report("Enable fireworks and apply the configuration before test firing.")
+			return
+		fireworks.start(config, true)
+		message.text = "Test firing the applied fireworks configuration."
+	elif action == "stop":
+		fireworks.stop()
+		message.text = "Fireworks test stopped."
 
 
 func _build_word_box(layout: VBoxContainer) -> void:
@@ -771,6 +899,14 @@ func _load() -> void:
 	record_rate.select(Swarm.Show.RECORD_RATES.find(int(swarm.state.show.get("record_fps", defaults.record_fps))))
 	quiet_toggle.set_pressed_no_signal(swarm.state.show.get("quiet_end", Swarm.Show.DEFAULTS.quiet_end))
 	quiet_db.value = swarm.state.show.get("quiet_db", Swarm.Show.DEFAULTS.quiet_db)
+	var firework_config: Dictionary = swarm.state.show.get("fireworks", app.get_node("Fireworks").DEFAULTS)
+	fireworks_enabled.set_pressed_no_signal(firework_config.enabled)
+	for index in fireworks_cue.item_count:
+		if fireworks_cue.get_item_metadata(index) == firework_config.cue:
+			fireworks_cue.select(index)
+	for key in fireworks_fields:
+		fireworks_fields[key].value = firework_config[key]
+	_load_fireworks_placement()
 	for index in 2:
 		var values: Array = swarm.state["color" if index == 0 else "color2"]
 		colors[index].color = Color(values[0], values[1], values[2])
@@ -788,6 +924,16 @@ func _refresh() -> void:
 	refreshing = true
 	var locked := _locked()
 	var editing_locked: bool = locked or swarm.show_controller.active
+	fireworks_enabled.disabled = editing_locked
+	fireworks_cue.disabled = editing_locked
+	for field in fireworks_fields.values():
+		field.editable = not editing_locked
+	for group in fireworks_vectors.values():
+		for number in group:
+			number.editable = not editing_locked
+	var fireworks_available: bool = swarm.state.show.get("fireworks", app.get_node("Fireworks").DEFAULTS).enabled
+	for key in fireworks_actions:
+		fireworks_actions[key].disabled = editing_locked or (key in ["raft", "cannon", "test"] and not fireworks_available)
 	for field in fields.values():
 		field.editable = not editing_locked
 	for group in vectors.values():
@@ -904,6 +1050,7 @@ func _action(action: String) -> void:
 			show["rain_flash_color" if index == 0 else "rain_flash_color2"] = [tint.r, tint.g, tint.b]
 		show.rain_flash_seconds = rain_seconds.value
 		show.rain_flash_rate = rain_rate.value
+		show.fireworks = _fireworks_config()
 		data.show = show
 		for index in 2:
 			var tint := colors[index].color

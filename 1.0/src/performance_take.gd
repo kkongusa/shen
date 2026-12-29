@@ -29,6 +29,7 @@ var last_torches: Array = []
 var torches_anchor: Array = []
 var torches_time := 0.0
 var replay_rain_clouds: Array = []
+var last_fireworks_running := false
 
 
 func capture(time: float, scene: Node) -> void:
@@ -54,6 +55,10 @@ func capture(time: float, scene: Node) -> void:
 	if frames.is_empty() or swarm_configuration != last_swarm:
 		frame.swarm = swarm
 		last_swarm = swarm_configuration
+	var fireworks = scene.get_node("Fireworks")
+	if frames.is_empty() or fireworks.running or last_fireworks_running:
+		frame.fireworks = {"running": fireworks.running, "clock": fireworks.clock}
+	last_fireworks_running = fireworks.running
 	var instruments: Array = scene.get_node("Instruments").settings_snapshot()
 	var clouds: Array = scene.get_node("Clouds").configurations.duplicate(true)
 	for cloud in clouds:
@@ -121,6 +126,11 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 			var error := Swarm.validate(frame.swarm)
 			if not error.is_empty():
 				return error
+		if frame.has("fireworks"):
+			if not data[0].has("fireworks") or not frame.fireworks is Dictionary \
+					or not frame.fireworks.get("running") is bool \
+					or not _number(frame.fireworks.get("clock"), -120.0, 1000000000.0):
+				return "Invalid fireworks performance state."
 		if frame.has("torches"):
 			if not data[0].has("torches"):
 				return "Missing initial torch performance state."
@@ -290,6 +300,11 @@ func apply_at(time: float, scene: Node) -> String:
 	var a: Dictionary = frames[target]
 	var b: Dictionary = frames[mini(target + 1, frames.size() - 1)]
 	var weight := 0.0 if a == b else clampf((time - float(a.time)) / (float(b.time) - float(a.time)), 0.0, 1.0)
+	var firework_state: Dictionary = a.get("fireworks", {"running": false})
+	if firework_state.running and b.has("fireworks") and b.fireworks.running:
+		firework_state = firework_state.duplicate()
+		firework_state.clock = lerpf(float(a.fireworks.clock), float(b.fireworks.clock), weight)
+	scene.get_node("Fireworks").replay_at(scene.swarm.state.show.get("fireworks", scene.get_node("Fireworks").DEFAULTS), firework_state)
 	if a.has("instruments") and b.has("instruments"):
 		for item in b.instruments:
 			var receiver = scene.get_node("Instruments").get_instrument(item.id)
