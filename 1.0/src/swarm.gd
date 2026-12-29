@@ -1,6 +1,7 @@
 extends Node3D
 
 signal changed
+signal word_box_changed
 signal launch_proximity_reached
 signal launch_proximity_missed
 signal show_action_result(action: String, request_id: String, error: String)
@@ -61,6 +62,8 @@ var rendered_count := 0
 var rendered_seed := -1
 var paused := false
 var replaying := false
+# The swarm stays hidden while its word box is being dragged.
+var box_editing := false
 var fixed_step := false
 var last_usec := 0
 var proximity_armed := false
@@ -147,15 +150,17 @@ static func validate(data: Variant) -> String:
 	for word in data.words:
 		if not word is String or word.is_empty() or word.length() > 32:
 			return "Each swarm phrase must have 1-32 characters."
-		for character in word:
-			if character not in Lettering.GLYPHS:
-				return "Swarm lettering supports uppercase A-Z, 0-9, spaces and - . ! ? : '"
-		var cells := Lettering.cells(word)
+		if "\n" in word or not Lettering.unsupported(word).is_empty():
+			return "Swarm lettering supports uppercase A-Z, 0-9, spaces and - . ! ? : ' with | between lines."
+		var lines := Lettering.lines(word)
+		if lines.size() > 4:
+			return "Phrase '%s' has more than 4 lines." % word
+		var cells := Lettering.block(lines)
 		if cells.is_empty() or cells.size() > int(data.count):
 			return "Phrase '%s' needs at least %d members (and must contain visible lettering)." % [word, cells.size()]
 	var finale: String = data.get("show", Show.DEFAULTS).get("finale", "")
 	if not finale.is_empty():
-		var finale_cells := Lettering.block(Lettering.wrap(finale, data.width, data.height)).size()
+		var finale_cells := Lettering.block(Lettering.lines(finale)).size()
 		if finale_cells > int(data.count):
 			return "The closing message needs at least %d members; shorten it or raise the member count." % finale_cells
 	var cues: Array = data.get("show", Show.DEFAULTS).get("word_cues", [])
@@ -193,6 +198,24 @@ func configure(values: Dictionary) -> String:
 	candidate.merge(values, true)
 	candidate.merge({"enabled": true, "mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "show_motion": {}, "motion_version": 2, "blink_version": 2}, true)
 	return apply_settings(candidate)
+
+
+func set_word_box(center: Vector3, degrees: Vector3, width: float, height: float) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if show_controller.active:
+		return "Stop the swarm show before moving the word box."
+	var candidate := state.duplicate(true)
+	candidate.merge({"center": [center.x, center.y, center.z], "rotation": [degrees.x, degrees.y, degrees.z],
+		"width": width, "height": height, "mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "show_motion": {}}, true)
+	error = validate(candidate)
+	if not error.is_empty():
+		return error
+	box_editing = true
+	error = apply_settings(candidate)
+	word_box_changed.emit()
+	return error
 
 
 func set_parameter(key: String, value: Variant) -> String:
@@ -347,8 +370,7 @@ func _prepare() -> void:
 	for number in phrases.size():
 		var word: String = phrases[number]
 		var finale: bool = number >= state.words.size()
-		# Only the closing message is split over several lines.
-		var lines := Lettering.wrap(word, state.width, state.height) if finale else PackedStringArray([word])
+		var lines := Lettering.lines(word)
 		var cells := Lettering.block(lines)
 		var extent := Lettering.extent(lines)
 		var targets := PackedVector3Array()
@@ -389,16 +411,16 @@ func _prepare() -> void:
 			continue
 		cycle.append({"kind": "wander", "from": wander_start, "to": wander_end, "duration": state.wander, "word": ""})
 		cycle.append(form)
-		cycle.append({"kind": "hold", "from": assigned, "to": assigned, "duration": state.hold, "word": word})
+		form.word = _word_text(number)
+		cycle.append({"kind": "hold", "from": assigned, "to": assigned, "duration": state.hold, "word": form.word})
 		cycle.append(disperse)
 	for stage in cycle:
 		cycle_duration += float(stage.duration)
 
 
 func _word_text(word: int) -> String:
-	if word < state.words.size():
-		return state.words[word]
-	return str(state.show.get("finale", "")).replace("\n", " ")
+	var text: String = state.words[word] if word < state.words.size() else state.show.get("finale", "")
+	return " ".join(Lettering.lines(text))
 
 
 func _wander_positions(time: float) -> PackedVector3Array:
@@ -804,8 +826,8 @@ func _build() -> void:
 
 
 func render_frame() -> void:
-	visible = state.enabled
-	if not state.enabled:
+	visible = state.enabled and not (box_editing and not replaying)
+	if not visible:
 		return
 	_prepare()
 	if body == null:

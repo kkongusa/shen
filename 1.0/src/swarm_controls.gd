@@ -47,6 +47,9 @@ var rise_button: Button
 var finale_text: TextEdit
 var finale_hold: SpinBox
 var lint_label: Label
+var box_toggle: CheckBox
+var box_preview: OptionButton
+var box_edit: Button
 var lower_button: Button
 var duration_field: SpinBox
 var duration_button: Button
@@ -66,7 +69,7 @@ func _ready() -> void:
 	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(layout)
 	var note := Label.new()
-	note.text = "Edit below, then Apply configuration. Start runs the show.\nOne phrase per line: A-Z, 0-9, spaces and - . ! ? : '\nTiming grows when necessary to respect maximum travel speed."
+	note.text = "Edit below, then Apply configuration. Start runs the show.\nOne phrase per line: A-Z, 0-9, spaces and - . ! ? : ' (use | to split a phrase into lines).\nTiming grows when necessary to respect maximum travel speed."
 	layout.add_child(note)
 	var row := HFlowContainer.new()
 	layout.add_child(row)
@@ -130,6 +133,7 @@ func _ready() -> void:
 	layout.add_child(words)
 	_build_cues(layout)
 	_build_finale(layout)
+	_build_word_box(layout)
 	row = HFlowContainer.new()
 	layout.add_child(row)
 	for pair in [["ahead", "Put show ahead"], ["face", "Face camera now"], ["home", "Home at camera"]]:
@@ -264,12 +268,12 @@ func _build_cues(layout: VBoxContainer) -> void:
 
 func _build_finale(layout: VBoxContainer) -> void:
 	var note := Label.new()
-	note.text = "Closing message after the last song (optional). It is split into lines automatically, or press Enter to choose the lines."
+	note.text = "Closing message after the last song (optional). Use | to split it into lines, as in phrases."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.x = 580
 	layout.add_child(note)
 	finale_text = TextEdit.new()
-	finale_text.placeholder_text = "Happy New Year!"
+	finale_text.placeholder_text = "Happy New|Year!"
 	finale_text.custom_minimum_size = Vector2(550, 76)
 	layout.add_child(finale_text)
 	finale_hold = SpinBox.new()
@@ -286,49 +290,107 @@ func _build_finale(layout: VBoxContainer) -> void:
 	words.text_changed.connect(_lint)
 
 
+func _build_word_box(layout: VBoxContainer) -> void:
+	var row := HFlowContainer.new()
+	layout.add_child(row)
+	box_toggle = CheckBox.new()
+	box_toggle.text = "Show word box"
+	row.add_child(box_toggle)
+	var label := Label.new()
+	label.text = "Preview"
+	row.add_child(label)
+	box_preview = OptionButton.new()
+	box_preview.custom_minimum_size.x = 160
+	row.add_child(box_preview)
+	box_edit = Button.new()
+	box_edit.text = "Move / rotate / resize..."
+	row.add_child(box_edit)
+	box_toggle.toggled.connect(func(value):
+		app.word_box.shown = value
+		app.word_box.sync()
+	)
+	box_preview.item_selected.connect(func(index):
+		# The first entry turns the lettering preview off.
+		app.word_box.preview = index - 1
+		app.word_box.sync()
+	)
+	box_edit.pressed.connect(func():
+		box_toggle.button_pressed = true
+		app.word_box.sync()
+		app.transform_tool.open_object("word_box", "word_box")
+	)
+	swarm.changed.connect(_sync_box_choices)
+	swarm.word_box_changed.connect(func():
+		# Keep other staged edits in the panel untouched.
+		for key in ["center", "rotation"]:
+			for axis in 3:
+				vectors[key][axis].set_value_no_signal(swarm.state[key][axis])
+		for key in ["width", "height"]:
+			fields[key].set_value_no_signal(swarm.state[key])
+		_lint()
+	)
+
+
+func _sync_box_choices() -> void:
+	if app.word_box == null:
+		return
+	var labels := ["(none)"]
+	var closing: bool = not str(swarm.state.show.get("finale", "")).is_empty()
+	var available: Array = app.word_box.texts()
+	for index in available.size():
+		labels.append("Closing message" if closing and index == available.size() - 1 else str(available[index]))
+	var current := []
+	for index in box_preview.item_count:
+		current.append(box_preview.get_item_text(index))
+	if current != labels:
+		box_preview.clear()
+		for label in labels:
+			box_preview.add_item(label)
+	app.word_box.preview = clampi(app.word_box.preview, -1, available.size() - 1)
+	box_preview.select(app.word_box.preview + 1)
+
+
 func _closing() -> String:
-	var result := PackedStringArray()
-	for line in finale_text.text.split("\n"):
-		if not line.strip_edges().is_empty():
-			result.append(line.strip_edges().to_upper())
-	return "\n".join(result)
+	return "|".join(Swarm.Lettering.lines(finale_text.text.to_upper()))
 
 
 func _lint() -> void:
 	if lint_label == null or not fields.has("height"):
 		return
-	var members := int(fields.count.value)
 	var warnings := PackedStringArray()
+	var notes := PackedStringArray()
 	var phrases := _phrases()
 	if phrases.size() > 8:
 		warnings.append("Phrases: at most 8 are allowed.")
 	for phrase in phrases:
-		if phrase.length() > 32:
-			warnings.append("Phrase '%s': over the 32 character limit." % phrase)
-		else:
-			for problem in Swarm.Lettering.lint(PackedStringArray([phrase]), members):
-				warnings.append("Phrase: " + problem)
-	var layout_note := ""
+		_lint_text("Phrase", phrase, 32, warnings, notes)
 	var closing := _closing()
-	if closing.length() > 64 or closing.split("\n").size() > 4:
-		warnings.append("Closing message: over the limit of 64 characters on 4 lines.")
-	elif not closing.is_empty():
-		if not Swarm.Lettering.unsupported(closing).is_empty():
-			warnings.append("Closing message: cannot draw: " + Swarm.Lettering.unsupported(closing))
-		else:
-			var lines := Swarm.Lettering.wrap(closing, fields.width.value, fields.height.value)
-			for problem in Swarm.Lettering.lint(lines, members):
-				warnings.append("Closing message: " + problem)
-			layout_note = "Closing layout: %s (letters %.1f m tall)." % [
-				" / ".join(lines), 7.0 * Swarm.Lettering.cell_size(lines, fields.width.value, fields.height.value)]
+	if not closing.is_empty():
+		_lint_text("Closing message", closing, 64, warnings, notes)
 	var text := PackedStringArray()
 	for warning in warnings:
 		text.append("Warning - " + warning)
-	if not layout_note.is_empty():
-		text.append(layout_note)
+	text.append_array(notes)
 	lint_label.text = "\n".join(text)
 	lint_label.visible = not text.is_empty()
 	lint_label.modulate = Color(1.0, 0.8, 0.35) if not warnings.is_empty() else Color.WHITE
+
+
+func _lint_text(label: String, text: String, limit: int, warnings: PackedStringArray, notes: PackedStringArray) -> void:
+	var lines := Swarm.Lettering.lines(text)
+	if text.length() > limit or lines.size() > 4:
+		warnings.append("%s '%s': over the limit of %d characters on 4 lines." % [label, text, limit])
+		return
+	var unsupported := Swarm.Lettering.unsupported(text)
+	if not unsupported.is_empty():
+		warnings.append("%s: cannot draw: %s" % [label, unsupported])
+		return
+	for problem in Swarm.Lettering.lint(lines, int(fields.count.value)):
+		warnings.append("%s: %s" % [label, problem])
+	# Show how split or closing text will be laid out.
+	if lines.size() > 1 or label == "Closing message":
+		notes.append("%s layout: %s (letters %.1f m tall)." % [label, " / ".join(lines),
+			7.0 * Swarm.Lettering.cell_size(lines, fields.width.value, fields.height.value)])
 
 
 func _phrases() -> Array:
@@ -577,12 +639,13 @@ func _load() -> void:
 	cue_toggle.set_pressed_no_signal(not cues.is_empty())
 	_sync_cue_rows()
 	_load_duration()
-	finale_text.text = swarm.state.show.get("finale", "")
+	finale_text.text = "|".join(Swarm.Lettering.lines(swarm.state.show.get("finale", "")))
 	finale_hold.value = swarm.state.show.get("finale_hold", Swarm.Show.DEFAULTS.finale_hold)
 	for index in 2:
 		var values: Array = swarm.state["color" if index == 0 else "color2"]
 		colors[index].color = Color(values[0], values[1], values[2])
 	_lint()
+	_sync_box_choices()
 	_refresh()
 
 
@@ -633,6 +696,7 @@ func _refresh() -> void:
 	words.editable = not editing_locked
 	finale_text.editable = not editing_locked
 	finale_hold.editable = not editing_locked
+	box_edit.disabled = editing_locked
 	progress.editable = not editing_locked
 	var phase: Dictionary = swarm.phase_at(swarm.state.elapsed)
 	activity.text = "%s %s | %.1f s | %s" % [phase.kind.capitalize(), phase.word, swarm.state.elapsed, "Running" if swarm.state.running else "Held"]

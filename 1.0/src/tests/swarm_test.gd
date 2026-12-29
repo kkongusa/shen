@@ -187,10 +187,20 @@ func _run() -> void:
 		"wander": 0.5, "return": 0.25, "color": [1.0, 0.02, 0.01], "color2": [1.0, 0.02, 0.01],
 	}).is_empty(), "configure a real two-word show")
 	panel.pressed.emit()
-	panel.words.text = "hi\nJOY"
+	panel.words.text = "hi|yo\nJOY"
 	panel.fields.blink_rate.value = 0.5
 	panel.actions.apply.pressed.emit()
-	check(swarm.state.words == ["HI", "JOY"], "native Apply normalizes typed words and applies the show")
+	check(swarm.state.words == ["HI|YO", "JOY"], "native Apply normalizes typed words and applies the show")
+	swarm._prepare()
+	var low := INF
+	var high := -INF
+	for target in swarm.word_targets[0]:
+		low = minf(low, target.y)
+		high = maxf(high, target.y)
+	# Two lines span 16 rows of the 18 m box; one line of this width spans under 12 m.
+	check(high - low > 14.0 and swarm._word_text(0) == "HI YO", "a | splits a phrase into two lines")
+	panel.words.text = "hi\nJOY"
+	panel.actions.apply.pressed.emit()
 	check(is_equal_approx(swarm.state.blink_rate, 0.5), "native flash-rate control applies its staged value")
 	check(swarm.set_parameter("blink_rate", 0.35).is_empty(), "restore natural default blinking")
 	panel.actions.start.pressed.emit()

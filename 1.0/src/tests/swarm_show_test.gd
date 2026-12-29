@@ -25,11 +25,11 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 	var panel = scene.get_node("Controls/Panel/Layout/SettingsButtons/Swarm")
 	check(swarm.configure({"show": config, "words": ["HI"], "count": 500, "formation": 1.0, "hold": 0.5, "wander": 0.5, "loops": 1}).is_empty(), "configure a closing message")
 	panel._load()
-	panel.finale_text.text = "Happy New Year!"
+	panel.finale_text.text = "Happy New|Year!"
 	panel.finale_text.text_changed.emit()
 	check(panel.lint_label.text.contains("HAPPY NEW / YEAR!"), "the panel previews the line split: " + panel.lint_label.text)
 	panel.actions.apply.pressed.emit()
-	check(swarm.state.show.finale == "HAPPY NEW YEAR!", "apply keeps the closing message: " + panel.message.text)
+	check(swarm.state.show.finale == "HAPPY NEW|YEAR!", "apply keeps the closing message: " + panel.message.text)
 	check(swarm.show_controller.start().is_empty(), "start the closing message show: " + swarm.show_controller.last_status)
 	var written := false
 	var held_after_song := false

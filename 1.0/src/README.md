@@ -1856,6 +1856,15 @@ Controls:
   Its aspect ratio is preserved inside the selected maximum dimensions.
   **Face camera now** sets the staged orientation once; the words do not follow
   later camera movement. Viewed side-on, they naturally become less readable.
+- **Show word box** outlines the word area without running a show, with a faint
+  **Preview** of one title or the closing message at its real size.
+  **Move / rotate / resize...** (or clicking inside the box while **Move /
+  rotate...** is open) edits it directly: move and rotate it like other objects,
+  drag the white edge squares or type its width and height, or use **Face
+  camera**. Changes apply when the mouse is released, without **Apply
+  configuration**, and reset a running swarm as Apply does. Editing is locked
+  during a show, and the box never appears in previews, takes or recordings.
+  Use **Save as default** to keep the result.
 - **Home X/Y/Z**, home radius and cloud width/height/depth determine the flight
   region. Cloud dimensions describe a soft ellipsoidal envelope, not a box.
   **Home at camera** copies the current camera location into the form.

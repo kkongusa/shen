@@ -82,52 +82,20 @@ static func cell_size(lines: PackedStringArray, width: float, height: float) -> 
 	return minf(width / size.x, height / size.y)
 
 
-# The caller's own line breaks win; otherwise pick the split giving the largest letters.
-static func wrap(text: String, width: float, height: float) -> PackedStringArray:
-	var manual := PackedStringArray()
-	for line in text.split("\n"):
+# "|" breaks a title or closing message into lines. A newline, which only the
+# closing message can contain, does the same.
+static func lines(text: String) -> PackedStringArray:
+	var result := PackedStringArray()
+	for line in text.replace("\n", "|").split("|"):
 		if not line.strip_edges().is_empty():
-			manual.append(line.strip_edges())
-	if manual.size() != 1:
-		return manual
-	var words := manual[0].split(" ", false)
-	var best := manual
-	var best_size := cell_size(best, width, height)
-	for count in [2, 3, 4]:
-		var lines := _balance(words, count)
-		# An extra line has to earn its place with visibly larger letters.
-		if not lines.is_empty() and cell_size(lines, width, height) > best_size * 1.1:
-			best = lines
-			best_size = cell_size(lines, width, height)
-	return best
-
-
-# Splits words into exactly `count` lines with the shortest possible longest line.
-static func _balance(words: PackedStringArray, count: int) -> PackedStringArray:
-	if count == 1:
-		return PackedStringArray([" ".join(words)])
-	var best := PackedStringArray()
-	var best_length := 1000000
-	for split in range(1, words.size() - count + 2):
-		var rest := _balance(words.slice(split), count - 1)
-		if rest.is_empty():
-			continue
-		var lines := PackedStringArray([" ".join(words.slice(0, split))])
-		lines.append_array(rest)
-		var longest := 0
-		for line in lines:
-			longest = maxi(longest, line.length())
-		# On a tie, keep the upper line the fuller one.
-		if longest <= best_length:
-			best = lines
-			best_length = longest
-	return best
+			result.append(line.strip_edges())
+	return result
 
 
 static func unsupported(text: String) -> String:
 	var result := ""
 	for character in text:
-		if character != "\n" and character not in GLYPHS and character not in result:
+		if character not in ["\n", "|"] and character not in GLYPHS and character not in result:
 			result += character
 	return result
 
@@ -141,7 +109,7 @@ static func lint(lines: PackedStringArray, members: int) -> PackedStringArray:
 		return result
 	for line in lines:
 		if line.length() > 12:
-			result.append("'%s' is %d characters; more than 12 per line makes small letters." % [line, line.length()])
+			result.append("'%s' is %d characters; more than 12 per line makes small letters. Use | to split it." % [line, line.length()])
 	var dots := block(lines).size()
 	if dots > members:
 		result.append("needs at least %d swarm members (you have %d); shorten it or add members." % [dots, members])

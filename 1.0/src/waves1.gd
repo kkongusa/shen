@@ -107,6 +107,7 @@ var use_preferences := true
 var preferences_path := "user://preferences.cfg"
 var swarm_midi_cue: RefCounted
 var transform_tool: Node
+var word_box: Node3D
 
 func _ready() -> void:
 	_set_default_window_size()
@@ -169,6 +170,9 @@ func _ready() -> void:
 	general_settings.install_default_buttons()
 	if use_preferences:
 		general_settings.initialize()
+	word_box = preload("res://word_box.gd").new()
+	word_box.name = "WordBox"
+	add_child(word_box)
 	transform_tool = preload("res://transform_tool.gd").new()
 	transform_tool.name = "TransformTool"
 	add_child(transform_tool)

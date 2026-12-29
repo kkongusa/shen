@@ -37,6 +37,8 @@ var redo_button: Button
 var readout: Label
 var positions: Array[SpinBox] = []
 var rotations: Array[SpinBox] = []
+var box_row: HFlowContainer
+var box_fields: Array[SpinBox] = []
 var handles: Array = []
 var catalog: Array = []
 var refreshing := false
@@ -137,6 +139,17 @@ func _build_panel() -> void:
 	row = _row(layout)
 	move_step = _number(row, "Nudge m", 0.001, 100.0, 0.001, 0.1)
 	turn_step = _number(row, "Nudge degrees", 0.01, 90.0, 0.01, 1.0)
+	box_row = _row(layout)
+	for axis in 2:
+		var key: String = ["width", "height"][axis]
+		var limits: Array = app.get_node("Swarm").RANGES[key]
+		var input := _number(box_row, ["Box width m", "Box height m"][axis], limits[0], limits[1], 0.05, limits[0])
+		box_fields.append(input)
+		input.value_changed.connect(func(_value): _exact_box())
+	_button(box_row, "Face camera", face_camera)
+	var tip := Label.new()
+	tip.text = "Drag the white squares to resize."
+	box_row.add_child(tip)
 	advanced = VBoxContainer.new()
 	layout.add_child(advanced)
 	advanced.hide()
@@ -200,7 +213,7 @@ func open_tool(target: Dictionary = {}) -> void:
 	app.torch_controls.placing = false
 	app.bonfire_controls.placing = false
 	app.island_object_controls.placing = false
-	for editor in [app.cloud_controls, app.xylophone_controls, app.torch_controls, app.bonfire_controls, app.island_object_controls]:
+	for editor in [app.cloud_controls, app.xylophone_controls, app.torch_controls, app.bonfire_controls, app.island_object_controls, app.swarm_controls]:
 		var focus: Control = editor.dialog.gui_get_focus_owner()
 		if focus != null:
 			focus.release_focus()
@@ -275,6 +288,13 @@ func _refresh_fields() -> void:
 				positions[axis].set_value_no_signal(selected.node.global_position[axis])
 			if not rotations[axis].get_line_edit().has_focus():
 				rotations[axis].set_value_no_signal(rad_to_deg(selected.node.global_basis.orthonormalized().get_euler()[axis]))
+	box_row.visible = exists and selected.kind == "word_box"
+	if box_row.visible:
+		var size: Vector2 = selected.node.box_size()
+		for axis in 2:
+			box_fields[axis].editable = editable
+			if not box_fields[axis].get_line_edit().has_focus():
+				box_fields[axis].set_value_no_signal(size[axis])
 	undo_button.disabled = undo_stack.is_empty()
 	redo_button.disabled = redo_stack.is_empty()
 	refreshing = false
@@ -483,6 +503,55 @@ func _exact(rotation: bool, axis: int, value: float) -> void:
 		_report(error)
 
 
+func resize_box(size: Vector2) -> bool:
+	if not _check_gesture():
+		return false
+	var limits: Dictionary = app.get_node("Swarm").RANGES
+	size.x = clampf(size.x, limits.width[0], limits.width[1])
+	size.y = clampf(size.y, limits.height[0], limits.height[1])
+	var error: String = targets.apply(gesture.target, gesture.target.node.global_transform, {"box": size})
+	if not error.is_empty():
+		_report(error)
+		return false
+	gesture.expected = targets.snapshot(gesture.target)
+	_report("Word box %.2f m wide, %.2f m high." % [size.x, size.y])
+	_refresh_fields()
+	return true
+
+
+func _exact_box() -> void:
+	if refreshing:
+		return
+	finish_edit()
+	if begin_edit("numeric") and resize_box(Vector2(box_fields[0].value, box_fields[1].value)):
+		finish_edit()
+	else:
+		gesture.clear()
+		_refresh_fields()
+
+
+# Turns the word box so its lettering reads head-on from the current viewpoint.
+func face_camera() -> void:
+	if selected.get("kind") != "word_box":
+		return
+	finish_edit()
+	var direction: Vector3 = targets.pivot(selected) - _camera().global_position
+	if direction.length_squared() < 0.000001 or direction.normalized().cross(Vector3.UP).length_squared() < 0.000001:
+		_report("Move the camera away from the word box and its vertical axis first.")
+		return
+	if not begin_edit("numeric"):
+		return
+	var pose: Transform3D = gesture.before.pose
+	pose.basis = Basis.looking_at(direction, Vector3.UP)
+	var error: String = targets.apply(selected, pose)
+	if error.is_empty():
+		finish_edit()
+		_report("Word box now faces the camera.")
+	else:
+		gesture.clear()
+		_report(error)
+
+
 func _gui_blocked() -> bool:
 	if not get_window().has_focus():
 		return true
@@ -587,6 +656,8 @@ func _start_drag(mouse: Vector2, handle: Dictionary) -> void:
 	if not begin_edit("drag"):
 		return
 	gesture.handle = handle
+	if handle.has("resize"):
+		return
 	if mode.selected == 1:
 		gesture.axis = handle.get("axis", Vector3.UP)
 		var angle: Variant = _angle(mouse)
@@ -608,6 +679,18 @@ func _start_drag(mouse: Vector2, handle: Dictionary) -> void:
 func _drag(event: InputEventMouseMotion) -> void:
 	var factor := _factor(event.shift_pressed, event.ctrl_pressed)
 	var snapping := snap.button_pressed and not event.shift_pressed
+	if gesture.handle.has("resize"):
+		var node: Node3D = gesture.target.node
+		var point: Variant = _ray_plane(event.position, node.global_basis.z.normalized(), node.global_position)
+		if point != null:
+			# The box grows about its centre, keeping the lettering in place.
+			var axis: int = gesture.handle.resize
+			var size: Vector2 = node.box_size()
+			size[axis] = absf(node.to_local(point)[axis]) * 2.0
+			if snapping:
+				size[axis] = snappedf(size[axis], move_step.value)
+			resize_box(size)
+		return
 	if mode.selected == 1:
 		var angle: Variant = _angle(event.position)
 		var radians := deg_to_rad(event.relative.x * 0.5)
@@ -712,6 +795,15 @@ func _draw_overlay() -> void:
 	var screen := camera.unproject_position(center)
 	overlay.draw_circle(screen, 6, Color(1.0, 0.8, 0.25))
 	overlay.draw_string(ThemeDB.fallback_font, screen + Vector2(12, -12), selected.label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)
+	if selected.kind == "word_box":
+		var half: Vector2 = node.box_size() * 0.5
+		for edge in [Vector3(-half.x, 0, 0), Vector3(half.x, 0, 0), Vector3(0, -half.y, 0), Vector3(0, half.y, 0)]:
+			var point: Vector3 = node.to_global(edge)
+			if camera.is_position_behind(point):
+				continue
+			var spot := camera.unproject_position(point)
+			overlay.draw_rect(Rect2(spot - Vector2(7, 7), Vector2(14, 14)), Color.WHITE)
+			handles.append({"a": spot, "b": spot, "resize": 0 if edge.x != 0.0 else 1})
 	var scale := _handle_scale()
 	var axes := movement_basis()
 	for index in 3:

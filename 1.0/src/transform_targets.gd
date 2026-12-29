@@ -28,6 +28,8 @@ func objects() -> Array:
 		if object.is_visible_in_tree():
 			var id: String = object.get_meta("scenery_id")
 			result.append({"kind": "island_object", "id": id, "node": object, "label": scenery.states[id].label})
+	if app.word_box != null and app.word_box.visible:
+		result.append({"kind": "word_box", "id": "word_box", "node": app.word_box, "label": "Swarm word box"})
 	return result
 
 
@@ -80,6 +82,8 @@ func anchored(target: Dictionary) -> bool:
 
 func bounds(target: Dictionary) -> AABB:
 	var node: Node3D = target.node
+	if target.kind == "word_box":
+		return node.bounds()
 	var result := AABB()
 	var first := true
 	for mesh in node.find_children("*", "MeshInstance3D", true, false):
@@ -104,6 +108,8 @@ func snapshot(target: Dictionary) -> Dictionary:
 	elif target.kind == "cloud":
 		var clouds = app.get_node("Clouds")
 		data.canopy_offset = clouds.configurations[clouds.find_cloud_index(target.id)].get("canopy_manual_height_offset", 0.0)
+	elif target.kind == "word_box":
+		data.box = target.node.box_size()
 	elif target.kind == "island_object":
 		data.scenery = app.get_node("IslandObjects").states[target.id].duplicate(true)
 	return data
@@ -121,6 +127,8 @@ func same(a: Dictionary, b: Dictionary) -> bool:
 	if a.get("clouds", {}) != b.get("clouds", {}):
 		return false
 	if a.get("scenery", {}) != b.get("scenery", {}):
+		return false
+	if a.get("box", Vector2.ZERO) != b.get("box", Vector2.ZERO):
 		return false
 	if a.has("emergence"):
 		for key in a.emergence:
@@ -141,6 +149,12 @@ func apply(target: Dictionary, pose: Transform3D, restored: Dictionary = {}) -> 
 			return "Object position must stay within the world bounds."
 	var node: Node3D = target.node
 	match target.kind:
+		"word_box":
+			var size: Vector2 = restored.get("box", node.box_size())
+			var angles := pose.basis.orthonormalized().get_euler() * 180.0 / PI
+			message = app.get_node("Swarm").set_word_box(pose.origin, angles, size.x, size.y)
+			node.sync()
+			return message
 		"island_object":
 			return app.get_node("IslandObjects").apply_pose(target.id, pose, restored.get("scenery", {}))
 		"cloud":
@@ -220,6 +234,8 @@ func pick(origin: Vector3, direction: Vector3) -> Dictionary:
 					closest = distance
 					selected = target
 			continue
+		if target.kind == "word_box":
+			continue
 		for mesh in target.node.find_children("*", "MeshInstance3D", true, false):
 			if mesh.mesh == null:
 				continue
@@ -230,4 +246,10 @@ func pick(origin: Vector3, direction: Vector3) -> Dictionary:
 				if distance < closest:
 					closest = distance
 					selected = target
+	# The large word box never takes a click away from an object.
+	if selected.is_empty() and app.word_box != null and app.word_box.visible \
+			and app.word_box.hit(origin, direction) != null:
+		for target in objects():
+			if target.kind == "word_box":
+				return target
 	return selected

@@ -79,10 +79,10 @@ static func validate(data: Variant) -> String:
 		if not (value is int or value is float) or not is_finite(float(value)) or value < 0.0 or value > 1.0:
 			return "Invalid swarm activation color."
 	var finale: Variant = data.get("finale", "")
-	if not finale is String or finale.length() > 64 or finale.split("\n").size() > 4:
+	if not finale is String or finale.length() > 64 or Lettering.lines(finale).size() > 4:
 		return "The closing message can have at most 64 characters on 4 lines."
-	if not Lettering.unsupported(finale).is_empty() or (not finale.is_empty() and Lettering.cells(finale.replace("\n", " ")).is_empty()):
-		return "The closing message supports uppercase A-Z, 0-9, spaces and - . ! ? : '"
+	if not Lettering.unsupported(finale).is_empty() or (not finale.is_empty() and Lettering.block(Lettering.lines(finale)).is_empty()):
+		return "The closing message supports uppercase A-Z, 0-9, spaces and - . ! ? : ' with | between lines."
 	var finale_hold: Variant = data.get("finale_hold", DEFAULTS.finale_hold)
 	if not (finale_hold is int or finale_hold is float) or not is_finite(float(finale_hold)) or finale_hold < 0.25 or finale_hold > 120.0:
 		return "The closing message hold must be between 0.25 and 120 seconds."
@@ -115,12 +115,12 @@ func _cue_guard() -> String:
 	var cues := _cues()
 	for i in cues.size():
 		if int(cues[i].song) > swarm.state.show.playlist.size():
-			return "The cue for '%s' uses song %d, but the playlist has only %d." % [swarm.state.words[i], cues[i].song, swarm.state.show.playlist.size()]
+			return "The cue for '%s' uses song %d, but the playlist has only %d." % [swarm._word_text(i), cues[i].song, swarm.state.show.playlist.size()]
 		if i > 0 and int(cues[i].song) == int(cues[i - 1].song):
 			var needed: float = swarm._word_times(i).x
 			if float(cues[i].time) - float(cues[i - 1].time) < needed:
 				return "Cue '%s' at least %.1f s after '%s' so the swarm can reach it, or raise the maximum travel speed." % [
-					swarm.state.words[i], ceilf(needed * 10.0) / 10.0, swarm.state.words[i - 1]]
+					swarm._word_text(i), ceilf(needed * 10.0) / 10.0, swarm._word_text(i - 1)]
 	return ""
 
 
