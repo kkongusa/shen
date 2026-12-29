@@ -57,6 +57,63 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 	check(swarm.show_controller.last_status.contains("Show complete"), "the closing message show finishes: " + swarm.show_controller.last_status)
 
 
+func _check_quiet_end(scene: Node, swarm: Node, base: Dictionary, prefix: String, instruments: Array) -> void:
+	# One short note followed by ten seconds of silence before the end of the file.
+	var path := prefix + "-tail.mid"
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(PackedByteArray([
+		77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224,
+		77, 84, 114, 107, 0, 0, 0, 21,
+		0, 255, 81, 3, 7, 161, 32, 0, 144, 60, 110,
+		129, 112, 128, 60, 0, 203, 0, 255, 47, 0,
+	]))
+	file.close()
+	var conductor: Node
+	var show: Node = swarm.show_controller
+	var panel = scene.swarm_controls
+	for quiet_end in [true, false]:
+		for instrument in instruments:
+			# A stopped show lets its instrument movements finish.
+			var settle := Time.get_ticks_msec() + 30000
+			while instrument.emergence.is_active() and Time.get_ticks_msec() < settle:
+				await process_frame
+			if not instrument.emergence.is_at_submerged_target():
+				check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument for the quiet ending")
+		var config := base.duplicate(true)
+		config.playlist = [path]
+		check(swarm.configure({"show": config, "words": ["HI"]}).is_empty(), "configure the quiet ending show")
+		panel._load()
+		panel.quiet_toggle.button_pressed = quiet_end
+		panel.quiet_db.value = -30.0
+		panel.actions.apply.pressed.emit()
+		check(swarm.state.show.quiet_end == quiet_end and swarm.state.show.quiet_db == -30.0, "apply keeps the quiet ending settings: " + panel.message.text)
+		check(show.start().is_empty(), "start the quiet ending show: " + show.last_status)
+		conductor = show.conductor
+		var ends := []
+		var ended := func(completed: bool, _message: String): ends.append([completed, show.show_clock])
+		conductor.playback_ended.connect(ended)
+		var started := -1.0
+		var sources: Array = []
+		var deadline := Time.get_ticks_msec() + 60000
+		while ends.is_empty() and show.active and Time.get_ticks_msec() < deadline:
+			await process_frame
+			if started < 0.0 and conductor.active:
+				started = show.show_clock
+				sources = conductor.members.duplicate()
+		conductor.playback_ended.disconnect(ended)
+		var length: float = ends[0][1] - started if not ends.is_empty() else -1.0
+		check(not ends.is_empty() and ends[0][0], "the quiet ending song completes: " + show.last_status)
+		if quiet_end:
+			check(length > 0.0 and length < 8.0, "a quiet tail ends the song before the file does (%.2f s)" % length)
+			check(sources.all(func(source): return source.played == source.performance_notes.size()), "every note strikes before the song ends")
+			await create_timer(0.3).timeout
+			check(sources.all(func(source): return not scene.get_node("Hail").has_ringing(source)), "the remaining ringing is faded out")
+		else:
+			check(length > 10.0, "without the threshold the whole file plays (%.2f s)" % length)
+		show.stop()
+		swarm.command("stop")
+
+
 func _check_cues(scene: Node, swarm: Node, base: Dictionary, midi_path: String, instruments: Array) -> void:
 	for instrument in instruments:
 		instrument.emergence.duration = 0.4
@@ -445,6 +502,7 @@ func _run() -> void:
 		await _check_finale(scene, swarm, config, midi_path, [first, second, kit], cued)
 	DirAccess.remove_absolute(midi_path)
 	check(swarm.show_controller.start().contains("Playlist"), "missing playlist files fail preflight")
+	await _check_quiet_end(scene, swarm, config, prefix, [first, second, kit])
 	var take = preload("res://take_file.gd").new()
 	check(take.load_take(prefix + "-take.json", scene).is_empty(), "the complete show take loads")
 	var seen := {}
@@ -493,7 +551,7 @@ func _run() -> void:
 	check(restored.swarm.state.show == saved_config and not restored.swarm.state.running, "restart restores the show defaults without starting playback")
 	restored.queue_free()
 	await process_frame
-	for path in [midi_path, prefix + ".json", prefix + ".cfg", prefix + "-take.json"]:
+	for path in [midi_path, prefix + "-tail.mid", prefix + ".json", prefix + ".cfg", prefix + "-take.json"]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	print("Swarm-led ensemble show: ", "PASS" if failures == 0 else "FAIL")

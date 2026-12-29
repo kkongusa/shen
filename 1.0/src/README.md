@@ -1856,6 +1856,13 @@ Controls:
   Its aspect ratio is preserved inside the selected maximum dimensions.
   **Face camera now** sets the staged orientation once; the words do not follow
   later camera movement. Viewed side-on, they naturally become less readable.
+- **End each song when quieter than** (on, -60 dBFS by default): once every
+  note of a song has struck and what is still ringing stays below this level for
+  the gear settings' quiet hold, it fades out over 50 ms and the show moves on,
+  without waiting for long sample tails or trailing silence in the file. The
+  level combines all of the song's instruments, before instrument volume. Raise
+  it towards -20 to move on sooner; turn it off to play each file and its tails
+  completely. **Delay after audible song tail** starts after this.
 - **Show word box** outlines the word area without running a show, with a faint
   **Preview** of one title or the closing message at its real size.
   **Move / rotate / resize...** (or clicking inside the box while **Move /

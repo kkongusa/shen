@@ -46,6 +46,8 @@ var cue_status: Label
 var rise_button: Button
 var finale_text: TextEdit
 var finale_hold: SpinBox
+var quiet_toggle: CheckBox
+var quiet_db: SpinBox
 var lint_label: Label
 var box_toggle: CheckBox
 var box_preview: OptionButton
@@ -503,6 +505,19 @@ func _show_configuration(layout: VBoxContainer) -> void:
 		choice.add_item("Depart after configured delay")
 		_row(layout, pair[1]).add_child(choice)
 		departure[pair[0]] = choice
+	var quiet_row := HBoxContainer.new()
+	quiet_toggle = CheckBox.new()
+	quiet_row.add_child(quiet_toggle)
+	quiet_db = SpinBox.new()
+	quiet_db.min_value = -90.0
+	quiet_db.max_value = -20.0
+	quiet_db.step = 1.0
+	quiet_db.suffix = "dBFS"
+	quiet_db.custom_minimum_size.x = 150
+	quiet_db.tooltip_text = "After a song's last note, fade it out once it is quieter than this.\nRaise it (towards -20) to move on sooner."
+	quiet_row.add_child(quiet_db)
+	_row(layout, "End each song when quieter than").add_child(quiet_row)
+	quiet_toggle.toggled.connect(func(_value): _refresh())
 	flash_color = ColorPickerButton.new()
 	flash_color.edit_alpha = false
 	flash_color.custom_minimum_size = Vector2(150, 28)
@@ -641,6 +656,8 @@ func _load() -> void:
 	_load_duration()
 	finale_text.text = "|".join(Swarm.Lettering.lines(swarm.state.show.get("finale", "")))
 	finale_hold.value = swarm.state.show.get("finale_hold", Swarm.Show.DEFAULTS.finale_hold)
+	quiet_toggle.set_pressed_no_signal(swarm.state.show.get("quiet_end", Swarm.Show.DEFAULTS.quiet_end))
+	quiet_db.value = swarm.state.show.get("quiet_db", Swarm.Show.DEFAULTS.quiet_db)
 	for index in 2:
 		var values: Array = swarm.state["color" if index == 0 else "color2"]
 		colors[index].color = Color(values[0], values[1], values[2])
@@ -696,6 +713,8 @@ func _refresh() -> void:
 	words.editable = not editing_locked
 	finale_text.editable = not editing_locked
 	finale_hold.editable = not editing_locked
+	quiet_toggle.disabled = editing_locked
+	quiet_db.editable = not editing_locked and quiet_toggle.button_pressed
 	box_edit.disabled = editing_locked
 	progress.editable = not editing_locked
 	var phase: Dictionary = swarm.phase_at(swarm.state.elapsed)
@@ -734,6 +753,8 @@ func _action(action: String) -> void:
 		show.finale = _closing()
 		finale_hold.apply()
 		show.finale_hold = finale_hold.value
+		show.quiet_end = quiet_toggle.button_pressed
+		show.quiet_db = quiet_db.value
 		show.word_cues = []
 		if cue_toggle.button_pressed:
 			for index in cue_rows.get_child_count():

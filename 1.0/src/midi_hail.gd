@@ -662,6 +662,13 @@ func _ringing_finished() -> bool:
 	return false
 
 
+# For a conductor's player once every note has struck: fades what still rings.
+func end_quiet_tail() -> void:
+	physics.fade_emitter(self)
+	if active:
+		_finish()
+
+
 func _finish() -> void:
 	active = false
 	_status("Finished: %d physical impacts, %d expired stones." % [played, missed])

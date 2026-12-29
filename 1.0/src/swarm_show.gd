@@ -9,6 +9,7 @@ const DEFAULTS := {
 	"activation_depart": "wait", "deactivation_depart": "wait",
 	"activation_delay": 0.0, "deactivation_delay": 0.0, "song_gap": 0.0,
 	"hover_height": 8.0, "flash_color": [0.2, 0.8, 1.0], "word_cues": [],
+	"quiet_end": true, "quiet_db": -60.0,
 }
 const TIMES := ["activation_hover", "deactivation_hover", "activation_delay", "deactivation_delay", "song_gap"]
 
@@ -24,6 +25,8 @@ var score_finished := false
 var score_error := ""
 var song_sources: Array[Node] = []
 var quiet_elapsed := -1.0
+# Show clock when the current song's remaining sound dropped below the threshold.
+var tail_since := -1.0
 var show_clock := 0.0
 var triggered := false
 var last_status := ""
@@ -86,6 +89,10 @@ static func validate(data: Variant) -> String:
 	var finale_hold: Variant = data.get("finale_hold", DEFAULTS.finale_hold)
 	if not (finale_hold is int or finale_hold is float) or not is_finite(float(finale_hold)) or finale_hold < 0.25 or finale_hold > 120.0:
 		return "The closing message hold must be between 0.25 and 120 seconds."
+	var quiet_db: Variant = data.get("quiet_db", DEFAULTS.quiet_db)
+	if not data.get("quiet_end", DEFAULTS.quiet_end) is bool \
+			or not (quiet_db is int or quiet_db is float) or not is_finite(float(quiet_db)) or quiet_db < -90.0 or quiet_db > -20.0:
+		return "The quiet song ending threshold must be between -90 and -20 dBFS."
 	var cues: Variant = data.get("word_cues", [])
 	if not cues is Array or cues.size() > 8:
 		return "Invalid swarm word cues."
@@ -372,9 +379,32 @@ func _start_song(number: int) -> String:
 	score_finished = false
 	score_error = ""
 	quiet_elapsed = -1.0
+	tail_since = -1.0
 	app._stop_music()
 	_error("Playing playlist item %d of %d: %s. %s" % [number + 1, swarm.state.show.playlist.size(), swarm.state.show.playlist[number].get_file(), conductor.status])
 	return ""
+
+
+# Ends a song once all its notes have struck and what is left can barely be heard.
+func _end_quiet_song() -> void:
+	var settings: Dictionary = swarm.state.show
+	if not settings.get("quiet_end", DEFAULTS.quiet_end) or song_sources.is_empty():
+		return
+	var hail: Node = app.get_node("Hail")
+	var level := 0.0
+	for source in song_sources:
+		if source.active and (source.next_note < source.performance_notes.size() or not source.pending.is_empty()):
+			tail_since = -1.0
+			return
+		level += hail.ringing_peak(source)
+	if level > db_to_linear(float(settings.get("quiet_db", DEFAULTS.quiet_db))):
+		tail_since = -1.0
+		return
+	if tail_since < 0.0:
+		tail_since = show_clock
+	if show_clock - tail_since >= hail.quiet_hold_seconds:
+		for source in song_sources:
+			source.end_quiet_tail()
 
 
 func _vector(value: Array) -> Vector3:
@@ -597,6 +627,7 @@ func _process(delta: float) -> void:
 		for source in song_sources:
 			song_offset = source.clock - show_clock
 			break
+		_end_quiet_song()
 	_update_cues()
 	_update_finale()
 	elapsed = swarm.state.elapsed
