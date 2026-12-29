@@ -109,6 +109,9 @@ static func validate(data: Variant) -> String:
 				return "Invalid swarm word cue motion."
 			if motion.has("from_time") and (int(motion.word) < 1 or not _number(motion.from_time, 0.0, 1000000000.0)):
 				return "Invalid swarm word cue origin."
+			for key in ["hold", "from_hold"]:
+				if motion.has(key) and not _number(motion[key], 0.0, 1000000000.0):
+					return "Invalid swarm word cue hold."
 		for key in ["from", "to"]:
 			if not motion.get(key) is Array or motion[key].size() != 3:
 				return "Invalid swarm show motion position."
@@ -508,17 +511,19 @@ func _writing_phase(time: float) -> Dictionary:
 	return {"kind": "free", "word": "", "time": time, "progress": 0.0}
 
 
-func _word_times(word: int) -> Vector3:
+func _word_times(word: int, held: float = -1.0) -> Vector3:
 	_prepare()
 	var formed := float(word_form_times[word])
 	var released := formed + float(state.hold if word < state.words.size() else state.show.get("finale_hold", Show.DEFAULTS.finale_hold))
+	if held >= 0.0:
+		released = formed + held
 	return Vector3(formed, released, released + float(word_disperse_times[word]))
 
 
 func _cue_phase(time: float, motion: Dictionary) -> Dictionary:
 	var word := int(motion.word)
 	if word >= 0:
-		var times := _word_times(word)
+		var times := _word_times(word, float(motion.get("hold", -1.0)))
 		if time < times.x:
 			return {"kind": "form", "word": _word_text(word), "progress": clampf(time / times.x, 0.0, 1.0)}
 		if time < times.y:
@@ -535,15 +540,18 @@ func _staggered(index: int, progress: float) -> float:
 
 
 # A member of a formed word, `at` seconds after that word began forming.
-func _word_member(word: int, at: float, index: int, cloud: Vector3, clock: float) -> Vector3:
-	var times := _word_times(word)
+func _word_member(word: int, at: float, index: int, cloud: Vector3, clock: float, held: float = -1.0) -> Vector3:
+	var times := _word_times(word, held)
 	var target := word_targets[word][index]
+	# The sway repeats every configured hold, however long the word actually stays.
+	var usual := _word_times(word)
+	var period := usual.y - usual.x
+	var drift: float = minf(Profiles.PROFILES[state.profile].drift, float(state.speed) / (sqrt(2.0) * (0.9 + PI / period)))
+	var sway := drift * pow(sin(clampf(at - times.x, 0.0, times.y - times.x) / period * PI), 2.0)
+	var point := target + Vector3(sin(clock * 0.7 + phases[index].x), sin(clock * 0.9 + phases[index].y), 0.0) * sway
 	if at >= times.y:
-		return target.lerp(cloud, _staggered(index, (at - times.y) / (times.z - times.y)))
-	var hold := times.y - times.x
-	var drift: float = minf(Profiles.PROFILES[state.profile].drift, float(state.speed) / (sqrt(2.0) * (0.9 + PI / hold)))
-	var sway := drift * pow(sin(clampf((at - times.x) / hold, 0.0, 1.0) * PI), 2.0)
-	return target + Vector3(sin(clock * 0.7 + phases[index].x), sin(clock * 0.9 + phases[index].y), 0.0) * sway
+		return point.lerp(cloud, _staggered(index, (at - times.y) / (times.z - times.y)))
+	return point
 
 
 func _cue_positions(time: float, motion: Dictionary) -> PackedVector3Array:
@@ -553,14 +561,15 @@ func _cue_positions(time: float, motion: Dictionary) -> PackedVector3Array:
 	if word < 0:
 		return cloud
 	var formed := _word_times(word).x
+	var held := float(motion.get("hold", -1.0))
 	var result := PackedVector3Array()
 	for index in int(state.count):
 		if time >= formed:
-			result.append(_word_member(word, time, index, cloud[index], clock))
+			result.append(_word_member(word, time, index, cloud[index], clock, held))
 			continue
 		var start := cloud[index]
 		if motion.has("from_time"):
-			start = _word_member(word - 1, float(motion.from_time), index, cloud[index], float(motion.cloud_time))
+			start = _word_member(word - 1, float(motion.from_time), index, cloud[index], float(motion.cloud_time), float(motion.get("from_hold", -1.0)))
 		result.append(start.lerp(word_targets[word][index], _staggered(index, time / formed)))
 	return result
 

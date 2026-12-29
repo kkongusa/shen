@@ -54,6 +54,12 @@ var rain_colors: Array[ColorPickerButton] = []
 var rain_seconds: SpinBox
 var rain_rate: SpinBox
 var debounce_toggle: CheckBox
+var hold_title_toggle: CheckBox
+var recording: Node
+var record_toggle: CheckBox
+var record_size: OptionButton
+var record_rate: OptionButton
+var record_message: Label
 var lint_label: Label
 var box_toggle: CheckBox
 var box_preview: OptionButton
@@ -90,6 +96,7 @@ func _ready() -> void:
 		row.add_child(button)
 		actions[pair[0]] = button
 		button.pressed.connect(func(): _action(pair[0]))
+	_build_recording(layout)
 	activity = Label.new()
 	layout.add_child(activity)
 	progress = HSlider.new()
@@ -195,6 +202,50 @@ func _ready() -> void:
 	app.swarm_midi_cue_status.connect(func(text): message.text = text)
 
 
+func _build_recording(layout: VBoxContainer) -> void:
+	recording = preload("res://swarm_recording.gd").new()
+	add_child(recording)
+	recording.setup(swarm)
+	var row := HBoxContainer.new()
+	record_toggle = CheckBox.new()
+	record_toggle.tooltip_text = "Start records the show as a take, then renders it to an MP4 in %s.\nKeep the app open until rendering finishes." % recording.output_folder()
+	row.add_child(record_toggle)
+	record_size = OptionButton.new()
+	for height in Swarm.Show.RECORD_HEIGHTS:
+		var size: Vector2i = app.EXPORT_SIZES.filter(func(item): return item.y == height)[0]
+		record_size.add_item("%d × %d" % [size.x, size.y])
+	row.add_child(record_size)
+	record_rate = OptionButton.new()
+	for fps in Swarm.Show.RECORD_RATES:
+		record_rate.add_item("%d fps" % fps)
+	row.add_child(record_rate)
+	_row(layout, "Record and render on Start").add_child(row)
+	record_toggle.toggled.connect(func(value): _save_recording("record_show", value))
+	record_size.item_selected.connect(func(index): _save_recording("record_height", float(Swarm.Show.RECORD_HEIGHTS[index])))
+	record_rate.item_selected.connect(func(index): _save_recording("record_fps", float(Swarm.Show.RECORD_RATES[index])))
+	record_message = Label.new()
+	record_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	record_message.custom_minimum_size.x = 580
+	layout.add_child(record_message)
+	recording.status_changed.connect(func(text): record_message.text = text)
+
+
+# Saved immediately: Start uses these without Apply configuration.
+func _save_recording(key: String, value: Variant) -> void:
+	var show: Dictionary = swarm.state.show.duplicate(true)
+	show[key] = value
+	swarm.state.show = show
+	_refresh()
+
+
+func _start_show() -> String:
+	if not record_toggle.button_pressed:
+		return swarm.show_controller.start()
+	var height: int = Swarm.Show.RECORD_HEIGHTS[record_size.selected]
+	var size: Vector2i = app.EXPORT_SIZES.filter(func(item): return item.y == height)[0]
+	return recording.start(size, Swarm.Show.RECORD_RATES[record_rate.selected])
+
+
 func _conductor() -> Node:
 	var clouds = app.get_node("Clouds")
 	var index: int = clouds.find_cloud_index(_selected_cloud(ensemble_conductor))
@@ -270,6 +321,10 @@ func _build_cues(layout: VBoxContainer) -> void:
 	cue_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cue_status.custom_minimum_size.x = 580
 	layout.add_child(cue_status)
+	hold_title_toggle = CheckBox.new()
+	hold_title_toggle.text = "Hold each title until its song ends"
+	hold_title_toggle.tooltip_text = "A later cue or the closing message still replaces it. Word hold time is the shortest it stays."
+	layout.add_child(hold_title_toggle)
 	cue_toggle.toggled.connect(func(_value): _sync_cue_rows())
 	words.text_changed.connect(_sync_cue_rows)
 
@@ -413,6 +468,7 @@ func _sync_cue_rows() -> void:
 	var phrases := _phrases()
 	cue_rows.visible = cue_toggle.button_pressed
 	cue_status.visible = cue_toggle.button_pressed
+	hold_title_toggle.visible = cue_toggle.button_pressed
 	while cue_rows.get_child_count() > phrases.size():
 		var extra := cue_rows.get_child(cue_rows.get_child_count() - 1)
 		cue_rows.remove_child(extra)
@@ -708,7 +764,11 @@ func _load() -> void:
 	_load_duration()
 	finale_text.text = "|".join(Swarm.Lettering.lines(swarm.state.show.get("finale", "")))
 	finale_hold.value = swarm.state.show.get("finale_hold", Swarm.Show.DEFAULTS.finale_hold)
+	hold_title_toggle.set_pressed_no_signal(swarm.state.show.get("hold_title", Swarm.Show.DEFAULTS.hold_title))
 	debounce_toggle.set_pressed_no_signal(swarm.state.show.get("debounce", Swarm.Show.DEFAULTS.debounce))
+	record_toggle.set_pressed_no_signal(swarm.state.show.get("record_show", defaults.record_show))
+	record_size.select(Swarm.Show.RECORD_HEIGHTS.find(int(swarm.state.show.get("record_height", defaults.record_height))))
+	record_rate.select(Swarm.Show.RECORD_RATES.find(int(swarm.state.show.get("record_fps", defaults.record_fps))))
 	quiet_toggle.set_pressed_no_signal(swarm.state.show.get("quiet_end", Swarm.Show.DEFAULTS.quiet_end))
 	quiet_db.value = swarm.state.show.get("quiet_db", Swarm.Show.DEFAULTS.quiet_db)
 	for index in 2:
@@ -764,7 +824,10 @@ func _refresh() -> void:
 	for list in visit_lists.values():
 		list.mouse_filter = Control.MOUSE_FILTER_IGNORE if editing_locked else Control.MOUSE_FILTER_STOP
 	actions.apply.disabled = editing_locked
-	actions.start.disabled = locked or swarm.show_controller.active
+	actions.start.disabled = locked or swarm.show_controller.active or recording.busy()
+	record_toggle.disabled = editing_locked or recording.busy()
+	record_size.disabled = record_toggle.disabled or not record_toggle.button_pressed
+	record_rate.disabled = record_size.disabled
 	profile.disabled = editing_locked
 	start_mode.disabled = editing_locked
 	midi_cloud.disabled = locked
@@ -775,6 +838,7 @@ func _refresh() -> void:
 	finale_hold.editable = not editing_locked
 	quiet_toggle.disabled = editing_locked
 	debounce_toggle.disabled = editing_locked
+	hold_title_toggle.disabled = editing_locked
 	quiet_db.editable = not editing_locked and quiet_toggle.button_pressed
 	box_edit.disabled = editing_locked
 	progress.editable = not editing_locked
@@ -816,6 +880,7 @@ func _action(action: String) -> void:
 		show.finale_hold = finale_hold.value
 		show.quiet_end = quiet_toggle.button_pressed
 		show.debounce = debounce_toggle.button_pressed
+		show.hold_title = hold_title_toggle.button_pressed
 		show.quiet_db = quiet_db.value
 		show.word_cues = []
 		if cue_toggle.button_pressed:
@@ -847,7 +912,7 @@ func _action(action: String) -> void:
 	elif action == "hide":
 		_report(swarm.set_parameter("enabled", false))
 	elif action == "start":
-		_report(swarm.show_controller.start())
+		_report(_start_show())
 	else:
 		_report(swarm.command(action))
 

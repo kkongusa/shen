@@ -9,11 +9,15 @@ const DEFAULTS := {
 	"activation_depart": "wait", "deactivation_depart": "wait",
 	"activation_delay": 0.0, "deactivation_delay": 0.0, "song_gap": 0.0,
 	"hover_height": 8.0, "flash_color": [0.2, 0.8, 1.0], "word_cues": [],
-	"quiet_end": true, "quiet_db": -60.0, "debounce": false,
+	"quiet_end": true, "quiet_db": -60.0, "debounce": false, "hold_title": false,
 	"rain_flash": true, "rain_flash_style": "together", "rain_flash_color": [1.0, 1.0, 1.0],
 	"rain_flash_color2": [0.6, 0.2, 1.0], "rain_flash_seconds": 2.5, "rain_flash_rate": 2.0,
+	"record_show": false, "record_height": 2160.0, "record_fps": 30.0,
 }
+const RECORD_HEIGHTS := [480, 720, 1080, 2160, 4320]
+const RECORD_RATES := [24, 30, 60]
 const RAIN_FLASH_STYLES := {"together": "Flash together", "twinkle": "Twinkle individually", "steady": "Steady color (no flashing)"}
+const HELD_TITLE := 1000000.0  # stands for "until the song ends"
 const TIMES := ["activation_hover", "deactivation_hover", "activation_delay", "deactivation_delay", "song_gap"]
 
 var swarm: Node3D
@@ -96,6 +100,16 @@ static func validate(data: Variant) -> String:
 	if not data.get("quiet_end", DEFAULTS.quiet_end) is bool \
 			or not (quiet_db is int or quiet_db is float) or not is_finite(float(quiet_db)) or quiet_db < -90.0 or quiet_db > -20.0:
 		return "The quiet song ending threshold must be between -90 and -20 dBFS."
+	var record_height: Variant = data.get("record_height", DEFAULTS.record_height)
+	var record_fps: Variant = data.get("record_fps", DEFAULTS.record_fps)
+	if not data.get("record_show", DEFAULTS.record_show) is bool \
+			or not (record_height is int or record_height is float) or float(record_height) != int(record_height) \
+			or int(record_height) not in RECORD_HEIGHTS \
+			or not (record_fps is int or record_fps is float) or float(record_fps) != int(record_fps) \
+			or int(record_fps) not in RECORD_RATES:
+		return "Invalid swarm show recording setting."
+	if not data.get("hold_title", DEFAULTS.hold_title) is bool:
+		return "Invalid swarm title hold setting."
 	if not data.get("debounce", DEFAULTS.debounce) is bool:
 		return "Invalid swarm hail debounce setting."
 	if not data.get("rain_flash", DEFAULTS.rain_flash) is bool \
@@ -166,11 +180,28 @@ func _write_word(word: int) -> void:
 	var times: Vector3 = swarm._word_times(word)
 	var extra := {"word": word, "cloud_time": _cloud_clock()}
 	var shown := int(previous.get("word", -1))
-	if shown >= 0 and at < swarm._word_times(shown).z:
+	if shown >= 0 and at < swarm._word_times(shown, float(previous.get("hold", -1.0))).z:
 		extra.from_time = at
+		if previous.has("hold"):
+			extra.from_hold = previous.hold
+	var duration := times.z
+	# Cued titles stay until their song ends; the closing message keeps its own hold.
+	if word < swarm.state.words.size() and swarm.state.show.get("hold_title", DEFAULTS.hold_title):
+		extra.hold = HELD_TITLE
+		duration = swarm._word_times(word, HELD_TITLE).z
 	var center := _vector(swarm.state.center)
-	_set_motion("cue", center, center, times.z, extra)
+	_set_motion("cue", center, center, duration, extra)
 	_error("Writing %s." % swarm._word_text(word))
+
+
+# Lets a held title go once its song has ended, but never before its usual hold.
+func _release_title() -> void:
+	var motion: Dictionary = swarm.state.show_motion
+	if motion.kind != "cue" or float(motion.get("hold", 0.0)) < HELD_TITLE or int(_cues()[int(motion.word)].song) != song + 1:
+		return
+	var word := int(motion.word)
+	motion.hold = maxf(float(swarm.state.hold), float(swarm.state.elapsed) - swarm._word_times(word).x)
+	motion.duration = swarm._word_times(word, motion.hold).z
 
 
 func _fire_cue() -> void:
@@ -226,12 +257,16 @@ func _cue_ready_for_next_song() -> bool:
 	var word := int(swarm.state.show_motion.word)
 	if word >= 0 and int(cues[word].song) == song + 2:
 		return swarm.state.elapsed >= swarm._word_times(word).x - float(cues[word].time) - conductor.lead_time
-	if next_cue < cues.size() and int(cues[next_cue].song) == song + 2 \
-			and float(cues[next_cue].time) + conductor.lead_time < swarm._word_times(next_cue).x:
-		if _word_shown():
-			_fire_cue()
-		return false
 	return _word_shown()
+
+
+# A title too early in the next song to form during it starts as soon as this song's
+# score has finished, while its notes are still ringing out.
+func _prepare_next_title() -> void:
+	var cues := _cues()
+	if phase == "perform" and next_cue < cues.size() and int(cues[next_cue].song) == song + 2 \
+			and float(cues[next_cue].time) + conductor.lead_time < swarm._word_times(next_cue).x and _word_shown():
+		_fire_cue()
 
 
 func _error(message: String) -> void:
@@ -657,6 +692,8 @@ func _process(delta: float) -> void:
 			song_offset = source.clock - show_clock
 			break
 		_end_quiet_song()
+	if score_finished:
+		_release_title()
 	_update_cues()
 	_update_finale()
 	elapsed = swarm.state.elapsed
@@ -673,6 +710,7 @@ func _process(delta: float) -> void:
 			print("Swarm show: " + message)
 			_fail(message)
 			return
+		_prepare_next_title()
 		for source in song_sources:
 			if app.get_node("Hail").has_ringing(source):
 				quiet_elapsed = -1.0

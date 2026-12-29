@@ -1,6 +1,6 @@
 extends RefCounted
 
-const MAX_FILE_SIZE := 128 * 1024 * 1024
+const MAX_FILE_SIZE := 1024 * 1024 * 1024
 const PerformanceTake = preload("res://performance_take.gd")
 const Weather = preload("res://weather.gd")
 const Hail = preload("res://hail_system.gd")
@@ -18,7 +18,7 @@ func load_take(path: String, scene: Node, require_audio: bool = true) -> String:
 	if file == null:
 		return "Cannot open take: " + error_string(FileAccess.get_open_error())
 	if file.get_length() > MAX_FILE_SIZE:
-		return "Take file is larger than 128 MiB."
+		return "Take file is larger than 1 GiB."
 	var parser := JSON.new()
 	if parser.parse(file.get_as_text()) != OK:
 		return "Invalid take JSON on line %d: %s" % [parser.get_error_line(), parser.get_error_message()]

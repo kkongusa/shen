@@ -187,11 +187,13 @@ func stop() -> void:
 			data["score_camera"] = score_camera
 			data["score_emergence"] = score_emergence
 			error = TakeFile.validate_score_emergence(score_emergence, settings, score_camera)
-		var content := JSON.stringify(data, "\t", true, true) + "\n"
+		# No indentation: it made up about a third of a long take.
+		var content := JSON.stringify(data, "", true, true) + "\n"
+		var content_size := content.to_utf8_buffer().size()
 		if not error.is_empty():
 			error = "Cannot save captured emergence: " + error
-		elif content.to_utf8_buffer().size() > TakeFile.MAX_FILE_SIZE:
-			error = "Take file exceeds the 128 MiB limit."
+		elif content_size > TakeFile.MAX_FILE_SIZE:
+			error = "Take file exceeds the 1 GiB limit."
 		else:
 			var file := FileAccess.open(temporary_json, FileAccess.WRITE)
 			if file == null:
@@ -199,7 +201,7 @@ func stop() -> void:
 			else:
 				file.store_string(content)
 				file.flush()
-				if file.get_error() != OK or file.get_length() != content.to_utf8_buffer().size():
+				if file.get_error() != OK or file.get_length() != content_size:
 					error = "Could not write take file."
 				file.close()
 		if error.is_empty():
@@ -517,14 +519,22 @@ func _remove_effect() -> void:
 
 
 func _abort(message: String) -> void:
+	var errors := discard()
+	status_changed.emit("Take failed: " + message + errors)
+
+
+# Ends the capture without saving anything.
+func discard() -> String:
 	_remove_effect()
 	active = false
+	paused = false
+	paused_usec = 0
 	_disconnect_flight()
 	_disconnect_ripples()
 	_disconnect_score_camera()
 	audio.close()
 	audio = null
-	status_changed.emit("Take failed: " + message + _cleanup())
+	return _cleanup()
 
 
 func _cleanup() -> String:

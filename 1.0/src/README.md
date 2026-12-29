@@ -1873,6 +1873,23 @@ Controls:
   second (0.25-10; more than 3 can trouble light-sensitive viewers). This only
   affects shows with a conductor playlist, and overrides the instrument-visit
   color if the two overlap.
+- **Record and render on Start** (off by default; 3840 × 2160 at 30 fps unless
+  changed): **Start** captures the show as a take, stops it a few seconds after
+  the show completes, and renders it to MP4. Both files go in `1.0/render`,
+  named `swarm-YYYYMMDD-HHMMSS.json` and `.mp4` (with `-2`, `-3`... if taken);
+  the take's audio WAV sits beside them. The checkbox and its choices apply
+  without **Apply configuration**. A show that stops early keeps its take but is
+  not rendered. Rendering is much slower than the show, especially at 4K; keep
+  the app open until it says the MP4 is saved (closing it cancels the render).
+  **Cancel export** in the main panel stops it, and **Render take...** can render
+  the saved take again. Takes and MP4s are never deleted automatically.
+- **Hold each title until its song ends** (off by default; shown with musical
+  word cues): a title stays written while its song plays and disperses once the
+  song finishes or fades out as quiet. **Word hold time** is then the shortest it
+  stays. A later cue or the closing message still replaces it.
+- A title cued at the start of the next song begins forming as soon as the
+  current song's score finishes, while its notes are still ringing; the next
+  song still waits for them to stop.
 - **Debounce hail (one hit per stone)** (off by default): during a show, each
   stone stops colliding right after its first hit, so it cannot bounce back onto
   a key. A stone only ever sounds one note with or without this; it changes the
@@ -2548,7 +2565,7 @@ actual mixed sound, so default take replay does not require the original music
 or cloud MIDI files. Live instruments can be edited/deleted after capture without
 changing the saved performance. Reusing the same JSON filename creates a new WAV;
 older WAVs are not removed.
-The JSON is limited to 128 MiB and the float WAV to just under 4 GiB.
+The JSON is limited to 1 GiB and the float WAV to just under 4 GiB.
 New captures use take format **4**; formats 1-3 remain readable. Hail
 trajectories and performance state are sampled on physics ticks, independently
 of camera/render sampling. Every actual first contact also records its timestamp,

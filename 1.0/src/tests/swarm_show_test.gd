@@ -57,6 +57,101 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 	check(swarm.show_controller.last_status.contains("Show complete"), "the closing message show finishes: " + swarm.show_controller.last_status)
 
 
+func _check_recording(scene: Node, swarm: Node, folder: String, instruments: Array) -> void:
+	var panel = scene.swarm_controls
+	var recording = panel.recording
+	recording.folder = folder
+	check(recording.output_folder() == folder and not panel.record_toggle.button_pressed
+		and panel.record_size.get_item_text(panel.record_size.selected) == "3840 × 2160"
+		and panel.record_rate.get_item_text(panel.record_rate.selected) == "30 fps", "show recording is off and set to 4K 30 fps by default")
+	panel.record_toggle.button_pressed = true
+	check(swarm.state.show.record_show, "the recording choice applies without Apply configuration")
+	var movies := []
+	for completes in ([false, true] if "--export" in OS.get_cmdline_user_args() else [false]):
+		for instrument in instruments:
+			if not instrument.emergence.is_at_submerged_target():
+				check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument for the recorded show")
+		panel.actions.start.pressed.emit()
+		check(recording.stage == "show" and scene.take_capture.active and swarm.show_controller.active,
+			"Start records the show: " + panel.message.text)
+		var take_path: String = recording.take_path
+		var shape := RegEx.create_from_string("^swarm-\\d{8}-\\d{6}(-\\d+)?\\.json$")
+		check(shape.search(take_path.get_file()) != null and recording.movie_path == take_path.get_basename() + ".mp4"
+			and recording.movie_path not in movies, "take and movie share a new date-and-time name: " + take_path.get_file())
+		movies.append(recording.movie_path)
+		for frame in 60:
+			await process_frame
+		# Stand in for the end of a whole show, which the other checks cover.
+		swarm.show_controller.stop("Show complete; test." if completes else "Test stop.")
+		recording.movie_size = Vector2i(320, 180)
+		recording.movie_fps = 1
+		var deadline := Time.get_ticks_msec() + 180000
+		while recording.busy() and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(not recording.busy() and FileAccess.file_exists(take_path), "the show take is saved: " + panel.record_message.text)
+		if completes:
+			check(panel.record_message.text.begins_with("Saved ") and FileAccess.file_exists(recording.movie_path),
+				"a completed show is rendered: " + panel.record_message.text)
+		else:
+			check(panel.record_message.text.contains("stopped early") and not FileAccess.file_exists(recording.movie_path),
+				"a stopped show keeps its take without rendering: " + panel.record_message.text)
+	panel.record_toggle.button_pressed = false
+	for instrument in instruments:
+		if not instrument.emergence.is_at_submerged_target():
+			check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument after recording")
+
+
+func _check_held_title(scene: Node, swarm: Node, base: Dictionary, midi_path: String, prefix: String, instruments: Array) -> void:
+	for instrument in instruments:
+		if not instrument.emergence.is_at_submerged_target():
+			check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument for the held title show")
+	# Notes at 0 s and 10 s, far longer than the usual word hold and the instrument visits.
+	var long_path := prefix + "-long.mid"
+	var file := FileAccess.open(long_path, FileAccess.WRITE)
+	file.store_buffer(PackedByteArray([
+		77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224,
+		77, 84, 114, 107, 0, 0, 0, 30,
+		0, 255, 81, 3, 7, 161, 32, 0, 144, 60, 110, 129, 112, 128, 60, 0,
+		203, 0, 144, 60, 110, 129, 112, 128, 60, 0, 0, 255, 47, 0,
+	]))
+	file.close()
+	var config := base.duplicate(true)
+	config.playlist = [long_path, long_path]
+	config.deactivation_depart = "wait"
+	config.word_cues = [{"song": 2, "time": 0.0}]
+	config.finale = ""
+	config.hold_title = true
+	var panel = scene.get_node("Controls/Panel/Layout/SettingsButtons/Swarm")
+	check(swarm.configure({"show": config, "words": ["HI"], "count": 500, "formation": 2.0, "hold": 0.5}).is_empty(), "configure a held title")
+	panel._load()
+	panel.actions.apply.pressed.emit()
+	check(swarm.state.show.hold_title, "apply keeps the title hold option")
+	check(swarm.show_controller.start().is_empty(), "start the held title show: " + swarm.show_controller.last_status)
+	var longest := 0.0
+	var early := false
+	var dispersed := false
+	var early_start := false
+	var deadline := Time.get_ticks_msec() + 90000
+	while swarm.show_controller.active and Time.get_ticks_msec() < deadline:
+		await process_frame
+		var motion: Dictionary = swarm.state.show_motion
+		if motion.kind != "cue" or int(motion.word) != 0:
+			continue
+		if swarm.show_controller.song == 0:
+			for source in swarm.show_controller.song_sources:
+				early_start = early_start or scene.get_node("Hail").has_ringing(source)
+		var kind: String = swarm.phase_at(swarm.state.elapsed).kind
+		if kind == "hold":
+			longest = maxf(longest, swarm.state.elapsed - swarm._word_times(0).x)
+		elif kind == "disperse":
+			dispersed = true
+			early = early or not swarm.show_controller.score_finished
+	check(early_start, "the next title starts forming while the previous song still rings")
+	check(longest > 2.0 and dispersed and not early, "the title stays until its song ends (%.1f s)" % longest)
+	check(swarm.show_controller.last_status.contains("Show complete"), "the held title show finishes: " + swarm.show_controller.last_status)
+	DirAccess.remove_absolute(long_path)
+
+
 func _check_rain_flash(swarm: Node) -> void:
 	var original: Dictionary = swarm.state.duplicate(true)
 	var look := func(age: float) -> Array:
@@ -532,8 +627,25 @@ func _run() -> void:
 	await _check_cues(scene, swarm, config, midi_path, [first, second, kit])
 	for cued in [false, true]:
 		await _check_finale(scene, swarm, config, midi_path, [first, second, kit], cued)
+	await _check_held_title(scene, swarm, config, midi_path, prefix, [first, second, kit])
+	var one_song: Dictionary = swarm.state.show.duplicate(true)
+	one_song.playlist = [midi_path]
+	one_song.word_cues = []
+	check(swarm.configure({"show": one_song}).is_empty(), "configure a show to record")
+	var render_folder := prefix + "-render"
+	await _check_recording(scene, swarm, render_folder, [first, second, kit])
 	DirAccess.remove_absolute(midi_path)
 	check(swarm.show_controller.start().contains("Playlist"), "missing playlist files fail preflight")
+	var recorded_files := DirAccess.get_files_at(render_folder)
+	scene.swarm_controls.record_toggle.button_pressed = true
+	scene.swarm_controls.actions.start.pressed.emit()
+	check(not scene.take_capture.active and not scene.swarm_controls.recording.busy()
+		and scene.swarm_controls.message.text.contains("Playlist") and DirAccess.get_files_at(render_folder) == recorded_files,
+		"a refused show leaves no recording behind")
+	scene.swarm_controls.record_toggle.button_pressed = false
+	for recorded in recorded_files:
+		DirAccess.remove_absolute(render_folder.path_join(recorded))
+	DirAccess.remove_absolute(render_folder)
 	await _check_quiet_end(scene, swarm, config, prefix, [first, second, kit])
 	var take = preload("res://take_file.gd").new()
 	check(take.load_take(prefix + "-take.json", scene).is_empty(), "the complete show take loads")
