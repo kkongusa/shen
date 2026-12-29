@@ -57,6 +57,32 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 	check(swarm.show_controller.last_status.contains("Show complete"), "the closing message show finishes: " + swarm.show_controller.last_status)
 
 
+func _check_rain_flash(swarm: Node) -> void:
+	var original: Dictionary = swarm.state.duplicate(true)
+	var look := func(age: float) -> Array:
+		swarm.state.flash_age = age
+		swarm.render_frame()
+		var material: ShaderMaterial = swarm.material
+		return [material.get_shader_parameter("unison"), material.get_shader_parameter("color"),
+			material.get_shader_parameter("blink_rate"), material.get_shader_parameter("blink")]
+	var usual := Color(swarm.state.color[0], swarm.state.color[1], swarm.state.color[2])
+	check(look.call(0.2)[0] > 0.9 and look.call(0.2)[1] == Color(1, 1, 1), "the swarm flashes together in the first summoning color")
+	check(look.call(0.7)[1] == Color(0.6, 0.2, 1.0), "the next flash takes the second color")
+	check(look.call(2.6)[0] < 0.0 and look.call(2.6)[1] == usual, "the swarm returns to its colors after the flash duration")
+	swarm.state.show.rain_flash_style = "twinkle"
+	swarm.state.show.rain_flash_rate = 3.0
+	var twinkle: Array = look.call(0.2)
+	check(twinkle[0] < 0.0 and twinkle[2] == 3.0 and twinkle[3], "members can twinkle individually at the chosen rate")
+	swarm.state.show.rain_flash_style = "steady"
+	check(look.call(0.2)[0] < 0.0 and not look.call(0.2)[3], "a steady summoning color does not blink")
+	swarm.state.show.rain_flash = false
+	check(look.call(0.2)[1] == usual, "the summoning color can be turned off")
+	var invalid: Dictionary = original.show.duplicate(true)
+	invalid.rain_flash_style = "strobe"
+	check(not swarm.Show.validate(invalid).is_empty(), "reject an unknown flash style")
+	check(swarm.apply_settings(original).is_empty() and swarm.state.flash_age < 0.0, "restore the swarm after flash checks")
+
+
 func _check_quiet_end(scene: Node, swarm: Node, base: Dictionary, prefix: String, instruments: Array) -> void:
 	# One short note followed by ten seconds of silence before the end of the file.
 	var path := prefix + "-tail.mid"
@@ -100,7 +126,9 @@ func _check_quiet_end(scene: Node, swarm: Node, base: Dictionary, prefix: String
 			if started < 0.0 and conductor.active:
 				started = show.show_clock
 				sources = conductor.members.duplicate()
+				check(swarm.state.flash_age >= 0.0, "cueing a song starts the rain summoning flash")
 		conductor.playback_ended.disconnect(ended)
+		check(swarm.state.flash_age > 1.0, "the summoning flash advances with the show")
 		var length: float = ends[0][1] - started if not ends.is_empty() else -1.0
 		check(not ends.is_empty() and ends[0][0], "the quiet ending song completes: " + show.last_status)
 		if quiet_end:
@@ -240,6 +268,7 @@ func _run() -> void:
 		legacy_flat = legacy_flat and is_equal_approx(point.y, 10.0)
 	check(legacy_flat, "legacy recorded hovers preserve their original positions")
 	check(swarm.apply_settings(legacy_state).is_empty(), "restore live swarm settings")
+	_check_rain_flash(swarm)
 	var panel = scene.swarm_controls
 	panel.pressed.emit()
 	check(panel.playlist.text.contains(midi_path) and panel.visit_lists.activate_order.item_count == 2, "show UI restores playlist and instrument order")

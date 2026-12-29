@@ -10,7 +10,10 @@ const DEFAULTS := {
 	"activation_delay": 0.0, "deactivation_delay": 0.0, "song_gap": 0.0,
 	"hover_height": 8.0, "flash_color": [0.2, 0.8, 1.0], "word_cues": [],
 	"quiet_end": true, "quiet_db": -60.0,
+	"rain_flash": true, "rain_flash_style": "together", "rain_flash_color": [1.0, 1.0, 1.0],
+	"rain_flash_color2": [0.6, 0.2, 1.0], "rain_flash_seconds": 2.5, "rain_flash_rate": 2.0,
 }
+const RAIN_FLASH_STYLES := {"together": "Flash together", "twinkle": "Twinkle individually", "steady": "Steady color (no flashing)"}
 const TIMES := ["activation_hover", "deactivation_hover", "activation_delay", "deactivation_delay", "song_gap"]
 
 var swarm: Node3D
@@ -93,6 +96,20 @@ static func validate(data: Variant) -> String:
 	if not data.get("quiet_end", DEFAULTS.quiet_end) is bool \
 			or not (quiet_db is int or quiet_db is float) or not is_finite(float(quiet_db)) or quiet_db < -90.0 or quiet_db > -20.0:
 		return "The quiet song ending threshold must be between -90 and -20 dBFS."
+	if not data.get("rain_flash", DEFAULTS.rain_flash) is bool \
+			or data.get("rain_flash_style", DEFAULTS.rain_flash_style) not in RAIN_FLASH_STYLES:
+		return "Invalid swarm rain summoning flash."
+	for key in ["rain_flash_color", "rain_flash_color2"]:
+		var tint: Variant = data.get(key, DEFAULTS[key])
+		if not tint is Array or tint.size() != 3:
+			return "Invalid swarm rain summoning color."
+		for value in tint:
+			if not (value is int or value is float) or not is_finite(float(value)) or value < 0.0 or value > 1.0:
+				return "Invalid swarm rain summoning color."
+	for limits in [["rain_flash_seconds", 0.25, 30.0], ["rain_flash_rate", 0.25, 10.0]]:
+		var value: Variant = data.get(limits[0], DEFAULTS[limits[0]])
+		if not (value is int or value is float) or not is_finite(float(value)) or value < limits[1] or value > limits[2]:
+			return "Invalid swarm " + limits[0] + "."
 	var cues: Variant = data.get("word_cues", [])
 	if not cues is Array or cues.size() > 8:
 		return "Invalid swarm word cues."
@@ -318,6 +335,7 @@ func start() -> String:
 func stop(message: String = "") -> void:
 	active = false
 	generation += 1
+	swarm.state.flash_age = -1.0
 	_resume_movements()
 	pending_movements.clear()
 	if is_instance_valid(conductor) and conductor.active:
@@ -375,6 +393,7 @@ func _start_song(number: int) -> String:
 	for warning in conductor.playback_warnings:
 		warnings.append("Playlist item %d: %s" % [number + 1, warning])
 	song_sources.assign(conductor.members)
+	swarm.state.flash_age = 0.0
 	song_offset = -conductor.lead_time - show_clock
 	score_finished = false
 	score_error = ""

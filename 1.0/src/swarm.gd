@@ -22,6 +22,8 @@ const DEFAULTS := {
 	"midi_cloud_id": "", "midi_trigger_distance": 20.0,
 	"ensemble_conductor_id": "", "ensemble_action": "raise_then_play",
 	"show": Show.DEFAULTS, "show_motion": {},
+	# Seconds since the swarm last summoned the rain; negative when it has not.
+	"flash_age": -1.0,
 }
 const ENSEMBLE_ACTIONS := {"raise_then_play": "Raise then play", "raise": "Raise", "lower": "Lower"}
 const RANGES := {
@@ -33,7 +35,7 @@ const RANGES := {
 	"return": [0.25, 120.0], "loops": [0.0, 100.0], "elapsed": [0.0, 1000000000.0],
 	"midi_trigger_distance": [1.0, 1000.0],
 }
-const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor", "show_motion"]
+const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor", "show_motion", "flash_age"]
 const APPEARANCE := ["profile", "color", "color2", "brightness", "size", "blink_rate", "blink_version"]
 const ARRIVAL_SETTINGS := ["midi_cloud_id", "midi_trigger_distance", "ensemble_conductor_id", "ensemble_action"]
 const FLIGHT_SPREAD := 0.22
@@ -90,6 +92,8 @@ static func validate(data: Variant) -> String:
 	var show_error := Show.validate(data.get("show", Show.DEFAULTS))
 	if not show_error.is_empty():
 		return show_error
+	if not _number(data.get("flash_age", -1.0), -1.0, 1000000000.0):
+		return "Invalid swarm rain summoning time."
 	var motion: Variant = data.get("show_motion", {})
 	if not motion is Dictionary:
 		return "Invalid swarm show motion."
@@ -253,6 +257,7 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 	state = data.duplicate(true)
 	state.show = data.get("show", Show.DEFAULTS).duplicate(true)
 	state.show_motion = data.get("show_motion", {}).duplicate(true) if replay else {}
+	state.flash_age = float(data.get("flash_age", -1.0)) if replay else -1.0
 	# Older takes keep their original motion and glow; ordinary old settings upgrade.
 	state.motion_version = int(data.get("motion_version", 1 if replay else 2))
 	state.blink_version = int(data.get("blink_version", 1 if replay else 2))
@@ -731,6 +736,8 @@ func _advance() -> void:
 func _advance_time(delta: float) -> void:
 	if state.enabled and state.running and not paused and not replaying:
 		state.elapsed = minf(1000000000.0, float(state.elapsed) + delta)
+		if float(state.get("flash_age", -1.0)) >= 0.0:
+			state.flash_age = minf(1000000000.0, float(state.flash_age) + delta)
 		if state.get("show_motion", {}).is_empty() and phase_at(state.elapsed).kind == "complete":
 			proximity_pending_completion = proximity_armed
 			state.running = false
@@ -857,10 +864,35 @@ func render_frame() -> void:
 	var hovering: bool = state.get("show_motion", {}).get("kind", "") == "hover"
 	var primary: Array = state.show.flash_color if hovering else state.color
 	var secondary: Array = state.show.flash_color if hovering else state.color2
+	var clock: float = state.elapsed
+	var blink: bool = hovering or Profiles.PROFILES[state.profile].blink
+	var rate: float = 2.0 if hovering else state.blink_rate
+	var legacy: bool = not hovering and state.blink_version == 1
+	var unison := -1.0
+	var age := float(state.get("flash_age", -1.0))
+	var config: Dictionary = state.show
+	if age >= 0.0 and config.get("rain_flash", Show.DEFAULTS.rain_flash) \
+			and age < float(config.get("rain_flash_seconds", Show.DEFAULTS.rain_flash_seconds)):
+		var style: String = config.get("rain_flash_style", Show.DEFAULTS.rain_flash_style)
+		primary = config.get("rain_flash_color", Show.DEFAULTS.rain_flash_color)
+		secondary = config.get("rain_flash_color2", Show.DEFAULTS.rain_flash_color2)
+		rate = config.get("rain_flash_rate", Show.DEFAULTS.rain_flash_rate)
+		clock = age
+		blink = style == "twinkle"
+		legacy = false
+		if style == "together":
+			# Each pulse of the whole swarm takes the next of the two colors.
+			var beat := age * rate
+			if int(beat) % 2 == 1:
+				primary = secondary
+			secondary = primary
+			var part := fmod(beat, 1.0)
+			unison = 0.08 + 0.92 * smoothstep(0.0, 0.08, part) * (1.0 - smoothstep(0.45, 0.85, part))
 	material.set_shader_parameter("color", Color(primary[0], primary[1], primary[2]))
 	material.set_shader_parameter("color2", Color(secondary[0], secondary[1], secondary[2]))
 	material.set_shader_parameter("brightness", state.brightness)
-	material.set_shader_parameter("clock", state.elapsed)
-	material.set_shader_parameter("blink", hovering or Profiles.PROFILES[state.profile].blink)
-	material.set_shader_parameter("blink_rate", 2.0 if hovering else state.blink_rate)
-	material.set_shader_parameter("legacy_blink", not hovering and state.blink_version == 1)
+	material.set_shader_parameter("clock", clock)
+	material.set_shader_parameter("blink", blink)
+	material.set_shader_parameter("blink_rate", rate)
+	material.set_shader_parameter("legacy_blink", legacy)
+	material.set_shader_parameter("unison", unison)

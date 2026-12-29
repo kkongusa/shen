@@ -1856,6 +1856,14 @@ Controls:
   Its aspect ratio is preserved inside the selected maximum dimensions.
   **Face camera now** sets the staged orientation once; the words do not follow
   later camera movement. Viewed side-on, they naturally become less readable.
+- **Change color when summoning rain** (on by default): each time the swarm cues
+  a playlist song, it changes color while the canopy starts to rain. Choose
+  **Flash together** (the whole swarm pulses, alternating the two colors),
+  **Twinkle individually** (members flash separately in a mix of the colors) or
+  **Steady color (no flashing)**, plus the duration (0.25-30 s) and flashes per
+  second (0.25-10; more than 3 can trouble light-sensitive viewers). This only
+  affects shows with a conductor playlist, and overrides the instrument-visit
+  color if the two overlap.
 - **End each song when quieter than** (on, -60 dBFS by default): once every
   note of a song has struck and what is still ringing stays below this level for
   the gear settings' quiet hold, it fades out over 50 ms and the show moves on,

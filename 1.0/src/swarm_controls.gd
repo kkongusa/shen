@@ -48,6 +48,11 @@ var finale_text: TextEdit
 var finale_hold: SpinBox
 var quiet_toggle: CheckBox
 var quiet_db: SpinBox
+var rain_toggle: CheckBox
+var rain_style: OptionButton
+var rain_colors: Array[ColorPickerButton] = []
+var rain_seconds: SpinBox
+var rain_rate: SpinBox
 var lint_label: Label
 var box_toggle: CheckBox
 var box_preview: OptionButton
@@ -522,6 +527,40 @@ func _show_configuration(layout: VBoxContainer) -> void:
 	flash_color.edit_alpha = false
 	flash_color.custom_minimum_size = Vector2(150, 28)
 	_row(layout, "Instrument-visit flash color").add_child(flash_color)
+	var rain_row := HBoxContainer.new()
+	rain_toggle = CheckBox.new()
+	rain_row.add_child(rain_toggle)
+	rain_style = OptionButton.new()
+	for style in Swarm.Show.RAIN_FLASH_STYLES:
+		rain_style.add_item(Swarm.Show.RAIN_FLASH_STYLES[style])
+		rain_style.set_item_metadata(rain_style.item_count - 1, style)
+	rain_row.add_child(rain_style)
+	_row(layout, "Change color when summoning rain").add_child(rain_row)
+	var rain_tints := HBoxContainer.new()
+	for index in 2:
+		var picker := ColorPickerButton.new()
+		picker.edit_alpha = false
+		picker.custom_minimum_size = Vector2(72, 28)
+		rain_tints.add_child(picker)
+		rain_colors.append(picker)
+	_row(layout, "Rain summon colors").add_child(rain_tints)
+	rain_seconds = SpinBox.new()
+	rain_seconds.min_value = 0.25
+	rain_seconds.max_value = 30.0
+	rain_seconds.step = 0.25
+	rain_seconds.suffix = "s"
+	rain_seconds.custom_minimum_size.x = 150
+	_row(layout, "Rain summon duration").add_child(rain_seconds)
+	rain_rate = SpinBox.new()
+	rain_rate.min_value = 0.25
+	rain_rate.max_value = 10.0
+	rain_rate.step = 0.25
+	rain_rate.suffix = "/s"
+	rain_rate.custom_minimum_size.x = 150
+	rain_rate.tooltip_text = "Flashes per second. More than 3 can trouble light-sensitive viewers."
+	_row(layout, "Rain summon flash rate").add_child(rain_rate)
+	rain_toggle.toggled.connect(func(_value): _refresh())
+	rain_style.item_selected.connect(func(_index): _refresh())
 
 
 func _playlist_paths() -> Array:
@@ -644,6 +683,15 @@ func _load() -> void:
 		departure[key].select(0 if swarm.state.show[key] == "wait" else 1)
 	var flash: Array = swarm.state.show.flash_color
 	flash_color.color = Color(flash[0], flash[1], flash[2])
+	var defaults: Dictionary = Swarm.Show.DEFAULTS
+	rain_toggle.set_pressed_no_signal(swarm.state.show.get("rain_flash", defaults.rain_flash))
+	rain_style.select(Swarm.Show.RAIN_FLASH_STYLES.keys().find(swarm.state.show.get("rain_flash_style", defaults.rain_flash_style)))
+	for index in 2:
+		var key: String = ["rain_flash_color", "rain_flash_color2"][index]
+		var tint: Array = swarm.state.show.get(key, defaults[key])
+		rain_colors[index].color = Color(tint[0], tint[1], tint[2])
+	rain_seconds.value = swarm.state.show.get("rain_flash_seconds", defaults.rain_flash_seconds)
+	rain_rate.value = swarm.state.show.get("rain_flash_rate", defaults.rain_flash_rate)
 	_load_visit_lists(swarm.state.show)
 	words.text = "\n".join(swarm.state.words)
 	var cues: Array = swarm.state.show.get("word_cues", [])
@@ -691,6 +739,13 @@ func _refresh() -> void:
 	for choice in departure.values():
 		choice.disabled = editing_locked
 	flash_color.disabled = editing_locked
+	rain_toggle.disabled = editing_locked
+	var rain_locked: bool = editing_locked or not rain_toggle.button_pressed
+	rain_style.disabled = rain_locked
+	for picker in rain_colors:
+		picker.disabled = rain_locked
+	rain_seconds.editable = not rain_locked
+	rain_rate.editable = not rain_locked and rain_style.get_selected_metadata() != "steady"
 	playlist.editable = not editing_locked
 	cue_toggle.disabled = editing_locked
 	for row in cue_rows.get_children():
@@ -770,6 +825,13 @@ func _action(action: String) -> void:
 			show[key] = "wait" if departure[key].selected == 0 else "delay"
 		var flash := flash_color.color
 		show.flash_color = [flash.r, flash.g, flash.b]
+		show.rain_flash = rain_toggle.button_pressed
+		show.rain_flash_style = rain_style.get_selected_metadata()
+		for index in 2:
+			var tint: Color = rain_colors[index].color
+			show["rain_flash_color" if index == 0 else "rain_flash_color2"] = [tint.r, tint.g, tint.b]
+		show.rain_flash_seconds = rain_seconds.value
+		show.rain_flash_rate = rain_rate.value
 		data.show = show
 		for index in 2:
 			var tint := colors[index].color

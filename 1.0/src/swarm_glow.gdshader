@@ -8,6 +8,8 @@ uniform float clock = 0.0;
 uniform bool blink = true;
 uniform float blink_rate = 0.35;
 uniform bool legacy_blink = false;
+// Brightness shared by every member; negative leaves each to its own pulse.
+uniform float unison = -1.0;
 varying vec4 randoms;
 varying float pulse;
 
@@ -38,6 +40,9 @@ void vertex() {
 		} else if (blink_rate > 0.0) {
 			pulse = firefly_flash(randoms.r);
 		}
+	}
+	if (unison >= 0.0) {
+		pulse = unison;
 	}
 	float size = length(MODEL_MATRIX[0].xyz);
 	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
