@@ -2,6 +2,7 @@ extends Button
 
 const Swarm = preload("res://swarm.gd")
 const MenuWindow = preload("res://menu_window.gd")
+const Stage = preload("res://ensemble_stage.gd")
 const LABELS := {
 	"count": "Members", "size": "Member scale", "brightness": "Glow brightness",
 	"blink_rate": "Firefly flash rate (/s; 0 = steady)",
@@ -38,6 +39,18 @@ var visit_fields: Dictionary = {}
 var departure: Dictionary = {}
 var flash_color: ColorPickerButton
 var show_actions: Array[Button] = []
+var cue_toggle: CheckBox
+var cue_rows: VBoxContainer
+var cue_values: Array = []
+var cue_status: Label
+var rise_button: Button
+var finale_text: TextEdit
+var finale_hold: SpinBox
+var lint_label: Label
+var lower_button: Button
+var duration_field: SpinBox
+var duration_button: Button
+var duration_mixed: Label
 
 
 func _ready() -> void:
@@ -108,11 +121,15 @@ func _ready() -> void:
 		if index > 0:
 			midi_cloud.select(0)
 		_sync_visit_lists()
+		_load_duration()
 	)
+	_build_ensemble_motion(layout)
 	_show_configuration(layout)
 	words = TextEdit.new()
 	words.custom_minimum_size = Vector2(550, 95)
 	layout.add_child(words)
+	_build_cues(layout)
+	_build_finale(layout)
 	row = HFlowContainer.new()
 	layout.add_child(row)
 	for pair in [["ahead", "Put show ahead"], ["face", "Face camera now"], ["home", "Home at camera"]]:
@@ -145,6 +162,8 @@ func _ready() -> void:
 			number.tooltip_text = "Average flash rate with randomized individual timing and soft fades. Default 0.35 is about one flash every 3 seconds. Drones stay steady."
 		_row(layout, LABELS[key]).add_child(number)
 		fields[key] = number
+	for key in ["count", "width", "height"]:
+		fields[key].value_changed.connect(func(_value): _lint())
 	for title in ["Primary glow color", "Secondary glow color"]:
 		var picker := ColorPickerButton.new()
 		picker.edit_alpha = false
@@ -162,6 +181,197 @@ func _ready() -> void:
 			_cloud_choices(ensemble_conductor, _selected_cloud(ensemble_conductor), true)
 	)
 	app.swarm_midi_cue_status.connect(func(text): message.text = text)
+
+
+func _conductor() -> Node:
+	var clouds = app.get_node("Clouds")
+	var index: int = clouds.find_cloud_index(_selected_cloud(ensemble_conductor))
+	return clouds.conductors[index] if index >= 0 else null
+
+
+func _build_ensemble_motion(layout: VBoxContainer) -> void:
+	var row := HFlowContainer.new()
+	layout.add_child(row)
+	rise_button = Button.new()
+	rise_button.text = "Rise ensemble"
+	row.add_child(rise_button)
+	rise_button.pressed.connect(func(): _move_ensemble(true))
+	lower_button = Button.new()
+	lower_button.text = "Lower ensemble"
+	row.add_child(lower_button)
+	lower_button.pressed.connect(func(): _move_ensemble(false))
+	var line := _row(layout, "Ensemble rise / lower (s)")
+	duration_mixed = Label.new()
+	line.add_child(duration_mixed)
+	duration_field = SpinBox.new()
+	var limits: Array = app.get_node("Instruments").Emergence.RANGES.duration
+	duration_field.min_value = limits[0]
+	duration_field.max_value = limits[1]
+	duration_field.step = 0.1
+	duration_field.custom_minimum_size.x = 150
+	line.add_child(duration_field)
+	duration_button = Button.new()
+	duration_button.text = "Apply to all"
+	line.add_child(duration_button)
+	duration_button.pressed.connect(func():
+		duration_field.apply()
+		var error := Stage.set_duration(app, _conductor(), duration_field.value)
+		_report(error)
+		if error.is_empty():
+			_load_duration()
+	)
+
+
+func _move_ensemble(rising: bool) -> void:
+	var current := _conductor()
+	var error := ""
+	if current != null and current.ensemble_cue_pending:
+		error = "An ensemble cue is already in progress."
+	else:
+		error = Stage.move_ensemble(app, current, rising)
+	_report(error)
+	if error.is_empty():
+		message.text = current.status
+
+
+func _load_duration() -> void:
+	duration_mixed.text = ""
+	var selected := Stage.members(app, _conductor(), true)
+	if selected.has("error") or selected.items.is_empty():
+		return
+	var seconds: float = selected.items[0].instrument.emergence.duration
+	duration_field.set_value_no_signal(seconds)
+	for item in selected.items:
+		if not is_equal_approx(item.instrument.emergence.duration, seconds):
+			duration_mixed.text = "Mixed"
+
+
+func _build_cues(layout: VBoxContainer) -> void:
+	cue_toggle = CheckBox.new()
+	cue_toggle.text = "Show words on musical cues"
+	cue_toggle.tooltip_text = "Each phrase appears once, fully formed, at its cue. Repeats and the wandering interval are not used."
+	layout.add_child(cue_toggle)
+	cue_rows = VBoxContainer.new()
+	layout.add_child(cue_rows)
+	cue_status = Label.new()
+	cue_status.text = "Cue = playlist song (2 or later) + seconds into it. 0 s is the start of the song."
+	cue_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cue_status.custom_minimum_size.x = 580
+	layout.add_child(cue_status)
+	cue_toggle.toggled.connect(func(_value): _sync_cue_rows())
+	words.text_changed.connect(_sync_cue_rows)
+
+
+func _build_finale(layout: VBoxContainer) -> void:
+	var note := Label.new()
+	note.text = "Closing message after the last song (optional). It is split into lines automatically, or press Enter to choose the lines."
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size.x = 580
+	layout.add_child(note)
+	finale_text = TextEdit.new()
+	finale_text.placeholder_text = "Happy New Year!"
+	finale_text.custom_minimum_size = Vector2(550, 76)
+	layout.add_child(finale_text)
+	finale_hold = SpinBox.new()
+	finale_hold.min_value = 0.25
+	finale_hold.max_value = 120.0
+	finale_hold.step = 0.25
+	finale_hold.custom_minimum_size.x = 150
+	_row(layout, "Closing message hold (s)").add_child(finale_hold)
+	lint_label = Label.new()
+	lint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lint_label.custom_minimum_size.x = 580
+	layout.add_child(lint_label)
+	finale_text.text_changed.connect(_lint)
+	words.text_changed.connect(_lint)
+
+
+func _closing() -> String:
+	var result := PackedStringArray()
+	for line in finale_text.text.split("\n"):
+		if not line.strip_edges().is_empty():
+			result.append(line.strip_edges().to_upper())
+	return "\n".join(result)
+
+
+func _lint() -> void:
+	if lint_label == null or not fields.has("height"):
+		return
+	var members := int(fields.count.value)
+	var warnings := PackedStringArray()
+	var phrases := _phrases()
+	if phrases.size() > 8:
+		warnings.append("Phrases: at most 8 are allowed.")
+	for phrase in phrases:
+		if phrase.length() > 32:
+			warnings.append("Phrase '%s': over the 32 character limit." % phrase)
+		else:
+			for problem in Swarm.Lettering.lint(PackedStringArray([phrase]), members):
+				warnings.append("Phrase: " + problem)
+	var layout_note := ""
+	var closing := _closing()
+	if closing.length() > 64 or closing.split("\n").size() > 4:
+		warnings.append("Closing message: over the limit of 64 characters on 4 lines.")
+	elif not closing.is_empty():
+		if not Swarm.Lettering.unsupported(closing).is_empty():
+			warnings.append("Closing message: cannot draw: " + Swarm.Lettering.unsupported(closing))
+		else:
+			var lines := Swarm.Lettering.wrap(closing, fields.width.value, fields.height.value)
+			for problem in Swarm.Lettering.lint(lines, members):
+				warnings.append("Closing message: " + problem)
+			layout_note = "Closing layout: %s (letters %.1f m tall)." % [
+				" / ".join(lines), 7.0 * Swarm.Lettering.cell_size(lines, fields.width.value, fields.height.value)]
+	var text := PackedStringArray()
+	for warning in warnings:
+		text.append("Warning - " + warning)
+	if not layout_note.is_empty():
+		text.append(layout_note)
+	lint_label.text = "\n".join(text)
+	lint_label.visible = not text.is_empty()
+	lint_label.modulate = Color(1.0, 0.8, 0.35) if not warnings.is_empty() else Color.WHITE
+
+
+func _phrases() -> Array:
+	var result := []
+	for phrase in words.text.split("\n"):
+		if not phrase.strip_edges().is_empty():
+			result.append(phrase.strip_edges().to_upper())
+	return result
+
+
+func _sync_cue_rows() -> void:
+	var phrases := _phrases()
+	cue_rows.visible = cue_toggle.button_pressed
+	cue_status.visible = cue_toggle.button_pressed
+	while cue_rows.get_child_count() > phrases.size():
+		var extra := cue_rows.get_child(cue_rows.get_child_count() - 1)
+		cue_rows.remove_child(extra)
+		extra.queue_free()
+	while cue_rows.get_child_count() < phrases.size():
+		var index := cue_rows.get_child_count()
+		if cue_values.size() <= index:
+			# One word at the start of each song, then every 30 s of the last song.
+			var last := maxi(2, _playlist_paths().size())
+			var cue := {"song": index + 2, "time": 0.0}
+			if index > 0 and cue.song > last:
+				cue = {"song": cue_values[index - 1].song, "time": cue_values[index - 1].time + 30.0}
+			cue_values.append(cue)
+		var row := _row(cue_rows, "")
+		for spec in [["Song", "song", 2.0, 100.0, 1.0], ["At (s)", "time", 0.0, 3600.0, 0.1]]:
+			var label := Label.new()
+			label.text = spec[0]
+			row.add_child(label)
+			var number := SpinBox.new()
+			number.name = spec[1]
+			number.min_value = spec[2]
+			number.max_value = spec[3]
+			number.step = spec[4]
+			number.value = cue_values[index][spec[1]]
+			number.custom_minimum_size.x = 110
+			number.value_changed.connect(func(value): cue_values[index][spec[1]] = value)
+			row.add_child(number)
+	for index in phrases.size():
+		cue_rows.get_child(index).get_child(0).text = phrases[index]
 
 
 func _selected_cloud(picker: OptionButton) -> String:
@@ -359,9 +569,20 @@ func _load() -> void:
 	flash_color.color = Color(flash[0], flash[1], flash[2])
 	_load_visit_lists(swarm.state.show)
 	words.text = "\n".join(swarm.state.words)
+	var cues: Array = swarm.state.show.get("word_cues", [])
+	cue_values = cues.duplicate(true)
+	for child in cue_rows.get_children():
+		cue_rows.remove_child(child)
+		child.queue_free()
+	cue_toggle.set_pressed_no_signal(not cues.is_empty())
+	_sync_cue_rows()
+	_load_duration()
+	finale_text.text = swarm.state.show.get("finale", "")
+	finale_hold.value = swarm.state.show.get("finale_hold", Swarm.Show.DEFAULTS.finale_hold)
 	for index in 2:
 		var values: Array = swarm.state["color" if index == 0 else "color2"]
 		colors[index].color = Color(values[0], values[1], values[2])
+	_lint()
 	_refresh()
 
 
@@ -391,6 +612,15 @@ func _refresh() -> void:
 		choice.disabled = editing_locked
 	flash_color.disabled = editing_locked
 	playlist.editable = not editing_locked
+	cue_toggle.disabled = editing_locked
+	for row in cue_rows.get_children():
+		for child in row.get_children():
+			if child is SpinBox:
+				child.editable = not editing_locked
+	var motion_locked: bool = editing_locked or _conductor() == null
+	for button in [rise_button, lower_button, duration_button]:
+		button.disabled = motion_locked
+	duration_field.editable = not motion_locked
 	for list in visit_lists.values():
 		list.mouse_filter = Control.MOUSE_FILTER_IGNORE if editing_locked else Control.MOUSE_FILTER_STOP
 	actions.apply.disabled = editing_locked
@@ -401,6 +631,8 @@ func _refresh() -> void:
 	ensemble_conductor.disabled = editing_locked
 	ensemble_action.disabled = locked or ensemble_conductor.selected <= 0
 	words.editable = not editing_locked
+	finale_text.editable = not editing_locked
+	finale_hold.editable = not editing_locked
 	progress.editable = not editing_locked
 	var phase: Dictionary = swarm.phase_at(swarm.state.elapsed)
 	activity.text = "%s %s | %.1f s | %s" % [phase.kind.capitalize(), phase.word, swarm.state.elapsed, "Running" if swarm.state.running else "Held"]
@@ -426,10 +658,7 @@ func _action(action: String) -> void:
 			data[key] = fields[key].value
 		for key in vectors:
 			data[key] = [vectors[key][0].value, vectors[key][1].value, vectors[key][2].value]
-		var phrases := []
-		for phrase in words.text.split("\n"):
-			if not phrase.strip_edges().is_empty():
-				phrases.append(phrase.strip_edges().to_upper())
+		var phrases := _phrases()
 		data.words = phrases
 		data.profile = Swarm.Profiles.PROFILES.keys()[profile.selected]
 		data.start = "home"
@@ -438,6 +667,16 @@ func _action(action: String) -> void:
 		var show: Dictionary = swarm.state.show.duplicate(true)
 		show.conductor = _selected_cloud(ensemble_conductor)
 		show.playlist = _playlist_paths()
+		show.finale = _closing()
+		finale_hold.apply()
+		show.finale_hold = finale_hold.value
+		show.word_cues = []
+		if cue_toggle.button_pressed:
+			for index in cue_rows.get_child_count():
+				for child in cue_rows.get_child(index).get_children():
+					if child is SpinBox:
+						child.apply()
+				show.word_cues.append(cue_values[index].duplicate())
 		for key in visit_lists:
 			show[key] = _visit_ids(key)
 		for key in visit_fields:

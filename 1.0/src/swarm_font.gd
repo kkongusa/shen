@@ -57,3 +57,94 @@ static func cells(text: String) -> PackedVector2Array:
 				if rows[y][x] == "1":
 					result.append(Vector2(index * 6 + x, y))
 	return result
+
+
+# Columns and rows of dots needed by a block of centred lines.
+static func extent(lines: PackedStringArray) -> Vector2:
+	var longest := 1
+	for line in lines:
+		longest = maxi(longest, line.length())
+	return Vector2(longest * 6 - 1, lines.size() * 9 - 2)
+
+
+static func block(lines: PackedStringArray) -> PackedVector2Array:
+	var result := PackedVector2Array()
+	var size := extent(lines)
+	for row in lines.size():
+		var shift := Vector2((size.x - (lines[row].length() * 6 - 1)) * 0.5, row * 9)
+		for cell in cells(lines[row]):
+			result.append(cell + shift)
+	return result
+
+
+static func cell_size(lines: PackedStringArray, width: float, height: float) -> float:
+	var size := extent(lines)
+	return minf(width / size.x, height / size.y)
+
+
+# The caller's own line breaks win; otherwise pick the split giving the largest letters.
+static func wrap(text: String, width: float, height: float) -> PackedStringArray:
+	var manual := PackedStringArray()
+	for line in text.split("\n"):
+		if not line.strip_edges().is_empty():
+			manual.append(line.strip_edges())
+	if manual.size() != 1:
+		return manual
+	var words := manual[0].split(" ", false)
+	var best := manual
+	var best_size := cell_size(best, width, height)
+	for count in [2, 3, 4]:
+		var lines := _balance(words, count)
+		# An extra line has to earn its place with visibly larger letters.
+		if not lines.is_empty() and cell_size(lines, width, height) > best_size * 1.1:
+			best = lines
+			best_size = cell_size(lines, width, height)
+	return best
+
+
+# Splits words into exactly `count` lines with the shortest possible longest line.
+static func _balance(words: PackedStringArray, count: int) -> PackedStringArray:
+	if count == 1:
+		return PackedStringArray([" ".join(words)])
+	var best := PackedStringArray()
+	var best_length := 1000000
+	for split in range(1, words.size() - count + 2):
+		var rest := _balance(words.slice(split), count - 1)
+		if rest.is_empty():
+			continue
+		var lines := PackedStringArray([" ".join(words.slice(0, split))])
+		lines.append_array(rest)
+		var longest := 0
+		for line in lines:
+			longest = maxi(longest, line.length())
+		# On a tie, keep the upper line the fuller one.
+		if longest <= best_length:
+			best = lines
+			best_length = longest
+	return best
+
+
+static func unsupported(text: String) -> String:
+	var result := ""
+	for character in text:
+		if character != "\n" and character not in GLYPHS and character not in result:
+			result += character
+	return result
+
+
+# Advice on text that is accepted but may read poorly, or will be refused.
+static func lint(lines: PackedStringArray, members: int) -> PackedStringArray:
+	var result := PackedStringArray()
+	var text := "\n".join(lines)
+	if not unsupported(text).is_empty():
+		result.append("cannot draw: " + unsupported(text))
+		return result
+	for line in lines:
+		if line.length() > 12:
+			result.append("'%s' is %d characters; more than 12 per line makes small letters." % [line, line.length()])
+	var dots := block(lines).size()
+	if dots > members:
+		result.append("needs at least %d swarm members (you have %d); shorten it or add members." % [dots, members])
+	elif dots * 5 > members * 2:
+		result.append("only %.1f members per letter dot, so letters will look thin; shorten it or add members." % (float(members) / dots))
+	return result

@@ -1,12 +1,14 @@
 extends Node
 
 const MidiFile = preload("res://midi_file.gd")
+const Lettering = preload("res://swarm_font.gd")
 const DEFAULTS := {
+	"finale": "", "finale_hold": 10.0,
 	"conductor": "", "playlist": [], "activate_order": [], "deactivate_order": [],
 	"activation_hover": 3.0, "deactivation_hover": 3.0,
 	"activation_depart": "wait", "deactivation_depart": "wait",
 	"activation_delay": 0.0, "deactivation_delay": 0.0, "song_gap": 0.0,
-	"hover_height": 8.0, "flash_color": [0.2, 0.8, 1.0],
+	"hover_height": 8.0, "flash_color": [0.2, 0.8, 1.0], "word_cues": [],
 }
 const TIMES := ["activation_hover", "deactivation_hover", "activation_delay", "deactivation_delay", "song_gap"]
 
@@ -30,6 +32,10 @@ var configured_routes: Array = []
 var pending_movements: Array[Node] = []
 var paused_movements: Array[Node] = []
 var warnings: Array[String] = []
+# Seconds from the show clock to the current song's score time.
+var song_offset := 0.0
+var next_cue := 0
+var finale_done := false
 
 
 func _ready() -> void:
@@ -72,7 +78,134 @@ static func validate(data: Variant) -> String:
 	for value in color:
 		if not (value is int or value is float) or not is_finite(float(value)) or value < 0.0 or value > 1.0:
 			return "Invalid swarm activation color."
+	var finale: Variant = data.get("finale", "")
+	if not finale is String or finale.length() > 64 or finale.split("\n").size() > 4:
+		return "The closing message can have at most 64 characters on 4 lines."
+	if not Lettering.unsupported(finale).is_empty() or (not finale.is_empty() and Lettering.cells(finale.replace("\n", " ")).is_empty()):
+		return "The closing message supports uppercase A-Z, 0-9, spaces and - . ! ? : '"
+	var finale_hold: Variant = data.get("finale_hold", DEFAULTS.finale_hold)
+	if not (finale_hold is int or finale_hold is float) or not is_finite(float(finale_hold)) or finale_hold < 0.25 or finale_hold > 120.0:
+		return "The closing message hold must be between 0.25 and 120 seconds."
+	var cues: Variant = data.get("word_cues", [])
+	if not cues is Array or cues.size() > 8:
+		return "Invalid swarm word cues."
+	var previous_song := 0
+	var previous_time := 0.0
+	for cue in cues:
+		if not cue is Dictionary:
+			return "Invalid swarm word cue."
+		var number: Variant = cue.get("song")
+		var time: Variant = cue.get("time")
+		if not (number is int or number is float) or number != floorf(number) or number < 2 or number > 100:
+			return "Word cues must use playlist song 2 or later; song 1 plays before the swarm can write."
+		if not (time is int or time is float) or not is_finite(float(time)) or time < 0.0 or time > 3600.0:
+			return "Word cue times must be between 0 and 3600 seconds."
+		if number < previous_song or (number == previous_song and time <= previous_time):
+			return "Word cues must be in playing order, each later than the one before."
+		previous_song = int(number)
+		previous_time = float(time)
 	return ""
+
+
+func _cues() -> Array:
+	return swarm.state.show.get("word_cues", [])
+
+
+func _cue_guard() -> String:
+	var cues := _cues()
+	for i in cues.size():
+		if int(cues[i].song) > swarm.state.show.playlist.size():
+			return "The cue for '%s' uses song %d, but the playlist has only %d." % [swarm.state.words[i], cues[i].song, swarm.state.show.playlist.size()]
+		if i > 0 and int(cues[i].song) == int(cues[i - 1].song):
+			var needed: float = swarm._word_times(i).x
+			if float(cues[i].time) - float(cues[i - 1].time) < needed:
+				return "Cue '%s' at least %.1f s after '%s' so the swarm can reach it, or raise the maximum travel speed." % [
+					swarm.state.words[i], ceilf(needed * 10.0) / 10.0, swarm.state.words[i - 1]]
+	return ""
+
+
+func _cloud_clock() -> float:
+	var motion: Dictionary = swarm.state.show_motion
+	var at: float = swarm.state.elapsed
+	# The idle cloud after automatic writing drifts back and forth.
+	if motion.kind == "writing":
+		var wander: float = swarm.state.wander
+		return wander * swarm._ease(pingpong(at / wander, 1.0))
+	return minf(1000000000.0, float(motion.get("cloud_time", 0.0)) + at)
+
+
+func _write_word(word: int) -> void:
+	var previous: Dictionary = swarm.state.show_motion
+	var at: float = swarm.state.elapsed
+	var times: Vector3 = swarm._word_times(word)
+	var extra := {"word": word, "cloud_time": _cloud_clock()}
+	var shown := int(previous.get("word", -1))
+	if shown >= 0 and at < swarm._word_times(shown).z:
+		extra.from_time = at
+	var center := _vector(swarm.state.center)
+	_set_motion("cue", center, center, times.z, extra)
+	_error("Writing %s." % swarm._word_text(word))
+
+
+func _fire_cue() -> void:
+	next_cue += 1
+	_write_word(next_cue - 1)
+
+
+func _has_finale() -> bool:
+	return not str(swarm.state.show.get("finale", "")).is_empty()
+
+
+# The closing message is timed to be fully formed as the last song ends.
+func _update_finale() -> void:
+	if phase != "perform" or finale_done or not _has_finale() or song + 1 != swarm.state.show.playlist.size():
+		return
+	var motion: Dictionary = swarm.state.show_motion
+	if motion.kind == "writing":
+		if swarm.state.elapsed < float(motion.duration):
+			return
+	elif next_cue < _cues().size() or not _word_shown():
+		return
+	var word: int = swarm.state.words.size()
+	if score_finished or show_clock + song_offset >= conductor.duration - swarm._word_times(word).x:
+		finale_done = true
+		_write_word(word)
+
+
+# True once the word on screen, if any, has fully formed and been held.
+func _word_shown() -> bool:
+	var word := int(swarm.state.show_motion.word)
+	return word < 0 or swarm.state.elapsed >= swarm._word_times(word).y
+
+
+func _update_cues() -> void:
+	var cues := _cues()
+	if phase != "perform" or cues.is_empty() or next_cue >= cues.size() or song < 1 or int(cues[next_cue].song) != song + 1:
+		return
+	var word := int(swarm.state.show_motion.word)
+	if word >= 0 and swarm.state.elapsed < swarm._word_times(word).x:
+		return
+	# Start early enough for the word to be fully formed on its cue.
+	if show_clock + song_offset >= float(cues[next_cue].time) - swarm._word_times(next_cue).x:
+		_fire_cue()
+
+
+# Holds back the next song until the swarm is ready for its first cue.
+func _cue_ready_for_next_song() -> bool:
+	var cues := _cues()
+	if cues.is_empty():
+		return true
+	if next_cue < cues.size() and int(cues[next_cue].song) <= song + 1:
+		return false
+	var word := int(swarm.state.show_motion.word)
+	if word >= 0 and int(cues[word].song) == song + 2:
+		return swarm.state.elapsed >= swarm._word_times(word).x - float(cues[word].time) - conductor.lead_time
+	if next_cue < cues.size() and int(cues[next_cue].song) == song + 2 \
+			and float(cues[next_cue].time) + conductor.lead_time < swarm._word_times(next_cue).x:
+		if _word_shown():
+			_fire_cue()
+		return false
+	return _word_shown()
 
 
 func _error(message: String) -> void:
@@ -147,7 +280,12 @@ func start() -> String:
 	var plan: Dictionary = conductor.canopy_plan()
 	if plan.has("error"):
 		return "Rain Canopy: " + str(plan.error)
+	var cue_error := _cue_guard()
+	if not cue_error.is_empty():
+		return cue_error
 	generation += 1
+	next_cue = 0
+	finale_done = false
 	configured_routes = conductor.routes.duplicate(true)
 	active = true
 	phase = "approach"
@@ -230,6 +368,7 @@ func _start_song(number: int) -> String:
 	for warning in conductor.playback_warnings:
 		warnings.append("Playlist item %d: %s" % [number + 1, warning])
 	song_sources.assign(conductor.members)
+	song_offset = -conductor.lead_time - show_clock
 	score_finished = false
 	score_error = ""
 	quiet_elapsed = -1.0
@@ -309,7 +448,9 @@ func _visit() -> String:
 	var destination := Vector3(instrument.global_position.x, maxf(top, water) + float(swarm.state.show.hover_height) + cloud_clearance, instrument.global_position.z)
 	if maxf(absf(destination.x), maxf(absf(destination.y), absf(destination.z))) > 200000.0:
 		return "Move the instrument within the swarm's supported world bounds."
-	var from_wander_time: float = float(swarm.state.elapsed) if phase == "perform" else -1.0
+	var from_wander_time: float = -1.0
+	if phase == "perform":
+		from_wander_time = _cloud_clock()
 	phase = "visit"
 	_travel("visit", _point(), destination, from_wander_time)
 	_error("Flying to %s for %s." % [instrument.instrument_label, direction])
@@ -438,8 +579,12 @@ func _process(delta: float) -> void:
 	elif phase == "writing" and elapsed >= float(motion.duration):
 		phase = "perform"
 		var center := _vector(swarm.state.center)
-		_set_motion("writing", center, center, maxf(0.25, swarm.cycle_duration * int(swarm.state.loops)))
-		_error("Writing the configured phrases.")
+		if _cues().is_empty():
+			_set_motion("writing", center, center, maxf(0.25, swarm.cycle_duration * int(swarm.state.loops)))
+			_error("Writing the configured phrases.")
+		else:
+			_set_motion("cue", center, center, 1.0, {"word": -1, "cloud_time": 0.0})
+			_error("Waiting for the first word cue.")
 	elif phase == "home" and elapsed >= float(motion.duration) and pending_movements.is_empty():
 		active = false
 		swarm.state.running = false
@@ -448,6 +593,14 @@ func _process(delta: float) -> void:
 		_error("Show complete; swarm returned home.")
 	if not active:
 		return
+	if not score_finished:
+		for source in song_sources:
+			song_offset = source.clock - show_clock
+			break
+	_update_cues()
+	_update_finale()
+	elapsed = swarm.state.elapsed
+	motion = swarm.state.show_motion
 	if score_finished:
 		var impact_failures := PackedStringArray()
 		for source in song_sources:
@@ -469,14 +622,15 @@ func _process(delta: float) -> void:
 		var ready := phase == "perform" and _all_risen()
 		if not active:
 			return
-		if song + 1 < swarm.state.show.playlist.size() and ready and show_clock - quiet_elapsed >= float(swarm.state.show.song_gap):
+		if song + 1 < swarm.state.show.playlist.size() and ready and show_clock - quiet_elapsed >= float(swarm.state.show.song_gap) \
+				and _cue_ready_for_next_song():
 			song += 1
 			var error := _start_song(song)
 			if not error.is_empty():
 				_fail("Cannot start playlist item %d: %s" % [song + 1, error])
 				return
 		elif song + 1 == swarm.state.show.playlist.size() and phase == "perform" and elapsed >= float(motion.duration) \
-				and show_clock - quiet_elapsed >= float(swarm.state.show.song_gap) and _all_risen():
+				and next_cue >= _cues().size() and (finale_done or not _has_finale()) and show_clock - quiet_elapsed >= float(swarm.state.show.song_gap) and _all_risen():
 			direction = "deactivate"
 			index = 0
 			var error := _visit()

@@ -13,6 +13,109 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
+func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String, instruments: Array, cued: bool) -> void:
+	for instrument in instruments:
+		if not instrument.emergence.is_at_submerged_target():
+			check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument for the closing message show")
+	var config := base.duplicate(true)
+	config.playlist = [midi_path, midi_path]
+	config.deactivation_depart = "wait"
+	config.word_cues = [{"song": 2, "time": 0.0}] if cued else []
+	config.finale_hold = 0.5
+	var panel = scene.get_node("Controls/Panel/Layout/SettingsButtons/Swarm")
+	check(swarm.configure({"show": config, "words": ["HI"], "count": 500, "formation": 1.0, "hold": 0.5, "wander": 0.5, "loops": 1}).is_empty(), "configure a closing message")
+	panel._load()
+	panel.finale_text.text = "Happy New Year!"
+	panel.finale_text.text_changed.emit()
+	check(panel.lint_label.text.contains("HAPPY NEW / YEAR!"), "the panel previews the line split: " + panel.lint_label.text)
+	panel.actions.apply.pressed.emit()
+	check(swarm.state.show.finale == "HAPPY NEW YEAR!", "apply keeps the closing message: " + panel.message.text)
+	check(swarm.show_controller.start().is_empty(), "start the closing message show: " + swarm.show_controller.last_status)
+	var written := false
+	var held_after_song := false
+	var previous := PackedVector3Array()
+	var previous_kind := ""
+	var deadline := Time.get_ticks_msec() + 90000
+	while swarm.show_controller.active and Time.get_ticks_msec() < deadline:
+		await process_frame
+		var motion: Dictionary = swarm.state.show_motion
+		var points: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
+		var closing: bool = motion.kind == "cue" and int(motion.word) == 1
+		if not previous.is_empty() and motion.kind != previous_kind and (closing or previous_kind == "cue" and motion.kind == "visit"):
+			var jump := 0.0
+			for member in points.size():
+				jump = maxf(jump, points[member].distance_to(previous[member]))
+			check(jump < float(swarm.state.speed) * 0.25, "the closing message begins and ends without a jump (%.1f m)" % jump)
+		if closing:
+			written = true
+			if swarm.phase_at(swarm.state.elapsed).kind == "hold" and swarm.show_controller.score_finished:
+				held_after_song = true
+		check(swarm.show_controller.direction != "deactivate" or written, "deactivation waits for the closing message")
+		previous = points
+		previous_kind = motion.kind
+	check(written and held_after_song, "the closing message is on screen as the last song ends")
+	check(swarm.show_controller.last_status.contains("Show complete"), "the closing message show finishes: " + swarm.show_controller.last_status)
+
+
+func _check_cues(scene: Node, swarm: Node, base: Dictionary, midi_path: String, instruments: Array) -> void:
+	for instrument in instruments:
+		instrument.emergence.duration = 0.4
+		if not instrument.emergence.is_at_submerged_target():
+			check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument for the cue show")
+	var config := base.duplicate(true)
+	config.playlist = [midi_path, midi_path, midi_path]
+	config.deactivation_depart = "wait"
+	config.word_cues = [{"song": 2, "time": 0.0}, {"song": 2, "time": 4.0}, {"song": 3, "time": 0.0}]
+	var panel = scene.get_node("Controls/Panel/Layout/SettingsButtons/Swarm")
+	check(swarm.configure({"show": config, "words": ["HI", "GO", "UP"], "formation": 1.0, "hold": 0.5}).is_empty(), "configure word cues")
+	panel._load()
+	check(panel.cue_toggle.button_pressed and panel.cue_rows.get_child_count() == 3, "the panel shows one cue row per phrase")
+	panel.actions.apply.pressed.emit()
+	check(swarm.state.show.word_cues == config.word_cues, "applying the panel keeps the cues")
+	var invalid := config.duplicate(true)
+	invalid.word_cues[0].song = 1
+	check(not swarm.Show.validate(invalid).is_empty(), "the intro cannot be cued")
+	invalid = config.duplicate(true)
+	invalid.word_cues[1].time = 0.01
+	check(swarm.apply_settings(swarm.state.merged({"show": invalid}, true)).is_empty(), "load tightly spaced cues")
+	check(swarm.show_controller.start().contains("after 'HI'"), "cues closer than the forming time are refused")
+	check(swarm.configure({"show": config}).is_empty(), "restore word cues")
+	check(swarm.show_controller.start().is_empty(), "start the cued show: " + swarm.show_controller.last_status)
+	var formed := {}
+	var previous := PackedVector3Array()
+	var previous_motion: Dictionary = {}
+	var deadline := Time.get_ticks_msec() + 90000
+	while swarm.show_controller.active and Time.get_ticks_msec() < deadline:
+		await process_frame
+		var motion: Dictionary = swarm.state.show_motion
+		if motion.kind != "cue":
+			previous_motion = {}
+			continue
+		if not previous_motion.is_empty() and previous_motion.word != motion.word:
+			# Compare the same cloud instant on both sides of the hand-over.
+			var current: Dictionary = motion.duplicate(true)
+			var after: PackedVector3Array = swarm.positions_at(0.0)
+			swarm.state.show_motion = previous_motion
+			var before: PackedVector3Array = swarm.positions_at(float(current.cloud_time) - float(previous_motion.cloud_time))
+			swarm.state.show_motion = current
+			for member in after.size():
+				check(after[member].distance_to(before[member]) < 0.01, "a new word starts where the last one left off")
+		previous_motion = motion.duplicate(true)
+		var word := int(motion.word)
+		if word >= 0 and not formed.has(word) and swarm.phase_at(swarm.state.elapsed).kind == "hold":
+			var times: Vector3 = swarm._word_times(word)
+			formed[word] = [swarm.show_controller.song,
+				swarm.show_controller.show_clock + swarm.show_controller.song_offset - (swarm.state.elapsed - times.x)]
+	check(swarm.show_controller.last_status.contains("Show complete"), "the cued show finishes: " + swarm.show_controller.last_status)
+	check(formed.size() == 3, "every cued word is written")
+	for word in formed:
+		var cue: Dictionary = config.word_cues[word]
+		# A song-start cue lands during the hail pre-roll or on the downbeat.
+		var late: float = formed[word][1] - float(cue.time)
+		check(formed[word][0] == int(cue.song) - 1 and late < 0.2 and late > (-2.0 if cue.time == 0.0 else -0.2),
+			"word %d forms on its cue (song %d, %.2f s from it)" % [word, formed[word][0] + 1, late])
+
+
 func _run() -> void:
 	var prefix := ProjectSettings.globalize_path("user://swarm-show-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var midi_path := prefix + ".mid"
@@ -337,6 +440,9 @@ func _run() -> void:
 	await process_frame
 	check(not swarm.show_controller.active and swarm.show_controller.last_status.contains("conductor"), "a removed or disabled conductor stops the show visibly")
 	check(conductor.set_enabled(true).is_empty(), "restore the conductor")
+	await _check_cues(scene, swarm, config, midi_path, [first, second, kit])
+	for cued in [false, true]:
+		await _check_finale(scene, swarm, config, midi_path, [first, second, kit], cued)
 	DirAccess.remove_absolute(midi_path)
 	check(swarm.show_controller.start().contains("Playlist"), "missing playlist files fail preflight")
 	var take = preload("res://take_file.gd").new()

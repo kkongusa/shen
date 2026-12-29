@@ -47,6 +47,9 @@ var homes := PackedVector3Array()
 var wander_start := PackedVector3Array()
 var wander_end := PackedVector3Array()
 var cycle: Array[Dictionary] = []
+var word_targets: Array[PackedVector3Array] = []
+var word_form_times := PackedFloat64Array()
+var word_disperse_times := PackedFloat64Array()
 var launch_stage: Dictionary
 var return_stage: Dictionary
 var cycle_duration := 0.0
@@ -88,9 +91,17 @@ static func validate(data: Variant) -> String:
 	if not motion is Dictionary:
 		return "Invalid swarm show motion."
 	if not motion.is_empty():
-		if motion.get("kind") not in ["approach", "visit", "hover", "to_writing", "writing", "home"] \
+		if motion.get("kind") not in ["approach", "visit", "hover", "to_writing", "writing", "cue", "home"] \
 				or not _number(motion.get("duration"), 0.001, 1000000000.0):
 			return "Invalid swarm show motion phase."
+		if motion.kind == "cue":
+			var phrase_count: int = data.words.size() if data.get("words") is Array else 0
+			if not str(data.get("show", Show.DEFAULTS).get("finale", "")).is_empty():
+				phrase_count += 1
+			if not _number(motion.get("word"), -1.0, phrase_count - 1.0) or not _number(motion.get("cloud_time"), 0.0, 1000000000.0):
+				return "Invalid swarm word cue motion."
+			if motion.has("from_time") and (int(motion.word) < 1 or not _number(motion.from_time, 0.0, 1000000000.0)):
+				return "Invalid swarm word cue origin."
 		for key in ["from", "to"]:
 			if not motion.get(key) is Array or motion[key].size() != 3:
 				return "Invalid swarm show motion position."
@@ -142,6 +153,14 @@ static func validate(data: Variant) -> String:
 		var cells := Lettering.cells(word)
 		if cells.is_empty() or cells.size() > int(data.count):
 			return "Phrase '%s' needs at least %d members (and must contain visible lettering)." % [word, cells.size()]
+	var finale: String = data.get("show", Show.DEFAULTS).get("finale", "")
+	if not finale.is_empty():
+		var finale_cells := Lettering.block(Lettering.wrap(finale, data.width, data.height)).size()
+		if finale_cells > int(data.count):
+			return "The closing message needs at least %d members; shorten it or raise the member count." % finale_cells
+	var cues: Array = data.get("show", Show.DEFAULTS).get("word_cues", [])
+	if not cues.is_empty() and cues.size() != data.words.size():
+		return "Give every phrase exactly one musical cue, or turn musical cues off."
 	if not data.get("anchor") is Array or (data.mode == "show" and not data.anchor.is_empty()) or (data.mode != "show" and data.anchor.size() != int(data.count)):
 		return "Invalid swarm transport anchor."
 	for point in data.anchor:
@@ -233,6 +252,8 @@ func _configuration() -> Dictionary:
 	for key in DEFAULTS:
 		if key not in TRANSPORT and key not in APPEARANCE and key not in ARRIVAL_SETTINGS and key != "show":
 			result[key] = state[key]
+	result.finale = state.show.get("finale", "")
+	result.finale_hold = state.show.get("finale_hold", Show.DEFAULTS.finale_hold)
 	return result
 
 
@@ -315,11 +336,23 @@ func _prepare() -> void:
 	return_stage = _stage("return", wander_start, homes, state["return"], "", true, false)
 	cycle.clear()
 	cycle_duration = 0.0
+	word_targets.clear()
+	word_form_times.clear()
+	word_disperse_times.clear()
 	var orientation := Basis.from_euler(_vector("rotation") * PI / 180.0)
-	for word in state.words:
-		var cells := Lettering.cells(word)
+	var phrases: Array = state.words.duplicate()
+	var closing: String = state.show.get("finale", "")
+	if not closing.is_empty():
+		phrases.append(closing)
+	for number in phrases.size():
+		var word: String = phrases[number]
+		var finale: bool = number >= state.words.size()
+		# Only the closing message is split over several lines.
+		var lines := Lettering.wrap(word, state.width, state.height) if finale else PackedStringArray([word])
+		var cells := Lettering.block(lines)
+		var extent := Lettering.extent(lines)
 		var targets := PackedVector3Array()
-		var cell_size := minf(float(state.width) / (word.length() * 6 - 1), float(state.height) / 7.0)
+		var cell_size := Lettering.cell_size(lines, state.width, state.height)
 		for index in int(state.count):
 			var cell := index % cells.size()
 			var repeat := index / cells.size()
@@ -327,7 +360,7 @@ func _prepare() -> void:
 			var radius := sqrt((float(repeat) + 0.5) / float(repeats)) * 0.33
 			var offset := Vector2(cos(repeat * 2.39996323), sin(repeat * 2.39996323)) * radius
 			var pixel := cells[cell] + offset + Vector2(0.5, 0.5)
-			var local := Vector3(pixel.x - (word.length() * 6 - 1) * 0.5, 3.5 - pixel.y, 0.0) * cell_size
+			var local := Vector3(pixel.x - extent.x * 0.5, extent.y * 0.5 - pixel.y, 0.0) * cell_size
 			targets.append(_vector("center") + orientation * local)
 		var assigned := PackedVector3Array()
 		var used := PackedByteArray()
@@ -343,12 +376,29 @@ func _prepare() -> void:
 						distance = candidate
 			used[nearest] = 1
 			assigned.append(targets[nearest])
+		var form := _stage("form", wander_end, assigned, state.formation, word, true, false)
+		var disperse := _stage("disperse", assigned, wander_start, state.formation, "", false, true)
+		# A cued word can start from the previous word as well as from the cloud.
+		var form_time := float(form.duration)
+		if not word_targets.is_empty():
+			form_time = maxf(form_time, float(_stage("form", word_targets[-1], assigned, state.formation).duration))
+		word_targets.append(assigned)
+		word_form_times.append(form_time)
+		word_disperse_times.append(float(disperse.duration))
+		if finale:
+			continue
 		cycle.append({"kind": "wander", "from": wander_start, "to": wander_end, "duration": state.wander, "word": ""})
-		cycle.append(_stage("form", wander_end, assigned, state.formation, word, true, false))
+		cycle.append(form)
 		cycle.append({"kind": "hold", "from": assigned, "to": assigned, "duration": state.hold, "word": word})
-		cycle.append(_stage("disperse", assigned, wander_start, state.formation, "", false, true))
+		cycle.append(disperse)
 	for stage in cycle:
 		cycle_duration += float(stage.duration)
+
+
+func _word_text(word: int) -> String:
+	if word < state.words.size():
+		return state.words[word]
+	return str(state.show.get("finale", "")).replace("\n", " ")
 
 
 func _wander_positions(time: float) -> PackedVector3Array:
@@ -390,6 +440,8 @@ func phase_at(time: float) -> Dictionary:
 		var motion: Dictionary = state.show_motion
 		if motion.kind == "writing":
 			return _writing_phase(time)
+		if motion.kind == "cue":
+			return _cue_phase(time, motion)
 		return {"kind": motion.kind, "word": "", "progress": clampf(time / float(motion.duration), 0.0, 1.0)}
 	var stage: Dictionary
 	var remaining := maxf(0.0, time)
@@ -429,6 +481,63 @@ func _writing_phase(time: float) -> Dictionary:
 	return {"kind": "free", "word": "", "time": time, "progress": 0.0}
 
 
+func _word_times(word: int) -> Vector3:
+	_prepare()
+	var formed := float(word_form_times[word])
+	var released := formed + float(state.hold if word < state.words.size() else state.show.get("finale_hold", Show.DEFAULTS.finale_hold))
+	return Vector3(formed, released, released + float(word_disperse_times[word]))
+
+
+func _cue_phase(time: float, motion: Dictionary) -> Dictionary:
+	var word := int(motion.word)
+	if word >= 0:
+		var times := _word_times(word)
+		if time < times.x:
+			return {"kind": "form", "word": _word_text(word), "progress": clampf(time / times.x, 0.0, 1.0)}
+		if time < times.y:
+			return {"kind": "hold", "word": _word_text(word), "progress": (time - times.x) / (times.y - times.x)}
+		if time < times.z:
+			return {"kind": "disperse", "word": "", "progress": (time - times.y) / (times.z - times.y)}
+	return {"kind": "wander", "word": "", "progress": 0.0}
+
+
+func _staggered(index: int, progress: float) -> float:
+	var delay := STAGGER * phases[index].x / TAU
+	var settle := STAGGER * phases[index].z / TAU
+	return _ease(clampf((progress - delay) / (1.0 - delay - settle), 0.0, 1.0))
+
+
+# A member of a formed word, `at` seconds after that word began forming.
+func _word_member(word: int, at: float, index: int, cloud: Vector3, clock: float) -> Vector3:
+	var times := _word_times(word)
+	var target := word_targets[word][index]
+	if at >= times.y:
+		return target.lerp(cloud, _staggered(index, (at - times.y) / (times.z - times.y)))
+	var hold := times.y - times.x
+	var drift: float = minf(Profiles.PROFILES[state.profile].drift, float(state.speed) / (sqrt(2.0) * (0.9 + PI / hold)))
+	var sway := drift * pow(sin(clampf((at - times.x) / hold, 0.0, 1.0) * PI), 2.0)
+	return target + Vector3(sin(clock * 0.7 + phases[index].x), sin(clock * 0.9 + phases[index].y), 0.0) * sway
+
+
+func _cue_positions(time: float, motion: Dictionary) -> PackedVector3Array:
+	var clock := float(motion.cloud_time) + maxf(0.0, time)
+	var cloud := _wander_positions(clock)
+	var word := int(motion.word)
+	if word < 0:
+		return cloud
+	var formed := _word_times(word).x
+	var result := PackedVector3Array()
+	for index in int(state.count):
+		if time >= formed:
+			result.append(_word_member(word, time, index, cloud[index], clock))
+			continue
+		var start := cloud[index]
+		if motion.has("from_time"):
+			start = _word_member(word - 1, float(motion.from_time), index, cloud[index], float(motion.cloud_time))
+		result.append(start.lerp(word_targets[word][index], _staggered(index, time / formed)))
+	return result
+
+
 func _progress(stage: Dictionary, time: float) -> Dictionary:
 	var result := stage.duplicate()
 	result.progress = clampf(time / float(stage.duration), 0.0, 1.0)
@@ -442,6 +551,8 @@ func _ease(value: float) -> float:
 func positions_at(time: float) -> PackedVector3Array:
 	var stage := phase_at(time)
 	var motion: Dictionary = state.get("show_motion", {})
+	if not motion.is_empty() and motion.kind == "cue":
+		return _cue_positions(time, motion)
 	if not motion.is_empty() and motion.kind != "writing":
 		var from := Vector3(motion.from[0], motion.from[1], motion.from[2])
 		var destination := Vector3(motion.to[0], motion.to[1], motion.to[2])

@@ -624,22 +624,7 @@ func _ensemble_gain(value: float, instrument_id: String = "") -> void:
 func _ensemble_duration(value: float) -> void:
 	if ensemble_transitioning:
 		return
-	var current := ensemble()
-	var error := Stage.guard(app, current, true)
-	if error.is_empty() and current.ensemble_cue_pending:
-		error = "An ensemble cue is already in progress."
-	var limits: Array = instruments.Emergence.RANGES.duration
-	if error.is_empty() and (not is_finite(value) or value < limits[0] or value > limits[1]):
-		error = "Ensemble rise / lower duration must be between %.1f and %.0f seconds." % limits
-	var members := {}
-	if error.is_empty():
-		members = Stage.members(app, current, true)
-		error = members.get("error", "")
-	if error.is_empty():
-		for item in members.items:
-			item.instrument.emergence.duration = value
-		instruments.changed.emit()
-	_report(error)
+	_report(Stage.set_duration(app, ensemble(), value))
 
 
 func _sun_number(parent: Node, key: String, minimum: float, maximum: float, step: float, action: Callable, slider: bool = false) -> void:

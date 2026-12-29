@@ -387,6 +387,24 @@ static func undo(scene: Node, conductor: Node) -> String:
 	return error
 
 
+static func set_duration(scene: Node, conductor: Node, value: float) -> String:
+	var error := guard(scene, conductor, true)
+	if error.is_empty() and conductor.ensemble_cue_pending:
+		error = "An ensemble cue is already in progress."
+	var limits: Array = scene.get_node("Instruments").Emergence.RANGES.duration
+	if error.is_empty() and (not is_finite(value) or value < limits[0] or value > limits[1]):
+		error = "Ensemble rise / lower duration must be between %.1f and %.0f seconds." % limits
+	var selected := {}
+	if error.is_empty():
+		selected = members(scene, conductor, true)
+		error = selected.get("error", "")
+	if error.is_empty():
+		for item in selected.items:
+			item.instrument.emergence.duration = value
+		scene.get_node("Instruments").changed.emit()
+	return error
+
+
 static func move_ensemble(scene: Node, conductor: Node, rising: bool, on_finished: Callable = Callable()) -> String:
 	var error := guard(scene, conductor, true)
 	if not error.is_empty():
