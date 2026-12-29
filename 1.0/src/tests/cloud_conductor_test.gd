@@ -173,7 +173,13 @@ func _run() -> void:
 	check(controller.route_for(melody_id).offset_ms == -50 and ui.conductor_rows[melody_id].offset.text == "-50", "saved timing offset round-trips into the UI")
 	check(ui.conductor_master_gain.value == -3.0 and ui.conductor_gain_inputs[kit.instrument_id].value == 6.0
 		and ui.conductor_gain_inputs[mallet.instrument_id].value == 0.0, "saved mix round-trips into the UI")
-	check(controller.set_route(melody_id, [0, 1], [2], true).is_empty() and controller.play().contains("no playable"), "a track filter that matches no notes is reported")
+	var melody_map: Dictionary = melody.launch_map.duplicate(true)
+	melody.launch_map.clear()
+	check(controller.set_route(melody_id, [0, 1], [2], true).is_empty() and controller.play().is_empty()
+		and drums.active and not melody.active and melody.launch_map.is_empty() and controller.status.contains(mallet.instrument_label)
+		and controller.status.contains("no MIDI notes match"), "an unmatched ordinary route warns while the remaining instrument plays")
+	controller.stop()
+	melody.launch_map = melody_map
 	check(controller.set_route(melody_id, [0], [1], true).is_empty() and controller.play().is_empty() and melody.performance_notes.size() == 1 and melody.performance_notes[0].note == 72, "track filtering isolates one of two tracks on the same channel")
 	controller.stop()
 	check(controller.set_route(melody_id, [0, 1], [0], true).is_empty(), "restore the matching track route")
@@ -372,6 +378,22 @@ func _check_canopy(scene: Node, controller: Node, index: int, mallet: Node3D, ki
 		"opening rain and ambience can start on the idle canopy without starting MIDI or other clouds")
 	clouds.apply_rain(clouds.RAIN_DEFAULTS)
 	controller.set_loop(true)
+	check(controller.set_route(id, [8], [0], true, 0, kit.instrument_id).is_empty(), "assign a kit route with no matching channel")
+	check(controller.play().is_empty() and controller.members.size() == 1
+		and controller.member_routes[0].instrument_id == mallet.instrument_id
+		and controller.status.contains(kit.instrument_label) and controller.status.contains("no MIDI notes match"),
+		"an unmatched kit warns without preventing the mallet from playing")
+	controller.stop()
+	check(controller.set_route(id, [0], [1], true, 0, kit.instrument_id).is_empty()
+		and controller.play().is_empty() and controller.members.size() == 1
+		and controller.status.contains("no matching notes are in its playable range"),
+		"a kit with only out-of-range notes warns while the mallet plays")
+	controller.stop()
+	check(controller.set_route(id, [8], [0], true, 0, kit.instrument_id).is_empty(), "restore an unmatched kit route")
+	check(controller.set_route(id, [8], [0], true, 0, mallet.instrument_id).is_empty(), "make all canopy routes unmatched")
+	check(controller.play().contains("No playable notes") and not controller.active, "an entirely unplayable ensemble fails explicitly")
+	check(controller.set_route(id, [0], [0], true, 0, mallet.instrument_id).is_empty()
+		and controller.set_route(id, [0, 9], [0], true, 0, kit.instrument_id).is_empty(), "restore playable canopy routes")
 	var original: Dictionary = controller.canopy_plan()
 	kit.move_receiver(kit.global_position + Vector3(-25.0, -5.0, 12.0))
 	await create_timer(0.5).timeout

@@ -64,5 +64,55 @@ func _run() -> void:
 		check(targets.get(note, -1) == note, "hail reaches the intended key %d, got %s" % [note, targets.get(note, "no contact")])
 		check(hits.get(note, 0) == 1, "key %d causes exactly one physical hammer impact, got %d" % [note, hits.get(note, 0)])
 	world.queue_free()
+	await process_frame
+	await _check_rotated_key_stability()
 	print("Piano keyboard physics: ", "PASS" if failures == 0 else "FAIL")
 	quit(0 if failures == 0 else 1)
+
+
+func _check_rotated_key_stability() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	world.position = Vector3(-85.973846, -3.23, 143.153686)
+	world.rotation.y = 2.61799001693726
+	var action := Action.new()
+	action.sharp = true
+	action.position = Vector3(0, 7.22, 2.1)
+	world.add_child(action)
+	action.key.contact_monitor = true
+	action.key.max_contacts_reported = 8
+	var contacts := [0]
+	var strikes := [0]
+	action.key.body_entered.connect(func(_body): contacts[0] += 1; action.arm())
+	action.string_struck.connect(func(_speed: float): strikes[0] += 1)
+	for frame in 20:
+		await physics_frame
+	var stone := RigidBody3D.new()
+	stone.mass = 2.0
+	stone.collision_layer = Action.HAIL_LAYER
+	stone.collision_mask = Action.KEY_LAYER
+	stone.continuous_cd = true
+	var shape := CollisionShape3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.09
+	shape.shape = sphere
+	stone.add_child(shape)
+	root.add_child(stone)
+	stone.global_position = action.to_global(Vector3(0, 3, 0.3))
+	stone.linear_velocity = Vector3.DOWN * 40.0
+	var contact_frames := 0
+	var peak_tilt := 0.0
+	var peak_key_motion := 0.0
+	for frame in 180:
+		await physics_frame
+		peak_tilt = maxf(peak_tilt, Vector2(action.key.rotation.y, action.key.rotation.z).length())
+		peak_key_motion = maxf(peak_key_motion, absf(action.key.rotation.x))
+		if contacts[0] > 0 and is_instance_valid(stone):
+			contact_frames += 1
+			if contact_frames >= 9:
+				stone.queue_free()
+	check(contacts[0] > 0 and strikes[0] > 0 and peak_key_motion > 0.005, "fast hail physically moves the rotated key and strikes its string")
+	check(peak_tilt < 0.1, "a struck key stays aligned with its hinge at a distant, rotated placement (off-axis tilt %.3f rad)" % peak_tilt)
+	if is_instance_valid(stone):
+		stone.queue_free()
+	world.queue_free()

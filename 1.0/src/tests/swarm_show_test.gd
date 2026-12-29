@@ -1,0 +1,394 @@
+extends SceneTree
+
+var failures := 0
+
+
+func check(condition: bool, message: String) -> void:
+	if not condition:
+		failures += 1
+		printerr("FAIL: " + message)
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var prefix := ProjectSettings.globalize_path("user://swarm-show-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var midi_path := prefix + ".mid"
+	var file := FileAccess.open(midi_path, FileAccess.WRITE)
+	file.store_buffer(PackedByteArray([
+		77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224,
+		77, 84, 114, 107, 0, 0, 0, 20,
+		0, 255, 81, 3, 7, 161, 32, 0, 144, 60, 110,
+		129, 112, 128, 60, 0, 0, 255, 47, 0,
+	]))
+	file.close()
+	var scene = load("res://waves1.tscn").instantiate()
+	scene.use_preferences = false
+	scene.preferences_path = prefix + ".cfg"
+	root.add_child(scene)
+	await process_frame
+	scene.ocean.get_node("Water").map_size = 128
+	scene.island_controls.enabled.button_pressed = false
+	var first = scene.instruments.get_instrument("xylophone")
+	check(first.set_enabled(true).is_empty(), "enable the first instrument")
+	first.move_receiver(Vector3(-20, 6, 0))
+	var created: Dictionary = scene.instruments.create_instrument("mallet")
+	check(created.has("instrument"), "create the second instrument")
+	if not created.has("instrument"):
+		quit(1)
+		return
+	var second = created.instrument
+	second.move_receiver(Vector3(20, 6, 0))
+	var clouds = scene.get_node("Clouds")
+	var conductor_index: int = clouds.create_cloud()
+	var canopy_index: int = clouds.create_cloud()
+	var conductor = clouds.conductors[conductor_index]
+	var conductor_id: String = clouds.configurations[conductor_index].id
+	var canopy_id: String = clouds.configurations[canopy_index].id
+	check(conductor.set_enabled(true).is_empty(), "enable conductor")
+	check(conductor.set_route(canopy_id, [], [], true, 0, first.instrument_id).is_empty(), "assign first canopy route")
+	check(conductor.set_route(canopy_id, [], [], true, 0, second.instrument_id).is_empty(), "assign second canopy route")
+	for receiver in [first, second]:
+		receiver.emergence.duration = 0.4
+		check(receiver.emergence.prepare_submerged().is_empty(), "prepare a submerged instrument")
+	var config: Dictionary = scene.swarm.Show.DEFAULTS.duplicate(true)
+	config.conductor = conductor_id
+	config.playlist = [midi_path, midi_path, midi_path]
+	config.activate_order = [first.instrument_id, second.instrument_id]
+	config.deactivate_order = [second.instrument_id, first.instrument_id]
+	config.activation_hover = 0.2
+	config.deactivation_hover = 0.2
+	config.activation_depart = "delay"
+	config.activation_delay = 0.1
+	config.deactivation_depart = "wait"
+	config.song_gap = 0.2
+	config.hover_height = 2.0
+	var swarm = scene.swarm
+	check(swarm.configure({
+		"count": 64, "words": ["HI"], "home": [0.0, 10.0, 10.0], "center": [0.0, 10.0, 10.0],
+		"bounds": [10.0, 10.0, 10.0], "speed": 100.0, "formation": 0.25, "wander": 0.25,
+		"hold": 0.25, "loops": 1, "midi_trigger_distance": 20.0, "show": config,
+	}).is_empty(), "configure the complete show")
+	var legacy_state: Dictionary = swarm.state.duplicate(true)
+	legacy_state.show_motion = {"kind": "hover", "from": [0.0, 10.0, 0.0], "to": [0.0, 10.0, 0.0], "duration": 1.0}
+	check(swarm.apply_settings(legacy_state, true).is_empty(), "load a legacy recorded hover")
+	var legacy_cloud: PackedVector3Array = swarm.positions_at(0.5)
+	var legacy_flat := true
+	for point in legacy_cloud:
+		legacy_flat = legacy_flat and is_equal_approx(point.y, 10.0)
+	check(legacy_flat, "legacy recorded hovers preserve their original positions")
+	check(swarm.apply_settings(legacy_state).is_empty(), "restore live swarm settings")
+	var panel = scene.swarm_controls
+	panel.pressed.emit()
+	check(panel.playlist.text.contains(midi_path) and panel.visit_lists.activate_order.item_count == 2, "show UI restores playlist and instrument order")
+	panel.visit_lists.activate_order.select(1)
+	panel._move_visit("activate_order", -1)
+	check(panel._visit_ids("activate_order") == [second.instrument_id, first.instrument_id], "the instrument order can be changed in the panel")
+	panel._move_visit("activate_order", 1)
+	panel.playlist_dialog.files_selected.emit(PackedStringArray([midi_path]))
+	check(panel._playlist_paths().size() == 4, "the MIDI file picker appends selected files")
+	panel.playlist.text = "\n".join(config.playlist)
+	var unavailable: Dictionary = config.duplicate(true)
+	unavailable.activate_order.append("missing-instrument")
+	panel._load_visit_lists(unavailable)
+	check("missing-instrument" in panel._visit_ids("activate_order"), "unavailable saved instruments are not silently discarded")
+	panel._load_visit_lists(config)
+	await process_frame
+	check(panel.dialog.size.y <= root.size.y, "the scrollable show dialog fits the screen")
+	panel.dialog.hide()
+	var invalid: Dictionary = config.duplicate(true)
+	invalid.playlist = ["relative.mid"]
+	check(not swarm.Show.validate(invalid).is_empty(), "reject a relative MIDI path")
+	invalid = config.duplicate(true)
+	invalid.activate_order = [first.instrument_id, first.instrument_id]
+	check(not swarm.Show.validate(invalid).is_empty(), "reject duplicate visit identities")
+	var settings = scene.SettingsFile.new()
+	check(settings.export_settings(scene, prefix + ".json").is_empty(), "save show settings")
+	var saved: Dictionary = settings._snapshot(scene)
+	check(saved.swarm.show == config, "scene snapshot persists playlist, orders and timing")
+	var saved_config: Dictionary = config.duplicate(true)
+	scene.general_settings.default_buttons.swarm.pressed.emit()
+	var defaults: Dictionary = scene.general_settings.preferences.load_preferences(scene.preferences_path)
+	check(defaults.menus.swarm.show == saved_config, "swarm defaults persist the complete show configuration")
+	var transitions: Array[String] = []
+	var song_starts: Array = []
+	var song_lanes: Array = []
+	var song_results: Array = []
+	var previous_motion: Dictionary = {}
+	var paused_once := false
+	var checked_hover_cloud := false
+	var checked_flight_cloud := false
+	var last_tails := {}
+	var deactivation_time := -1.0
+	conductor.playback_started.connect(func():
+		song_starts.append([swarm.show_controller.song, first.emergence.state, second.emergence.state, swarm.show_controller.show_clock])
+		song_lanes.append(conductor.members.duplicate())
+	)
+	conductor.playback_ended.connect(func(completed: bool, _message: String):
+		if completed:
+			var results := []
+			for lane in song_lanes.back():
+				results.append([lane.played, lane.performance_notes.size(), lane.missed, lane.wrong_notes, lane.first_wrong_note.duplicate()])
+			song_results.append(results)
+	)
+	check(scene.take_capture.start(prefix + "-take.json", scene).is_empty(), "start recording a real show take")
+	panel.actions.start.pressed.emit()
+	check(swarm.show_controller.active, "the native Start control starts the swarm-led show: " + panel.message.text)
+	check(not swarm.show_controller.start().is_empty(), "starting an already active show is rejected")
+	var deadline := Time.get_ticks_msec() + 70000
+	var last := ""
+	while swarm.show_controller.active and Time.get_ticks_msec() < deadline:
+		await process_frame
+		var phase: String = swarm.show_controller.phase
+		var motion: Dictionary = swarm.state.show_motion.duplicate(true)
+		if not previous_motion.is_empty() and motion != previous_motion:
+			var new_start: PackedVector3Array = swarm.positions_at(0.0)
+			swarm.state.show_motion = previous_motion
+			var endpoint: float = float(motion.get("from_wander_time", previous_motion.duration))
+			if previous_motion.has("cloud_time") and motion.has("cloud_time"):
+				endpoint = float(motion.cloud_time) - float(previous_motion.cloud_time)
+			var old_end: PackedVector3Array = swarm.positions_at(endpoint)
+			swarm.state.show_motion = motion
+			for member in new_start.size():
+				check(new_start[member].distance_to(old_end[member]) < 0.001, "show phase transition keeps every member continuous")
+			if previous_motion.kind != "writing":
+				swarm.state.show_motion = previous_motion
+				var peak := 0.0
+				for fraction in [0.05, 0.25, 0.5, 0.75, 0.95]:
+					var sample: float = float(previous_motion.duration) * fraction
+					var before: PackedVector3Array = swarm.positions_at(sample)
+					var after: PackedVector3Array = swarm.positions_at(sample + 0.001)
+					for member in before.size():
+						peak = maxf(peak, before[member].distance_to(after[member]) / 0.001)
+				swarm.state.show_motion = motion
+				check(peak <= float(swarm.state.speed) * 1.01 + 0.01, "show travel respects the configured member speed")
+		previous_motion = motion
+		if not checked_flight_cloud and motion.kind == "visit":
+			var airborne: PackedVector3Array = swarm.positions_at(float(motion.duration) * 0.5)
+			var low := INF
+			var high := -INF
+			for point in airborne:
+				low = minf(low, point.y)
+				high = maxf(high, point.y)
+			check(high - low > 0.5, "flight to an instrument remains a three-dimensional cloud")
+			checked_flight_cloud = true
+		if not checked_hover_cloud and motion.kind == "hover":
+			var cloud: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
+			var later: PackedVector3Array = swarm.positions_at(swarm.state.elapsed + 0.5)
+			var low := INF
+			var high := -INF
+			var movement := 0.0
+			for member in cloud.size():
+				low = minf(low, cloud[member].y)
+				high = maxf(high, cloud[member].y)
+				movement = maxf(movement, cloud[member].distance_to(later[member]))
+			check(high - low > 0.5 and movement > 0.01, "hovering remains a moving three-dimensional cloud")
+			swarm.render_frame()
+			var rendered_low := INF
+			var rendered_high := -INF
+			for member in cloud.size():
+				var origin: Vector3 = swarm.body.multimesh.get_instance_transform(member).origin
+				rendered_low = minf(rendered_low, origin.y)
+				rendered_high = maxf(rendered_high, origin.y)
+			check(rendered_high - rendered_low > 0.5, "the rendered swarm retains vertical cloud depth")
+			var bounds: AABB = preload("res://island_asset_catalog.gd").model_bounds(first)
+			var raised_top: float = (first.global_transform * bounds).end.y
+			if first.emergence.state == "submerged":
+				raised_top += maxf(0.0, first.emergence._surface_height() - first.global_position.y)
+			check(low >= maxf(raised_top, scene.ocean.get_node("Water").global_position.y) + config.hover_height,
+				"the entire hover cloud clears the instrument at its raised height")
+			checked_hover_cloud = true
+		if not paused_once and first.emergence.is_active():
+			check(swarm.command("pause").is_empty(), "pause the running show")
+			var elapsed: float = first.emergence.elapsed
+			var swarm_elapsed: float = swarm.state.elapsed
+			await create_timer(0.3).timeout
+			check(is_equal_approx(first.emergence.elapsed, elapsed) and is_equal_approx(swarm.state.elapsed, swarm_elapsed), "pause freezes both the swarm and its instrument movement")
+			check(swarm.command("resume").is_empty(), "resume the running show")
+			paused_once = true
+		if swarm.show_controller.song > 0 and swarm.show_controller.score_finished:
+			for source in swarm.show_controller.song_sources:
+				if scene.get_node("Hail").has_ringing(source):
+					last_tails[swarm.show_controller.song] = swarm.show_controller.show_clock
+		if swarm.show_controller.direction == "deactivate" and deactivation_time < 0.0:
+			deactivation_time = swarm.show_controller.show_clock
+		var tag: String = phase + ":" + swarm.show_controller.direction + ":" + str(swarm.show_controller.index)
+		if tag != last:
+			transitions.append(tag)
+			last = tag
+	check(not swarm.show_controller.active and swarm.show_controller.last_status.contains("Show complete"), "show reaches its home finale: " + swarm.show_controller.last_status)
+	check(song_starts.size() == 3 and song_results.size() == 3, "playlist plays each MIDI exactly once")
+	check(paused_once, "a real activation was exercised during pause")
+	check(checked_hover_cloud, "the instrument hover cloud was exercised")
+	check(checked_flight_cloud, "the instrument flight cloud was exercised")
+	check(last_tails.has(2) and deactivation_time - float(last_tails.get(2, 0.0)) >= config.song_gap - 0.06,
+		"deactivation waits until the final audible tail and configured gap have finished")
+	if song_starts.size() == 3 and song_results.size() == 3:
+		check(song_starts[0][1] == "submerged" and song_starts[0][2] == "submerged", "intro starts before activation")
+		check(song_starts[1][1] == "surface" and song_starts[1][2] == "surface", "second song starts only after both rises finish")
+		check(last_tails.has(1) and float(song_starts[2][3]) - float(last_tails.get(1, 0.0)) >= config.song_gap - 0.06,
+			"the next song waits until the previous audible tail and configured gap have finished")
+		for results in [song_results[1], song_results[2]]:
+			for lane in results:
+				check(lane[0] == lane[1] and lane[2] == 0 and lane[3] == 0,
+					"each later-song note hits the intended surfaced instrument (played=%d expected=%d missed=%d wrong=%d first_wrong=%s)" % lane)
+	check(transitions.has("visit:activate:0") and transitions.has("visit:activate:1") and transitions.has("perform:activate:2"), "both activation visits precede sky writing")
+	check(transitions.has("visit:deactivate:0") and transitions.has("visit:deactivate:1") and transitions.has("home:deactivate:2"), "both deactivation visits precede return")
+	check(first.emergence.is_at_submerged_target() and second.emergence.is_at_submerged_target(), "the finale leaves both instruments submerged")
+	check(swarm.positions_at(swarm.state.elapsed)[0].distance_to(swarm.homes[0]) < 0.001, "the swarm returns to its configured home")
+	if scene.take_capture.active:
+		scene.take_capture.stop()
+	if song_lanes.size() == 3:
+		var lane: Node = song_lanes[2][0]
+		check(swarm.show_controller._impact_failure(lane).is_empty(), "correct impacts have no failure diagnostic")
+		lane.missed = 1
+		lane.played -= 1
+		var detail: String = swarm.show_controller._impact_failure(lane)
+		check(detail.contains(lane.instrument.instrument_label) and detail.contains("0/1 impacts") and detail.contains("1 expired"),
+			"expired impacts identify the instrument and counts")
+		lane.missed = 0
+		lane.played += 1
+		lane.wrong_notes = 1
+		lane.first_wrong_note = {"expected": 60, "actual": 61}
+		check(swarm.show_controller._impact_failure(lane).contains("expected MIDI 60; hit MIDI 61"),
+			"wrong-note diagnostics include the expected and actual pitch")
+		lane.first_wrong_note = {"expected": 60, "actual": -1}
+		swarm.show_controller.active = true
+		swarm.state.running = true
+		swarm.show_controller.phase = "perform"
+		swarm.show_controller.song = 2
+		swarm.show_controller.score_finished = true
+		swarm.show_controller._process(0.0)
+		check(not swarm.show_controller.active and swarm.show_controller.last_status.contains(lane.instrument.instrument_label)
+			and swarm.show_controller.last_status.contains("expected MIDI 60; hit water or another instrument"),
+			"a later-song wrong receiver still stops the show with an actionable diagnostic")
+		lane.wrong_notes = 0
+		lane.first_wrong_note.clear()
+	if "--export" in OS.get_cmdline_user_args():
+		var output := prefix + ".mp4"
+		var exporter = scene.offline_export
+		var export_status := [""]
+		exporter.status_changed.connect(func(message): export_status[0] = message)
+		var export_error: String = exporter.start(prefix + "-take.json", output, 320, 180, 1, scene)
+		check(export_error.is_empty(), "start offline show export: " + export_error)
+		var export_deadline := Time.get_ticks_msec() + 180000
+		while exporter.active and Time.get_ticks_msec() < export_deadline:
+			await process_frame
+		if exporter.active:
+			exporter.cancel()
+			export_deadline = Time.get_ticks_msec() + 10000
+			while exporter.active and Time.get_ticks_msec() < export_deadline:
+				await process_frame
+		check(export_status[0].begins_with("Saved ") and FileAccess.file_exists(output), "render captured show to MP4: " + export_status[0])
+		if FileAccess.file_exists(output):
+			var probe := []
+			var executable := "ffprobe"
+			var arguments := PackedStringArray(["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", output])
+			if OS.has_environment("FLATPAK_ID"):
+				executable = "/usr/bin/flatpak-spawn"
+				arguments = PackedStringArray(["--host", "ffprobe"]) + arguments
+			var probe_code := OS.execute(executable, arguments, probe, true)
+			check(probe_code == 0 and "\n".join(probe).contains("h264") and "\n".join(probe).contains("aac"), "export contains video and captured audio")
+			DirAccess.remove_absolute(output)
+	first.emergence.duration = 4.0
+	var restart_error: String = swarm.show_controller.start()
+	check(restart_error.is_empty(), "restart after a completed show: " + restart_error)
+	deadline = Time.get_ticks_msec() + 30000
+	while swarm.show_controller.active and swarm.show_controller.index == 0 and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(swarm.show_controller.active and first.emergence.is_active(), "delay departure leaves the first activation moving")
+	first.emergence.cancel("Test interruption.")
+	check(not swarm.show_controller.active and swarm.show_controller.last_status.contains("Test interruption"),
+		"an interrupted activation is reported after the swarm has departed")
+	check(first.emergence.prepare_submerged().is_empty(), "reset the interrupted instrument")
+	var kit_result: Dictionary = scene.instruments.create_instrument("drum_kit")
+	check(kit_result.has("instrument"), "create an unmatched acoustic drum kit")
+	var kit: Node3D = kit_result.instrument
+	kit.move_receiver(Vector3(0, 6, -25))
+	kit.emergence.duration = 0.4
+	check(kit.emergence.prepare_submerged().is_empty()
+		and conductor.set_route(canopy_id, [9], [], true, 0, kit.instrument_id).is_empty(), "assign a drum route with no matching MIDI channel")
+	config.playlist = [midi_path]
+	config.activate_order.append(kit.instrument_id)
+	config.deactivate_order.push_front(kit.instrument_id)
+	config.activation_depart = "wait"
+	config.deactivation_depart = "delay"
+	config.deactivation_delay = 0.0
+	first.emergence.duration = 2.0
+	check(swarm.configure({"show": config, "launch": 0.25, "return": 0.25}).is_empty(), "configure a one-song show with delayed deactivation")
+	check(swarm.show_controller.start().is_empty(), "start the one-song show")
+	var home_while_lowering := false
+	deadline = Time.get_ticks_msec() + 70000
+	while swarm.show_controller.active and Time.get_ticks_msec() < deadline:
+		await process_frame
+		if swarm.show_controller.phase == "home" and swarm.state.elapsed >= swarm.state.show_motion.duration and first.emergence.is_active():
+			home_while_lowering = true
+	check(home_while_lowering, "the swarm can return home before a delayed final lowering finishes")
+	check(not swarm.show_controller.active and swarm.show_controller.last_status.contains("Show complete") and first.emergence.is_at_submerged_target(),
+		"the one-song show finishes only after the final lowering completes")
+	check(swarm.show_controller.last_status.contains("Warning") and swarm.show_controller.last_status.contains(kit.instrument_label),
+		"the show retains a visible warning for the skipped drum route")
+	first.emergence.duration = 0.4
+	check(swarm.show_controller.start().is_empty(), "start a show for conductor removal coverage")
+	check(conductor.set_enabled(false).is_empty(), "disable the selected conductor during the show")
+	await process_frame
+	await process_frame
+	check(not swarm.show_controller.active and swarm.show_controller.last_status.contains("conductor"), "a removed or disabled conductor stops the show visibly")
+	check(conductor.set_enabled(true).is_empty(), "restore the conductor")
+	DirAccess.remove_absolute(midi_path)
+	check(swarm.show_controller.start().contains("Playlist"), "missing playlist files fail preflight")
+	var take = preload("res://take_file.gd").new()
+	check(take.load_take(prefix + "-take.json", scene).is_empty(), "the complete show take loads")
+	var seen := {}
+	if not take.data.is_empty():
+		for frame in take.data.performance:
+			if frame.has("swarm") and not frame.swarm.get("show_motion", {}).is_empty():
+				seen[frame.swarm.show_motion.kind] = true
+		check(seen.has("approach") and seen.has("visit") and seen.has("hover") and seen.has("writing") and seen.has("home"), "take records each choreography phase")
+		for frame in take.data.performance:
+			if frame.has("swarm") and not frame.swarm.get("show_motion", {}).is_empty():
+				var error: String = take.apply_at(frame.time, scene)
+				check(error.is_empty(), "seek a recorded show phase: " + error)
+		var interpolated := {}
+		for i in take.data.performance.size():
+			var frame: Dictionary = take.data.performance[i]
+			var recorded: Dictionary = frame.get("swarm", {})
+			var motion: Dictionary = recorded.get("show_motion", {})
+			if not recorded.get("running", false) or not motion.has("cloud_time") or motion.kind not in ["visit", "hover"] or interpolated.has(motion.kind):
+				continue
+			var next_time: float = take.data.duration
+			for j in range(i + 1, take.data.performance.size()):
+				if take.data.performance[j].has("swarm"):
+					next_time = float(take.data.performance[j].time)
+					break
+			var delta := minf(0.1, (next_time - float(frame.time)) * 0.5)
+			if delta <= 0.001:
+				continue
+			check(swarm.apply_settings(recorded, true).is_empty(), "load recorded cloud motion")
+			var expected: PackedVector3Array = swarm.positions_at(float(recorded.elapsed) + delta)
+			check(take.apply_at(float(frame.time) + delta, scene).is_empty(), "seek between cloud motion samples")
+			var replayed: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
+			var drift := 0.0
+			for member in expected.size():
+				drift = maxf(drift, expected[member].distance_to(replayed[member]))
+			check(drift < 0.001, "take seeking reproduces the moving cloud between samples")
+			interpolated[motion.kind] = true
+		check(interpolated.has("visit") and interpolated.has("hover"), "take seeks both flight and hover cloud motion")
+		if FileAccess.file_exists(take.audio_path):
+			DirAccess.remove_absolute(take.audio_path)
+	scene.queue_free()
+	await process_frame
+	var restored = load("res://waves1.tscn").instantiate()
+	restored.preferences_path = prefix + ".cfg"
+	root.add_child(restored)
+	await process_frame
+	check(restored.swarm.state.show == saved_config and not restored.swarm.state.running, "restart restores the show defaults without starting playback")
+	restored.queue_free()
+	await process_frame
+	for path in [midi_path, prefix + ".json", prefix + ".cfg", prefix + "-take.json"]:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+	print("Swarm-led ensemble show: ", "PASS" if failures == 0 else "FAIL")
+	quit(int(failures != 0))

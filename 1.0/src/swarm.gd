@@ -7,6 +7,7 @@ signal show_action_result(action: String, request_id: String, error: String)
 
 const Lettering = preload("res://swarm_font.gd")
 const Profiles = preload("res://swarm_profiles.gd")
+const Show = preload("res://swarm_show.gd")
 const DEFAULTS := {
 	"enabled": false, "profile": "firefly", "count": 500, "words": ["PEACE", "JOY"],
 	"home": [0.0, 4.0, 30.0], "center": [0.0, 55.0, -70.0],
@@ -19,6 +20,7 @@ const DEFAULTS := {
 	"mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "motion_version": 2, "blink_version": 2,
 	"midi_cloud_id": "", "midi_trigger_distance": 20.0,
 	"ensemble_conductor_id": "", "ensemble_action": "raise_then_play",
+	"show": Show.DEFAULTS, "show_motion": {},
 }
 const ENSEMBLE_ACTIONS := {"raise_then_play": "Raise then play", "raise": "Raise", "lower": "Lower"}
 const RANGES := {
@@ -30,7 +32,7 @@ const RANGES := {
 	"return": [0.25, 120.0], "loops": [0.0, 100.0], "elapsed": [0.0, 1000000000.0],
 	"midi_trigger_distance": [1.0, 1000.0],
 }
-const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor"]
+const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor", "show_motion"]
 const APPEARANCE := ["profile", "color", "color2", "brightness", "size", "blink_rate", "blink_version"]
 const ARRIVAL_SETTINGS := ["midi_cloud_id", "midi_trigger_distance", "ensemble_conductor_id", "ensemble_action"]
 const FLIGHT_SPREAD := 0.22
@@ -61,9 +63,13 @@ var last_usec := 0
 var proximity_armed := false
 var proximity_checked_time := 0.0
 var proximity_pending_completion := false
+var show_controller: Node
 
 
 func _ready() -> void:
+	show_controller = Show.new()
+	show_controller.name = "ShowController"
+	add_child(show_controller)
 	last_usec = Time.get_ticks_usec()
 	hide()
 
@@ -75,6 +81,28 @@ static func _number(value: Variant, low: float, high: float) -> bool:
 static func validate(data: Variant) -> String:
 	if not data is Dictionary or not data.get("enabled") is bool or not data.get("running") is bool:
 		return "Invalid swarm enabled/running state."
+	var show_error := Show.validate(data.get("show", Show.DEFAULTS))
+	if not show_error.is_empty():
+		return show_error
+	var motion: Variant = data.get("show_motion", {})
+	if not motion is Dictionary:
+		return "Invalid swarm show motion."
+	if not motion.is_empty():
+		if motion.get("kind") not in ["approach", "visit", "hover", "to_writing", "writing", "home"] \
+				or not _number(motion.get("duration"), 0.001, 1000000000.0):
+			return "Invalid swarm show motion phase."
+		for key in ["from", "to"]:
+			if not motion.get(key) is Array or motion[key].size() != 3:
+				return "Invalid swarm show motion position."
+			for value in motion[key]:
+				if not _number(value, -200000.0, 200000.0):
+					return "Invalid swarm show motion coordinate."
+		if motion.has("to_wander") and (not motion.to_wander is bool or motion.kind != "to_writing"):
+			return "Invalid swarm show motion target."
+		if motion.has("from_wander_time") and (motion.kind != "visit" or not _number(motion.from_wander_time, 0.0, 1000000000.0)):
+			return "Invalid swarm show motion origin."
+		if motion.has("cloud_time") and (motion.kind == "writing" or not _number(motion.cloud_time, 0.0, 1000000000.0)):
+			return "Invalid swarm show cloud time."
 	if data.get("profile") not in Profiles.PROFILES or data.get("start") not in ["home", "airborne"] or data.get("mode") not in ["show", "disperse", "return"]:
 		return "Invalid swarm profile, start or transport mode."
 	for key in ["motion_version", "blink_version"]:
@@ -137,12 +165,14 @@ func configure(values: Dictionary) -> String:
 	var error := _guard()
 	if not error.is_empty():
 		return error
+	if show_controller.active:
+		return "Stop the swarm show before applying its configuration."
 	for key in values:
 		if key not in DEFAULTS or key in TRANSPORT or key in ["motion_version", "blink_version"]:
 			return "Unknown or transport-only swarm setting: " + key
 	var candidate := state.duplicate(true)
 	candidate.merge(values, true)
-	candidate.merge({"enabled": true, "mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "motion_version": 2, "blink_version": 2}, true)
+	candidate.merge({"enabled": true, "mode": "show", "elapsed": 0.0, "running": false, "anchor": [], "show_motion": {}, "motion_version": 2, "blink_version": 2}, true)
 	return apply_settings(candidate)
 
 
@@ -162,6 +192,8 @@ func set_parameter(key: String, value: Variant) -> String:
 		return error
 	state = candidate
 	if not state.enabled:
+		if show_controller.active:
+			show_controller.stop("Show hidden.")
 		state.running = false
 		proximity_armed = false
 		proximity_pending_completion = false
@@ -174,7 +206,11 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 	var error := validate(data)
 	if not error.is_empty():
 		return error
+	if show_controller != null and show_controller.active:
+		show_controller.stop()
 	state = data.duplicate(true)
+	state.show = data.get("show", Show.DEFAULTS).duplicate(true)
+	state.show_motion = data.get("show_motion", {}).duplicate(true) if replay else {}
 	# Older takes keep their original motion and glow; ordinary old settings upgrade.
 	state.motion_version = int(data.get("motion_version", 1 if replay else 2))
 	state.blink_version = int(data.get("blink_version", 1 if replay else 2))
@@ -195,7 +231,7 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 func _configuration() -> Dictionary:
 	var result := {}
 	for key in DEFAULTS:
-		if key not in TRANSPORT and key not in APPEARANCE and key not in ARRIVAL_SETTINGS:
+		if key not in TRANSPORT and key not in APPEARANCE and key not in ARRIVAL_SETTINGS and key != "show":
 			result[key] = state[key]
 	return result
 
@@ -350,6 +386,11 @@ func preview_span() -> float:
 
 func phase_at(time: float) -> Dictionary:
 	_prepare()
+	if not state.get("show_motion", {}).is_empty():
+		var motion: Dictionary = state.show_motion
+		if motion.kind == "writing":
+			return _writing_phase(time)
+		return {"kind": motion.kind, "word": "", "progress": clampf(time / float(motion.duration), 0.0, 1.0)}
 	var stage: Dictionary
 	var remaining := maxf(0.0, time)
 	if state.mode != "show":
@@ -377,6 +418,17 @@ func phase_at(time: float) -> Dictionary:
 	return {"kind": "complete", "word": "", "progress": 1.0}
 
 
+func _writing_phase(time: float) -> Dictionary:
+	if time >= cycle_duration * int(state.loops):
+		return {"kind": "free", "word": "", "time": time, "progress": 0.0}
+	var remaining := fmod(maxf(0.0, time), cycle_duration)
+	for item in cycle:
+		if remaining < float(item.duration):
+			return _progress(item, remaining)
+		remaining -= float(item.duration)
+	return {"kind": "free", "word": "", "time": time, "progress": 0.0}
+
+
 func _progress(stage: Dictionary, time: float) -> Dictionary:
 	var result := stage.duplicate()
 	result.progress = clampf(time / float(stage.duration), 0.0, 1.0)
@@ -389,6 +441,27 @@ func _ease(value: float) -> float:
 
 func positions_at(time: float) -> PackedVector3Array:
 	var stage := phase_at(time)
+	var motion: Dictionary = state.get("show_motion", {})
+	if not motion.is_empty() and motion.kind != "writing":
+		var from := Vector3(motion.from[0], motion.from[1], motion.from[2])
+		var destination := Vector3(motion.to[0], motion.to[1], motion.to[2])
+		var start_cloud: PackedVector3Array = _wander_positions(float(motion.from_wander_time)) if motion.has("from_wander_time") else PackedVector3Array()
+		var end_cloud: PackedVector3Array = _wander_positions(0.0) if motion.get("to_wander", false) else PackedVector3Array()
+		var traveling_cloud: PackedVector3Array = _wander_positions(float(motion.cloud_time) + maxf(0.0, time)) if motion.has("cloud_time") else PackedVector3Array()
+		var cloud_center := _vector("center")
+		var result := PackedVector3Array()
+		for index in int(state.count):
+			var offset := _show_offset(index)
+			var start: Vector3 = start_cloud[index] if not start_cloud.is_empty() else from + offset
+			var end: Vector3 = end_cloud[index] if not end_cloud.is_empty() else destination + offset
+			if not traveling_cloud.is_empty():
+				var cloud_offset: Vector3 = traveling_cloud[index] - cloud_center
+				if start_cloud.is_empty() and motion.kind != "approach":
+					start = from + cloud_offset
+				if end_cloud.is_empty() and motion.kind != "home":
+					end = destination + cloud_offset
+			result.append(start.lerp(end, _ease(stage.progress)))
+		return result
 	if stage.kind == "complete":
 		return homes.duplicate()
 	if state.motion_version == 1:
@@ -421,6 +494,12 @@ func positions_at(time: float) -> PackedVector3Array:
 	return result
 
 
+func _show_offset(index: int) -> Vector3:
+	var angle := index * 2.39996323
+	var radius := sqrt((float(index) + 0.5) / float(state.count)) * float(state.home_spread)
+	return Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+
+
 func _legacy_positions(time: float, stage: Dictionary) -> PackedVector3Array:
 	if stage.kind == "free":
 		return _wander_positions(float(state.wander) * _ease(pingpong(float(stage.time) / float(state.wander), 1.0)))
@@ -447,6 +526,22 @@ func command(action: String) -> String:
 		return error
 	if action not in ["start", "resume", "pause", "disperse", "return"]:
 		return "Unknown swarm action: " + action
+	if action == "start" and not state.show.conductor.is_empty():
+		return show_controller.start()
+	if show_controller.active:
+		if action == "pause":
+			_advance()
+			state.running = false
+			show_controller.pause(true)
+			changed.emit()
+			return ""
+		if action == "resume":
+			state.running = true
+			last_usec = Time.get_ticks_usec()
+			show_controller.pause(false)
+			changed.emit()
+			return ""
+		show_controller.stop("Show interrupted.")
 	_advance()
 	_prepare()
 	if action == "start":
@@ -462,6 +557,7 @@ func command(action: String) -> String:
 		proximity_armed = false
 		proximity_pending_completion = false
 		var points := positions_at(state.elapsed)
+		state.show_motion = {}
 		state.anchor = []
 		for point in points:
 			state.anchor.append([point.x, point.y, point.z])
@@ -479,9 +575,11 @@ func preview(time: float) -> String:
 	var error := _guard()
 	if not error.is_empty():
 		return error
+	if show_controller.active:
+		return "Stop the swarm show before previewing."
 	if not _number(time, 0.0, preview_span()):
 		return "Choose a swarm preview time within the show."
-	state.merge({"enabled": true, "mode": "show", "elapsed": time, "running": false, "anchor": []}, true)
+	state.merge({"enabled": true, "mode": "show", "elapsed": time, "running": false, "anchor": [], "show_motion": {}}, true)
 	proximity_armed = false
 	proximity_pending_completion = false
 	last_usec = Time.get_ticks_usec()
@@ -500,7 +598,7 @@ func _advance() -> void:
 func _advance_time(delta: float) -> void:
 	if state.enabled and state.running and not paused and not replaying:
 		state.elapsed = minf(1000000000.0, float(state.elapsed) + delta)
-		if phase_at(state.elapsed).kind == "complete":
+		if state.get("show_motion", {}).is_empty() and phase_at(state.elapsed).kind == "complete":
 			proximity_pending_completion = proximity_armed
 			state.running = false
 
@@ -623,10 +721,13 @@ func render_frame() -> void:
 		box = box.expand(positions[index])
 	body.custom_aabb = box.grow(float(state.size) * 4.0)
 	lights.custom_aabb = body.custom_aabb
-	material.set_shader_parameter("color", Color(state.color[0], state.color[1], state.color[2]))
-	material.set_shader_parameter("color2", Color(state.color2[0], state.color2[1], state.color2[2]))
+	var hovering: bool = state.get("show_motion", {}).get("kind", "") == "hover"
+	var primary: Array = state.show.flash_color if hovering else state.color
+	var secondary: Array = state.show.flash_color if hovering else state.color2
+	material.set_shader_parameter("color", Color(primary[0], primary[1], primary[2]))
+	material.set_shader_parameter("color2", Color(secondary[0], secondary[1], secondary[2]))
 	material.set_shader_parameter("brightness", state.brightness)
 	material.set_shader_parameter("clock", state.elapsed)
-	material.set_shader_parameter("blink", Profiles.PROFILES[state.profile].blink)
-	material.set_shader_parameter("blink_rate", state.blink_rate)
-	material.set_shader_parameter("legacy_blink", state.blink_version == 1)
+	material.set_shader_parameter("blink", hovering or Profiles.PROFILES[state.profile].blink)
+	material.set_shader_parameter("blink_rate", 2.0 if hovering else state.blink_rate)
+	material.set_shader_parameter("legacy_blink", not hovering and state.blink_version == 1)

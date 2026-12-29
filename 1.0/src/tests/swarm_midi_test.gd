@@ -52,7 +52,8 @@ func _run() -> void:
 	check(panel._selected_cloud(panel.midi_cloud) == id and is_equal_approx(panel.fields.midi_trigger_distance.value, 20.0), "native panel selects the linked cloud and threshold")
 	panel.fields.midi_trigger_distance.value = 15.0
 	panel.actions.apply.pressed.emit()
-	check(swarm.state.midi_cloud_id == id and is_equal_approx(swarm.state.midi_trigger_distance, 15.0), "native Apply saves the chosen cloud and staged threshold")
+	check(swarm.state.midi_cloud_id.is_empty() and is_equal_approx(swarm.state.midi_trigger_distance, 15.0), "native Apply uses the new show and saves the staged threshold")
+	check(swarm.configure({"midi_cloud_id": id}).is_empty(), "restore the legacy cue for compatibility coverage")
 	panel.dialog.hide()
 	var settings = scene.SettingsFile.new()
 	var saved: Dictionary = settings._snapshot(scene)
@@ -288,8 +289,12 @@ func _check_ensemble_cue(scene: Node, musician_index: int, prefix: String) -> vo
 	panel.ensemble_conductor.item_selected.emit(1)
 	panel.start_mode.select(1)
 	panel._action("apply")
-	check(swarm.state.ensemble_conductor_id == id and swarm.state.midi_cloud_id.is_empty()
-		and swarm.settings_snapshot().ensemble_action == "raise_then_play", "panel applies the conductor cue and clears the MIDI-only link")
+	check(swarm.state.show.conductor == id and swarm.state.ensemble_conductor_id.is_empty() and swarm.state.midi_cloud_id.is_empty(),
+		"panel selects the conductor for the new show and clears legacy cues")
+	var legacy_show: Dictionary = swarm.state.show.duplicate(true)
+	legacy_show.conductor = ""
+	check(swarm.configure({"show": legacy_show, "ensemble_conductor_id": id, "start": "airborne"}).is_empty(),
+		"restore the legacy ensemble cue for compatibility coverage")
 	instrument.emergence.duration = 0.5
 	check(instrument.emergence.prepare_submerged().is_empty(), "submerge the ensemble for the arrival cue")
 	check(swarm.command("start").is_empty(), "arm Raise then play")

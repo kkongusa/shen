@@ -30,6 +30,7 @@ var paused := false
 var members: Array[Node] = []
 var canopy_lanes: Array[Node] = []
 var member_routes: Array = []
+var playback_warnings: Array[String] = []
 var status := "Choose a MIDI file and select musician clouds."
 var staging_settings: Dictionary = Stage.DEFAULTS.duplicate(true)
 var natural_canopy := false
@@ -484,15 +485,11 @@ func canopy_timing(plan: Dictionary, events: Array) -> Dictionary:
 		var index: int = manager.find_cloud_index(route.cloud_id)
 		var group: Dictionary = plan.groups[index]
 		var points := {}
-		var matched := false
 		for event in events:
 			if not matches_route(event, route):
 				continue
-			matched = true
 			if group.maps[route.instrument_id].has(int(event.note)):
 				points[int(event.note)] = group.maps[route.instrument_id][int(event.note)]
-		if not matched:
-			return {"error": "No MIDI notes match the Rain Canopy route for %s." % route_instrument(route).instrument_label}
 		if points.is_empty():
 			continue
 		var score: Node = manager.emitters[index]
@@ -589,6 +586,7 @@ func play(saved_canopy_plan: Dictionary = {}) -> String:
 	var prepared := []
 	var skipped := 0
 	var canopy_skips := PackedStringArray()
+	var warnings: Array[String] = []
 	var timing := canopy_timing(canopy, source_notes)
 	if timing.has("error"):
 		return timing.error
@@ -599,11 +597,16 @@ func play(saved_canopy_plan: Dictionary = {}) -> String:
 		var musician = manager.emitters[index]
 		if musician.cloud == cloud or manager.conductors[index].enabled:
 			return "A conductor cannot conduct itself or another conductor."
-		if musician.active or is_instance_valid(musician.conductor_owner) or manager.canopy_busy(musician.cloud):
-			return "Cloud %d is already playing or reserved." % (index + 1)
 		var instrument := route_instrument(route)
 		if not is_instance_valid(instrument) or not instrument.enabled or not manager.get_node("../Instruments").objects.has(instrument):
 			return "Cloud %d needs an enabled instrument reference." % (index + 1)
+		var routed_notes: Array[Dictionary] = []
+		for note in source_notes:
+			if matches_route(note, route):
+				routed_notes.append(note)
+		if routed_notes.is_empty():
+			warnings.append("%s: no MIDI notes match its channel/track route." % instrument.instrument_label)
+			continue
 		var target: String = route.get("instrument_id", "")
 		if target.is_empty() and musician.launch_map.is_empty():
 			var calibration: String = musician.calibrate()
@@ -613,24 +616,24 @@ func play(saved_canopy_plan: Dictionary = {}) -> String:
 		var events: Array[Dictionary] = []
 		var route_skips := 0
 		var offset := float(route.offset_ms) / 1000.0
-		for note in source_notes:
-			if matches_route(note, route):
-				if points.has(int(note.note)):
-					var event: Dictionary = note.duplicate()
-					event.time = float(note.time) + offset
-					events.append(event)
-				else:
-					skipped += 1
-					route_skips += 1
+		for note in routed_notes:
+			if points.has(int(note.note)):
+				var event: Dictionary = note.duplicate()
+				event.time = float(note.time) + offset
+				events.append(event)
+			else:
+				skipped += 1
+				route_skips += 1
 		if not target.is_empty() and route_skips > 0:
 			canopy_skips.append("%s: %d" % [instrument.instrument_label, route_skips])
-			if events.is_empty():
-				continue
 		if events.is_empty():
-			return "Cloud %d has no playable notes for its route." % (index + 1)
+			warnings.append("%s: no matching notes are in its playable range." % instrument.instrument_label)
+			continue
+		if musician.active or is_instance_valid(musician.conductor_owner) or manager.canopy_busy(musician.cloud):
+			return "Cloud %d is already playing or reserved." % (index + 1)
 		prepared.append({"score": musician, "events": events, "index": index, "offset": offset, "route": route, "target": target, "points": points})
 	if prepared.is_empty():
-		return "No playable notes in the Rain Canopy routes. Out of range: " + ", ".join(canopy_skips)
+		return "No playable notes in the assigned routes. " + " ".join(warnings)
 	fit_canopies(canopy)
 	var started: Array[Node] = []
 	var lead := 0.0
@@ -660,6 +663,9 @@ func play(saved_canopy_plan: Dictionary = {}) -> String:
 	lead_time = lead
 	active = true
 	paused = false
+	playback_warnings = warnings
+	for warning in playback_warnings:
+		print("Warning: Skipping instrument route: " + warning)
 	playback_started.emit()
 	var cloud_count := {}
 	for route in member_routes:
@@ -668,6 +674,8 @@ func play(saved_canopy_plan: Dictionary = {}) -> String:
 		else "Conducting %d clouds; %d routed notes outside their instruments were skipped." % [members.size(), skipped]
 	if not canopy_skips.is_empty():
 		message += " Rain Canopy skips per instrument: " + ", ".join(canopy_skips) + "."
+	if not playback_warnings.is_empty():
+		message += " Warning: skipped instrument routes: " + " ".join(playback_warnings)
 	_status(message)
 	return ""
 

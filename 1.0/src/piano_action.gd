@@ -27,13 +27,18 @@ func _ready() -> void:
 
 	key = RigidBody3D.new()
 	key.mass = 30.0
+	var width := 0.13 if sharp else 0.20
+	var length := 1.3 if sharp else 2.0
+	var pivot_inertia := key.mass * (0.1 * 0.1 + length * length) / 12.0
+	# Stabilize the thin key against roll while preserving its playing-axis inertia.
+	key.inertia = Vector3(pivot_inertia, key.mass * (width * width + length * length) / 12.0, pivot_inertia)
 	key.can_sleep = false
 	key.gravity_scale = 0.0
 	key.angular_damp = 8.0
 	key.collision_layer = KEY_LAYER
 	key.collision_mask = HAIL_LAYER
 	add_child(key)
-	_add_box(key, Vector3(0.13 if sharp else 0.20, 0.10, 1.3 if sharp else 2.0), Vector3.ZERO)
+	_add_box(key, Vector3(width, 0.10, length), Vector3.ZERO)
 	_add_hinge(frame, key, Vector3.ZERO, -0.1, 0.1)
 
 	hammer = RigidBody3D.new()

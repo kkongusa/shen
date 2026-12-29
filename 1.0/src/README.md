@@ -1291,8 +1291,11 @@ For `cloudline_groove.mid`, assign `melodic` to the mallet cloud and `10` to
 the drum-kit cloud, leaving both track filters as `*`. Those are the defaults
 when selecting mallet and drum-kit clouds. Channel and track filters are both
 applied if specified; notes outside a musician's launch map are skipped and
-counted. A cloud may be assigned to more than one conductor, but only one can
-use it at a time. Missing, disabled, busy, or unplayable musicians prevent the
+counted. An instrument whose route matches no notes, or whose matching notes
+are all outside its range, is skipped with a warning while other routes play.
+If no routes can play, playback reports an error. A cloud may be assigned to
+more than one conductor, but only one can use it at a time. Missing, disabled,
+busy, or otherwise unplayable musicians prevent the
 ensemble from starting; stopping or removing a musician stops the ensemble.
 The conductor's score, cloud assignments, filters, timing offsets and loop setting are saved
 with cloud settings, but playback does not resume automatically after loading.
@@ -1817,17 +1820,35 @@ the calibrated, stationary instrument to preserve the original song's notes and 
 
 ### Swarm sky show
 
-Open **Swarm...**. Choose **Drones** or **Fireflies**, enter one phrase per line,
-then click **Put show ahead** and **Apply configuration**. **Start / restart**
-runs the applied show:
+Open **Swarm...** to configure a swarm-led Rain Canopy show:
 
-**Launch from home -> wander -> form phrase -> hold -> disperse -> next phrase
--> return home.**
+1. Enable the instruments and configure an enabled cloud conductor with Rain
+   Canopy routes targeting them. Set each instrument's emergence settings and
+   use **Prepare submerged** or the conductor's **Lower ensemble** to fully
+   submerge it. Instruments must not overlap in a way that causes hail intended
+   for one instrument to hit another.
+2. Select the **Rain Canopy conductor**. Add MIDI files in playlist order, one
+   absolute path per line, or use **Add MIDI files...**. The first is a short
+   sacrificial intro; its early notes can fall while instruments are submerged.
+3. Use **Refresh assigned instruments**, then reorder the activation and
+   deactivation lists separately. Each list must contain every assigned
+   instrument exactly once. Set the hover times, flash color and departure
+   behavior for each direction.
+4. Choose **Drones** or **Fireflies**, enter one phrase per line, position home
+   and the word center, and click **Apply configuration**, then **Start**.
 
-Alternatively choose **Already airborne** to start dispersed. **Sequence repeats**
-sets the number of complete phrase cycles; 0 repeats indefinitely until you
-choose **Return home**. Completed returns hide the members at their home slots.
-Home is a position and radius, not an automatically generated hut, hive or cave.
+The swarm flies from home toward the word center and starts the intro when it
+enters **Intro cue distance**. It visits each instrument, flashes while hovering,
+and triggers its rise. Once all instruments have reached their playing positions
+and the intro's audible tail and configured gap have finished, the next MIDI
+begins. The swarm writes the phrases while the playlist continues. After both
+the writing and the playlist, including the final audible tail and gap, finish,
+it visits the instruments in deactivation order, lowers them and returns home.
+The show completes only when outstanding lowering movements finish.
+
+**Sky-writing sequence repeats** is finite and applies to the phrases, not the
+playlist. Home is a position and radius, not an automatically generated hut,
+hive or cave.
 
 Controls:
 
@@ -1839,15 +1860,28 @@ Controls:
   region. Cloud dimensions describe a soft ellipsoidal envelope, not a box.
   **Home at camera** copies the current camera location into the form.
   Place the region and routes clear of terrain, water and buildings.
-- Launch, formation/disperse and return times are **minimums**. They grow as
-  necessary to respect maximum travel speed, including bends, member staggering
-  and motion within the cloud; curved flights can take longer than straight ones.
-  Hold and wandering intervals are configurable separately.
-- **Hold / Resume** stop/continue the show clock. **Show preview (%)** scrubs a
-  held composition; an indefinitely repeating show's slider covers its first
-  cycle. **Disperse** interrupts from current positions and keeps wandering.
-  **Return home** can interrupt that wandering or any current formation.
-  **Hide** stops and hides the show. Start restarts the entire sequence.
+- Launch, formation/disperse and return times are **minimums**; travel grows
+  as necessary to respect maximum travel speed. Hold and wandering intervals
+  are configurable separately.
+- For activation and deactivation independently, choose to wait until the
+  instrument reaches its target or depart after the specified delay. A delayed
+  departure can leave movement in progress while the swarm visits another
+  instrument. The swarm remains a moving 3D cloud in flight and during visits;
+  its height above an instrument includes clearance for the cloud's height.
+  Interruptions and missing instruments are reported in the panel.
+- **Delay after audible song tail** is measured after the conductor finishes
+  and its instrument sounds stop ringing, including after the final song.
+  Later songs start only after all instruments have risen. Physical missed or
+  wrong-instrument impacts during a later song stop the show with an error
+  identifying each affected instrument, impact counts and the first wrong
+  pitch or receiver. The error is also printed to the Godot log; skipped-route
+  warnings are separate from physical impact failures.
+- **Hold / Resume** pause/continue the swarm, conductor and show-triggered
+  instrument movements; hail already in flight continues moving. **Sky-writing
+  preview (%)** previews the lettering, not the full show. **Disperse** and
+  **Return home** interrupt the show. **Hide** stops and hides it. On
+  interruption, existing instrument movements continue; reset/submerge the
+  instruments before starting another show.
 - Member count (32-1000), scale, two glow colors, brightness and variation seed
   control appearance. Drones use procedural quadcopter geometry and steady
   lights; fireflies use small bodies, blinking soft sprites and subtle held-word
@@ -1859,71 +1893,15 @@ Controls:
   readable. Increase the rate for a busier sparkle, reduce it for quieter
   blinking, or choose **0** for steady lights. Drones always stay steadily lit.
   Like other panel edits, apply the configuration to use the new value.
-- **Cloud MIDI on arrival** optionally links one existing cloud's MIDI transport.
-  First configure that cloud and its MIDI/reference instrument under **Clouds...**,
-  then select the cloud here. **Arrival cue distance (m)** is the distance from
-  the swarm's member centroid to the **word center**, not the distance to the
-  cloud object. The default is **20 m** (range 1–1000 m). Apply the configuration
-  before starting. During the outbound launch, the first entry into this radius
-  starts the selected cloud once; a home already inside the radius triggers
-  immediately. **Already airborne** triggers immediately regardless of distance.
-  If the actual moving centroid never enters the radius by the end of launch,
-  the cue reports that it was missed; increase the distance if necessary.
-- **Ensemble cue on arrival** is an alternative to **Cloud MIDI on arrival**.
-  Choose an enabled conductor and select **Raise**, **Lower**, or
-  **Raise then play**, then **Apply configuration**. The cue uses the conductor's
-  existing instrument assignments and emergence settings. **Raise then play**
-  starts the score only after all instruments reach their playing positions;
-  it plays without moving them if they are already there. An interrupted rise
-  reports the instrument and does not start MIDI. A cue already sent to the
-  conductor continues independently of the swarm. For a take, calibrate ordinary
-  musician clouds at the intended playing height before submerging. Use faithful
-  take replay to preserve the captured swarm and ensemble choreography together.
-
-The cue starts the cloud's existing MIDI/hail transport, not direct MIDI audio.
-A configured conductor cloud can be selected to start its whole ensemble.
-Hail flight time, the file's leading silence and the cloud's custom silence
-settings can delay the first audible note. Start/restart arms one cue for the
-new show; phrase loops do not retrigger it. Hold/resume preserves an armed cue,
-while preview scrubbing, Hide, Disperse or Return home cancel it. Once MIDI
-starts, its transport is independent: holding or returning the swarm does not
-pause or stop the music. A successful cloud start stops main WAV playback, as
-when playing that cloud manually, but leaves other cloud transports alone.
-Missing clouds, unplayable MIDI or an already-playing cloud report an error and
-leave the swarm running; the cue does not retry or restart that cloud.
-Scene and swarm defaults save the cloud's stable identity and distance; save the
-cloud setup too. Missing saved clouds remain visibly marked in the selector.
-Takes capture the resulting hail, impacts and mixed audio; seeking or rendering
-a take never re-triggers the live cloud MIDI.
-
-For show integration, the swarm emits `launch_proximity_reached` once per
-started show when it reaches the configured distance (immediately for an
-airborne start), and `launch_proximity_missed` if launch ends outside it.
-These events can be observed without linking a cloud; the scene coordinates
-the optional arrival action separately. Preview scrubbing and take replay do
-not emit these events. The distance remains the **Arrival cue distance (m)**
-setting, including when no cloud is selected.
-
-The swarm and each cloud's MIDI emitter expose an initial shared show-action
-contract: `request_show_action(action, request_id)` emits
-`show_action_result(action, request_id, error)`. An empty error means the
-request was accepted, not that playback or movement has finished; unknown or
-failed actions report an error. Results are emitted synchronously, so connect
-before requesting an action. The swarm supports `start`, `resume`, `pause`,
-`disperse` and `return`; the cloud MIDI emitter currently supports `play`.
-The arrival coordinator connects the proximity signal to either the selected
-emitter's `play` action or the conductor's `raise`, `lower`, or `raise_then_play`
-action. The conductor separately emits `show_action_finished` when the requested
-movement (and MIDI start, if requested) finishes or fails.
-This is a starting point for show composition, not yet a full show DSL.
-
-Launches and returns follow a shared curved, leader-style route. Members leave
-and arrive at slightly different times, gather into a loose traveling cluster,
-and weave individually rather than stretching into a rectangular fan. At the
-destination they circulate through a centrally concentrated, breathing cloud.
-The cloud keeps evolving between phrases and during indefinite dispersal,
-without flat boundary faces, synchronized reversals or replaying one short path
-backward. Members still settle into precise lettering when forming a phrase.
+The playlist uses the conductor's physical hail playback, not direct MIDI
+audio. Flight time and MIDI leading silence can delay the first audible note.
+Conductor routes may intentionally filter channels or tracks and may skip
+notes outside an instrument's range. Routes with no playable notes are skipped
+with a warning; the remaining instruments continue. Warnings stay visible in
+the show status, and a song with no playable routes stops with an error.
+Starting a playlist item stops main WAV playback, as when playing the conductor
+manually. Scene and swarm defaults save stable conductor/instrument identities
+and absolute playlist paths; keep the referenced files available.
 
 The original built-in **5x7 dot lettering** supports uppercase A-Z, digits,
 spaces and `- . ! ? : '`. Typed lowercase is converted to uppercase. There can
@@ -1942,10 +1920,10 @@ the exact seeded composition and playhead but leave transport held, even if it
 was running when saved. Earlier compatible scenes without swarm data load with
 it off. Main preview pause freezes it and disables edits.
 
-Takes capture configuration, transport changes and interrupted-flight anchors.
+Takes capture configuration, show phases, transport changes and interrupted-flight anchors.
 Positions, profile variation and blinking derive from the saved seed and
 playhead, so backward seeking and offline MP4 rendering do not depend on frame
-rate or a physics simulation. There is no swarm audio in this version.
+rate or a physics simulation. Recorded audio includes the canopy's instrument sounds.
 Motion is versioned so older recorded takes retain their original choreography
 and timing. Ordinary older scene/default settings adopt the cloud motion when
 loaded; applying a configuration also upgrades an explicitly legacy show.

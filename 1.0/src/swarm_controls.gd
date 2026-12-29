@@ -9,8 +9,8 @@ const LABELS := {
 	"home_spread": "Home radius (m)", "speed": "Maximum travel speed (m/s)",
 	"launch": "Minimum launch time (s)", "formation": "Minimum formation/disperse (s)",
 	"hold": "Word hold time (s)", "wander": "Wandering interval (s)",
-	"return": "Minimum return time (s)", "loops": "Sequence repeats (0 = forever)", "seed": "Variation seed",
-	"midi_trigger_distance": "Arrival cue distance (m)",
+	"return": "Minimum return time (s)", "loops": "Sky-writing sequence repeats", "seed": "Variation seed",
+	"midi_trigger_distance": "Intro cue distance (m)",
 }
 
 @onready var app = get_node("../../../../..")
@@ -31,6 +31,13 @@ var message: Label
 var activity: Label
 var refreshing := false
 var dragging := false
+var playlist: TextEdit
+var playlist_dialog: FileDialog
+var visit_lists: Dictionary = {}
+var visit_fields: Dictionary = {}
+var departure: Dictionary = {}
+var flash_color: ColorPickerButton
+var show_actions: Array[Button] = []
 
 
 func _ready() -> void:
@@ -51,7 +58,7 @@ func _ready() -> void:
 	var row := HFlowContainer.new()
 	layout.add_child(row)
 	for pair in [
-		["apply", "Apply configuration"], ["start", "Start / restart"], ["resume", "Resume"],
+		["apply", "Apply configuration"], ["start", "Start"], ["resume", "Resume"],
 		["pause", "Hold"], ["disperse", "Disperse"], ["return", "Return home"], ["hide", "Hide"],
 	]:
 		var button := Button.new()
@@ -64,7 +71,7 @@ func _ready() -> void:
 	progress = HSlider.new()
 	progress.max_value = 100.0
 	progress.step = 0.1
-	_row(layout, "Show preview (%)").add_child(progress)
+	_row(layout, "Sky-writing preview (%)").add_child(progress)
 	progress.custom_minimum_size.x = 280
 	progress.value_changed.connect(func(value):
 		if not refreshing:
@@ -80,16 +87,19 @@ func _ready() -> void:
 	start_mode.add_item("Leave home")
 	start_mode.add_item("Already airborne")
 	_row(layout, "Starting arrangement").add_child(start_mode)
+	start_mode.get_parent().hide()
 	midi_cloud = OptionButton.new()
 	midi_cloud.custom_minimum_size.x = 280
 	_row(layout, "Cloud MIDI on arrival").add_child(midi_cloud)
+	midi_cloud.get_parent().hide()
 	ensemble_conductor = OptionButton.new()
 	ensemble_conductor.custom_minimum_size.x = 280
-	_row(layout, "Ensemble cue on arrival").add_child(ensemble_conductor)
+	_row(layout, "Rain Canopy conductor").add_child(ensemble_conductor)
 	ensemble_action = OptionButton.new()
 	for label in Swarm.ENSEMBLE_ACTIONS.values():
 		ensemble_action.add_item(label)
 	_row(layout, "Ensemble action").add_child(ensemble_action)
+	ensemble_action.get_parent().hide()
 	midi_cloud.item_selected.connect(func(index):
 		if index > 0:
 			ensemble_conductor.select(0)
@@ -97,7 +107,9 @@ func _ready() -> void:
 	ensemble_conductor.item_selected.connect(func(index):
 		if index > 0:
 			midi_cloud.select(0)
+		_sync_visit_lists()
 	)
+	_show_configuration(layout)
 	words = TextEdit.new()
 	words.custom_minimum_size = Vector2(550, 95)
 	layout.add_child(words)
@@ -124,6 +136,8 @@ func _ready() -> void:
 	for key in LABELS:
 		var number := SpinBox.new()
 		number.min_value = Swarm.RANGES[key][0]
+		if key == "loops":
+			number.min_value = 1.0
 		number.max_value = Swarm.RANGES[key][1]
 		number.step = 1.0 if key in ["count", "loops", "seed"] else 0.05
 		number.custom_minimum_size.x = 150
@@ -152,6 +166,137 @@ func _ready() -> void:
 
 func _selected_cloud(picker: OptionButton) -> String:
 	return str(picker.get_selected_metadata()) if picker.selected >= 0 else ""
+
+
+func _show_configuration(layout: VBoxContainer) -> void:
+	var note := Label.new()
+	note.text = "Playlist: one absolute MIDI path per line. The first is the sacrificial intro."
+	layout.add_child(note)
+	playlist = TextEdit.new()
+	playlist.custom_minimum_size = Vector2(550, 76)
+	layout.add_child(playlist)
+	playlist_dialog = FileDialog.new()
+	playlist_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILES
+	playlist_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	playlist_dialog.add_filter("*.mid, *.midi", "MIDI files")
+	add_child(playlist_dialog)
+	playlist_dialog.files_selected.connect(func(paths):
+		var lines := _playlist_paths()
+		for path in paths:
+			lines.append(path)
+		playlist.text = "\n".join(lines)
+	)
+	var browse := Button.new()
+	browse.text = "Add MIDI files..."
+	layout.add_child(browse)
+	show_actions.append(browse)
+	browse.pressed.connect(func(): playlist_dialog.popup_centered_ratio(0.8))
+	var refresh := Button.new()
+	refresh.text = "Refresh assigned instruments"
+	refresh.tooltip_text = "Synchronize both orders with the selected conductor, removing unavailable entries."
+	layout.add_child(refresh)
+	show_actions.append(refresh)
+	refresh.pressed.connect(_sync_visit_lists)
+	for pair in [["activate_order", "Activation order"], ["deactivate_order", "Deactivation order"]]:
+		var row := _row(layout, pair[1])
+		var list := ItemList.new()
+		list.custom_minimum_size = Vector2(280, 100)
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(list)
+		visit_lists[pair[0]] = list
+		var buttons := VBoxContainer.new()
+		row.add_child(buttons)
+		for step in [-1, 1]:
+			var button := Button.new()
+			button.text = "Up" if step < 0 else "Down"
+			buttons.add_child(button)
+			show_actions.append(button)
+			button.pressed.connect(func(): _move_visit(pair[0], step))
+	for key in ["activation_hover", "deactivation_hover", "activation_delay", "deactivation_delay", "song_gap", "hover_height"]:
+		var field := SpinBox.new()
+		field.min_value = 0.5 if key == "hover_height" else 0.0
+		field.max_value = 200.0 if key == "hover_height" else 3600.0
+		field.step = 0.1
+		field.custom_minimum_size.x = 150
+		var title: String = {
+			"activation_hover": "Activation hover (s)", "deactivation_hover": "Deactivation hover (s)",
+			"activation_delay": "Activation departure delay (s)", "deactivation_delay": "Deactivation departure delay (s)",
+			"song_gap": "Delay after audible song tail (s)", "hover_height": "Hover above instrument / water (m)",
+		}[key]
+		_row(layout, title).add_child(field)
+		visit_fields[key] = field
+	for pair in [["activation_depart", "After activation trigger"], ["deactivation_depart", "After deactivation trigger"]]:
+		var choice := OptionButton.new()
+		choice.add_item("Wait for movement to finish")
+		choice.add_item("Depart after configured delay")
+		_row(layout, pair[1]).add_child(choice)
+		departure[pair[0]] = choice
+	flash_color = ColorPickerButton.new()
+	flash_color.edit_alpha = false
+	flash_color.custom_minimum_size = Vector2(150, 28)
+	_row(layout, "Instrument-visit flash color").add_child(flash_color)
+
+
+func _playlist_paths() -> Array:
+	var result := []
+	for line in playlist.text.split("\n"):
+		if not line.strip_edges().is_empty():
+			result.append(line.strip_edges())
+	return result
+
+
+func _visit_ids(key: String) -> Array:
+	var result := []
+	var list: ItemList = visit_lists[key]
+	for index in list.item_count:
+		result.append(list.get_item_metadata(index))
+	return result
+
+
+func _move_visit(key: String, step: int) -> void:
+	var list: ItemList = visit_lists[key]
+	var selection := list.get_selected_items()
+	if selection.is_empty():
+		return
+	var index: int = selection[0]
+	var destination := index + step
+	if destination < 0 or destination >= list.item_count:
+		return
+	list.move_item(index, destination)
+	list.select(destination)
+
+
+func _sync_visit_lists(preserve_unavailable: bool = false) -> void:
+	var clouds = app.get_node("Clouds")
+	var cloud_index: int = clouds.find_cloud_index(_selected_cloud(ensemble_conductor))
+	var assigned := {}
+	if cloud_index >= 0:
+		var conductor = clouds.conductors[cloud_index]
+		for route in conductor.routes:
+			var instrument: Node3D = conductor.route_instrument(route)
+			if is_instance_valid(instrument):
+				assigned[instrument.instrument_id] = instrument.instrument_label
+	for key in visit_lists:
+		var list: ItemList = visit_lists[key]
+		var order := _visit_ids(key)
+		list.clear()
+		for id in assigned:
+			if id not in order:
+				order.append(id)
+		for id in order:
+			if assigned.has(id) or preserve_unavailable:
+				list.add_item(assigned.get(id, "Unavailable: " + id))
+				list.set_item_metadata(list.item_count - 1, id)
+
+
+func _load_visit_lists(config: Dictionary) -> void:
+	for key in visit_lists:
+		var list: ItemList = visit_lists[key]
+		list.clear()
+		for id in config[key]:
+			list.add_item(id)
+			list.set_item_metadata(list.item_count - 1, id)
+	_sync_visit_lists(true)
 
 
 func _cloud_choices(picker: OptionButton, selected: String, conductors_only: bool = false) -> void:
@@ -203,8 +348,16 @@ func _load() -> void:
 	profile.select(Swarm.Profiles.PROFILES.keys().find(swarm.state.profile))
 	start_mode.select(0 if swarm.state.start == "home" else 1)
 	_cloud_choices(midi_cloud, swarm.state.midi_cloud_id)
-	_cloud_choices(ensemble_conductor, swarm.state.ensemble_conductor_id, true)
+	_cloud_choices(ensemble_conductor, swarm.state.show.conductor, true)
 	ensemble_action.select(Swarm.ENSEMBLE_ACTIONS.keys().find(swarm.state.ensemble_action))
+	playlist.text = "\n".join(swarm.state.show.playlist)
+	for key in visit_fields:
+		visit_fields[key].value = swarm.state.show[key]
+	for key in departure:
+		departure[key].select(0 if swarm.state.show[key] == "wait" else 1)
+	var flash: Array = swarm.state.show.flash_color
+	flash_color.color = Color(flash[0], flash[1], flash[2])
+	_load_visit_lists(swarm.state.show)
 	words.text = "\n".join(swarm.state.words)
 	for index in 2:
 		var values: Array = swarm.state["color" if index == 0 else "color2"]
@@ -220,22 +373,35 @@ func _process(_delta: float) -> void:
 func _refresh() -> void:
 	refreshing = true
 	var locked := _locked()
+	var editing_locked: bool = locked or swarm.show_controller.active
 	for field in fields.values():
-		field.editable = not locked
+		field.editable = not editing_locked
 	for group in vectors.values():
 		for number in group:
-			number.editable = not locked
+			number.editable = not editing_locked
 	for button in actions.values():
 		button.disabled = locked
 	for picker in colors:
-		picker.disabled = locked
-	profile.disabled = locked
-	start_mode.disabled = locked
+		picker.disabled = editing_locked
+	for button in show_actions:
+		button.disabled = editing_locked
+	for field in visit_fields.values():
+		field.editable = not editing_locked
+	for choice in departure.values():
+		choice.disabled = editing_locked
+	flash_color.disabled = editing_locked
+	playlist.editable = not editing_locked
+	for list in visit_lists.values():
+		list.mouse_filter = Control.MOUSE_FILTER_IGNORE if editing_locked else Control.MOUSE_FILTER_STOP
+	actions.apply.disabled = editing_locked
+	actions.start.disabled = locked or swarm.show_controller.active
+	profile.disabled = editing_locked
+	start_mode.disabled = editing_locked
 	midi_cloud.disabled = locked
-	ensemble_conductor.disabled = locked
+	ensemble_conductor.disabled = editing_locked
 	ensemble_action.disabled = locked or ensemble_conductor.selected <= 0
-	words.editable = not locked
-	progress.editable = not locked
+	words.editable = not editing_locked
+	progress.editable = not editing_locked
 	var phase: Dictionary = swarm.phase_at(swarm.state.elapsed)
 	activity.text = "%s %s | %.1f s | %s" % [phase.kind.capitalize(), phase.word, swarm.state.elapsed, "Running" if swarm.state.running else "Held"]
 	if not dragging and swarm.state.mode == "show":
@@ -266,16 +432,29 @@ func _action(action: String) -> void:
 				phrases.append(phrase.strip_edges().to_upper())
 		data.words = phrases
 		data.profile = Swarm.Profiles.PROFILES.keys()[profile.selected]
-		data.start = "home" if start_mode.selected == 0 else "airborne"
-		data.midi_cloud_id = _selected_cloud(midi_cloud)
-		data.ensemble_conductor_id = _selected_cloud(ensemble_conductor)
-		data.ensemble_action = Swarm.ENSEMBLE_ACTIONS.keys()[ensemble_action.selected]
+		data.start = "home"
+		data.midi_cloud_id = ""
+		data.ensemble_conductor_id = ""
+		var show: Dictionary = swarm.state.show.duplicate(true)
+		show.conductor = _selected_cloud(ensemble_conductor)
+		show.playlist = _playlist_paths()
+		for key in visit_lists:
+			show[key] = _visit_ids(key)
+		for key in visit_fields:
+			show[key] = visit_fields[key].value
+		for key in departure:
+			show[key] = "wait" if departure[key].selected == 0 else "delay"
+		var flash := flash_color.color
+		show.flash_color = [flash.r, flash.g, flash.b]
+		data.show = show
 		for index in 2:
 			var tint := colors[index].color
 			data["color" if index == 0 else "color2"] = [tint.r, tint.g, tint.b]
 		_report(swarm.configure(data))
 	elif action == "hide":
 		_report(swarm.set_parameter("enabled", false))
+	elif action == "start":
+		_report(swarm.show_controller.start())
 	else:
 		_report(swarm.command(action))
 
