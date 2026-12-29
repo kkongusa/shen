@@ -1844,7 +1844,7 @@ Open **Swarm...** to configure a swarm-led Rain Canopy show:
    instrument exactly once. Set the hover times, flash color and departure
    behavior for each direction.
 4. Choose **Drones** or **Fireflies**, enter one phrase per line, position home
-   and the word center, and click **Apply configuration**, then **Start**.
+   and the word center, and click **Apply swarm & fireworks**, then **Start**.
 
 The swarm flies from home toward the word center and starts the intro when it
 enters **Intro cue distance**. It visits each instrument, flashes while hovering,
@@ -1861,28 +1861,48 @@ hive or cave.
 
 Controls:
 
-- **Fireworks finale** is off by default. Enable it and **Apply configuration**
-  to show a virtual raft and cannon. **Put raft ahead** stages a position 180 m
-  in front of the camera at still-water level. **Place cannon at raft center**
-  immediately centers the cannon on the deck. The
-  cannon's position and rotation are relative to the raft, so it follows the
-  raft. Use either the X/Y/Z and pitch/yaw/roll fields or the existing **Move /
-  rotate** tool to position each object. The raft is fixed at its chosen height;
-  it does not follow individual waves.
+- **Fireworks finale** is off by default. New shows have three virtual
+  raft/cannon pairs. Use **Spread rafts ahead** for a layout based on the
+  current camera, then enable fireworks and **Apply swarm & fireworks**. Select a
+  pair to edit its coordinates; **Add pair**,
+  **Duplicate pair**, and **Remove pair** stage changes until **Apply swarm &
+  fireworks**. One to eight pairs are supported. **Spread rafts ahead**
+  stages a camera-facing layout at still-water level; **Put selected raft
+  ahead** places just one. **Place cannon at raft center** immediately centers
+  the selected applied cannon on its raft. Cannon coordinates are relative to
+  the raft. Use the fields or **Move / rotate** to position each applied
+  object. Rafts stay at their chosen height rather than following waves.
 - Select the show-start, sky-writing, deactivation or home-departure milestone
-  and an optional delay for the fireworks. Configure the number of explosions,
-  simultaneous shells per volley, average volleys per second, timing
+  and an optional delay for the fireworks. Configure the total number of
+  explosions and simultaneous shells across all pairs, average volleys per second, timing
   randomness, burst height and spread, burst radius and its variation, rise
-  time, seed and sound volume. **Test fire** uses the applied settings without
+  time, seed, master sound volume, relative whistle and explosion levels,
+  launch whistle pitch, explosion bass and rumble length, palette and burst shapes.
+  The master scales both sounds; each relative level uses 0 for mute, 1 for
+  normal, and 2 for double. Automatic headroom can reduce the mix when levels
+  or overlapping volleys would otherwise clip.
+  Whistle pitch is adjustable from -12 to +12 semitones (0 preserves the
+  original pitch) without changing the rise time. **Test fire** uses the applied settings without
   waiting for a show or the configured cue delay; **Stop test** clears it.
   Height and radius vary uniformly by the configured fraction above or below
   their average. Spread is the maximum offset in each horizontal direction;
   timing randomness is a fraction of the average interval between volleys.
-  Colors and spark directions also vary with the seed. Frame the sky through the camera
-  before recording. The synthesized launch and explosion sounds are included
-  in recordings. The show waits for the finale to finish before ending.
+  Colors and spark directions also vary with the seed. **Check camera framing**
+  estimates how many planned burst centers and full bursts fit in the current
+  view; it stops any running test. Falling sparks and camera movement can change
+  framing. The synthesized launch whistles and explosion sounds are included
+  in recordings. Simultaneous shells share a sound, and dense overlapping
+  volleys are attenuated to leave fireworks-mix headroom. Bigger bursts have
+  deeper, louder explosions; simultaneous bursts share the sound of the largest.
+  Increase **Explosion bass / depth** for more low-frequency rumble, or
+  **Explosion rumble length** for a longer tail. The show waits for the finale
+  and its sound to finish before ending.
   The seed and simulated clock reproduce the same volley distribution in the
   fixed-step show renderer; captured takes also replay the recorded effect.
+  Older configurations and takes retain their original sound; applying an edited
+  configuration upgrades it to the new sound. **Apply swarm & fireworks** applies
+  all staged swarm and fireworks fields. **Set all instrument times** only
+  changes the rise/lower time of the conductor's instruments.
 - **Word center**, maximum width/height and pitch/yaw/roll place real 3D lettering.
   Its aspect ratio is preserved inside the selected maximum dimensions.
   **Face camera now** sets the staged orientation once; the words do not follow
@@ -1901,7 +1921,7 @@ Controls:
   with your camera moves, to an MP4 in `1.0/render` named
   `swarm-YYYYMMDD-HHMMSS.mp4` (with `-2`, `-3`... if taken). The `.json` beside
   it holds the starting scene and the camera path. The checkbox and its choices
-  apply without **Apply configuration**. A show that stops early is not
+  apply without **Apply swarm & fireworks**. A show that stops early is not
   rendered.
   - Only the camera is taken from the live run. The render starts from the scene
     and preferences as they were at **Start**, so later edits and pauses do not
@@ -1998,7 +2018,7 @@ the applied show. Additional members subdivide the lettering cells rather than
 all occupying the same point. More members and smaller glow sprites help when
 you want to distinguish individual flyers instead of clusters of light.
 
-Configuration edits are staged: **Apply configuration** validates and replaces
+Configuration edits are staged: **Apply swarm & fireworks** validates and replaces
 the show, resets its playhead and holds it. Transport and the preview slider
 operate on the **applied** show. Apply before saving defaults. Main
 **Save as default** includes the swarm in the complete scene; the panel's save

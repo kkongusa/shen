@@ -71,11 +71,18 @@ func _check_recording(scene: Node, swarm: Node, folder: String, instruments: Arr
 	var movies := []
 	for completes in ([false, true] if "--export" in OS.get_cmdline_user_args() else [false]):
 		for instrument in instruments:
+			if instrument.emergence.is_active():
+				instrument.emergence.cancel("Reset for recorded show test.")
 			if not instrument.emergence.is_at_submerged_target():
-				check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument for the recorded show")
+				var reset_error: String = instrument.emergence.prepare_submerged()
+				check(reset_error.is_empty(), "reset an instrument for the recorded show: " + reset_error)
 		panel.actions.start.pressed.emit()
 		check(recording.stage == "show" and not scene.take_capture.active and swarm.show_controller.active,
 			"Start begins the steered show: " + panel.message.text)
+		if recording.stage != "show":
+			panel.record_toggle.button_pressed = false
+			scene.ambient_volume_slider.value = ambient
+			return
 		var show_path: String = recording.show_path
 		var shape := RegEx.create_from_string("^swarm-\\d{8}-\\d{6}(-\\d+)?\\.json$")
 		check(shape.search(show_path.get_file()) != null and recording.movie_path == show_path.get_basename() + ".mp4"
@@ -100,6 +107,20 @@ func _check_recording(scene: Node, swarm: Node, folder: String, instruments: Arr
 			check(panel.record_message.text.begins_with("Saved ") and FileAccess.file_exists(show_path)
 				and FileAccess.file_exists(recording.movie_path), "a completed show is rendered offline: " + panel.record_message.text)
 			if FileAccess.file_exists(recording.movie_path) and swarm.state.show.get("fireworks", {}).get("enabled", false):
+				var saved_show: Variant = JSON.parse_string(FileAccess.get_file_as_string(show_path))
+				check(saved_show is Dictionary and saved_show.settings.swarm.show.fireworks.pairs.size() == 3,
+					"the offline show retains all three fireworks pairs")
+				check(saved_show is Dictionary and saved_show.get("settings", {}).get("swarm", {}).get("show", {})
+					.get("fireworks", {}).get("whistle_pitch") == swarm.state.show.fireworks.whistle_pitch,
+					"the offline show retains the configured whistle pitch")
+				check(saved_show is Dictionary and saved_show.get("settings", {}).get("swarm", {}).get("show", {})
+					.get("fireworks", {}).get("explosion_tail") == swarm.state.show.fireworks.explosion_tail,
+					"the offline show retains the explosion sound controls")
+				var saved_fireworks: Dictionary = saved_show.settings.swarm.show.fireworks if saved_show is Dictionary else {}
+				check(saved_fireworks.get("whistle_volume") == swarm.state.show.fireworks.whistle_volume
+					and saved_fireworks.get("explosion_volume") == swarm.state.show.fireworks.explosion_volume
+					and saved_fireworks.get("explosion_depth") == swarm.state.show.fireworks.explosion_depth,
+					"the offline show retains the relative levels and explosion depth")
 				var raw_path: String = recording.movie_path + ".fireworks-audio"
 				var executable := "ffmpeg"
 				var arguments := PackedStringArray(["-v", "error", "-y", "-sseof", "-7", "-i", recording.movie_path,
@@ -433,6 +454,11 @@ func _run() -> void:
 		config.fireworks.delay = 0.0
 		config.fireworks.flight = 0.5
 		config.fireworks.volume = 0.5
+		config.fireworks.whistle_pitch = 6.0
+		config.fireworks.whistle_volume = 0.3
+		config.fireworks.explosion_volume = 1.4
+		config.fireworks.explosion_depth = 0.9
+		config.fireworks.explosion_tail = 4.0
 		check(swarm.configure({"show": config, "launch": 0.25, "return": 0.25}).is_empty(), "configure fireworks show export")
 		var folder := prefix + "-render"
 		await _check_recording(scene, swarm, folder, [first, second])

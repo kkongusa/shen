@@ -31,9 +31,11 @@ func objects() -> Array:
 	if app.word_box != null and app.word_box.visible:
 		result.append({"kind": "word_box", "id": "word_box", "node": app.word_box, "label": "Swarm word box"})
 	var fireworks = app.get_node("Fireworks")
-	if fireworks.raft.visible:
-		result.append({"kind": "fireworks_raft", "id": "raft", "node": fireworks.raft, "label": "Fireworks raft"})
-		result.append({"kind": "fireworks_cannon", "id": "cannon", "node": fireworks.cannon, "label": "Fireworks cannon"})
+	for id in fireworks.pairs:
+		var pair: Dictionary = fireworks.pairs[id]
+		if pair.raft.visible:
+			result.append({"kind": "fireworks_raft", "id": id, "node": pair.raft, "label": "Fireworks raft " + id})
+			result.append({"kind": "fireworks_cannon", "id": id, "node": pair.cannon, "label": "Fireworks cannon " + id})
 	return result
 
 
@@ -156,7 +158,7 @@ func apply(target: Dictionary, pose: Transform3D, restored: Dictionary = {}) -> 
 	var node: Node3D = target.node
 	match target.kind:
 		"fireworks_raft", "fireworks_cannon":
-			return app.get_node("Fireworks").apply_pose(target.id, pose)
+			return app.get_node("Fireworks").apply_pose(target.kind.trim_prefix("fireworks_"), target.id, pose)
 		"word_box":
 			var size: Vector2 = restored.get("box", node.box_size())
 			var angles := pose.basis.orthonormalized().get_euler() * 180.0 / PI

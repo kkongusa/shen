@@ -73,6 +73,11 @@ var fireworks_cue: OptionButton
 var fireworks_fields: Dictionary = {}
 var fireworks_vectors: Dictionary = {}
 var fireworks_actions: Dictionary = {}
+var fireworks_pair_choice: OptionButton
+var fireworks_palette: OptionButton
+var fireworks_style: OptionButton
+var fireworks_draft_pairs: Array = []
+var fireworks_selected := ""
 
 
 func _ready() -> void:
@@ -88,12 +93,12 @@ func _ready() -> void:
 	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(layout)
 	var note := Label.new()
-	note.text = "Edit below, then Apply configuration. Start runs the show.\nOne phrase per line: A-Z, 0-9, spaces and - . ! ? : ' (use | to split a phrase into lines).\nTiming grows when necessary to respect maximum travel speed."
+	note.text = "Edit below, then Apply swarm & fireworks. Start runs the show.\nOne phrase per line: A-Z, 0-9, spaces and - . ! ? : ' (use | to split a phrase into lines).\nTiming grows when necessary to respect maximum travel speed."
 	layout.add_child(note)
 	var row := HFlowContainer.new()
 	layout.add_child(row)
 	for pair in [
-		["apply", "Apply configuration"], ["start", "Start"], ["resume", "Resume"],
+		["apply", "Apply swarm & fireworks"], ["start", "Start"], ["resume", "Resume"],
 		["pause", "Hold"], ["disperse", "Disperse"], ["return", "Return home"], ["hide", "Hide"],
 	]:
 		var button := Button.new()
@@ -236,7 +241,7 @@ func _build_recording(layout: VBoxContainer) -> void:
 	recording.status_changed.connect(func(text): record_message.text = text)
 
 
-# Saved immediately: Start uses these without Apply configuration.
+# Saved immediately: Start uses these without applying the show configuration.
 func _save_recording(key: String, value: Variant) -> void:
 	var show: Dictionary = swarm.state.show.duplicate(true)
 	show[key] = value
@@ -280,7 +285,8 @@ func _build_ensemble_motion(layout: VBoxContainer) -> void:
 	duration_field.custom_minimum_size.x = 150
 	line.add_child(duration_field)
 	duration_button = Button.new()
-	duration_button.text = "Apply to all"
+	duration_button.text = "Set all instrument times"
+	duration_button.tooltip_text = "Changes the rise/lower time for the conductor's instruments, not the swarm or fireworks settings."
 	line.add_child(duration_button)
 	duration_button.pressed.connect(func():
 		duration_field.apply()
@@ -365,7 +371,7 @@ func _build_fireworks(layout: VBoxContainer) -> void:
 	title.text = "Fireworks finale"
 	layout.add_child(title)
 	fireworks_enabled = CheckBox.new()
-	fireworks_enabled.text = "Enable raft, cannon and fireworks"
+	fireworks_enabled.text = "Enable rafts, cannons and fireworks"
 	layout.add_child(fireworks_enabled)
 	fireworks_cue = OptionButton.new()
 	for cue in fireworks.CUES:
@@ -373,13 +379,18 @@ func _build_fireworks(layout: VBoxContainer) -> void:
 		fireworks_cue.set_item_metadata(fireworks_cue.item_count - 1, cue)
 	_row(layout, "Fire on milestone").add_child(fireworks_cue)
 	var note := Label.new()
-	note.text = "Apply configuration before moving objects or test firing. Place cannon applies immediately. Cannon coordinates are relative to the raft; it follows the raft. Water placement uses still-water level."
+	note.text = "Use Spread rafts ahead to stage a layout for the current camera, then Apply swarm & fireworks. This applies all staged swarm and fireworks settings. Move / rotate and Place cannon require an applied pair. Cannon coordinates are relative to its raft; rafts stay at still-water level."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.custom_minimum_size.x = 580
 	layout.add_child(note)
+	fireworks_pair_choice = OptionButton.new()
+	_row(layout, "Selected raft / cannon").add_child(fireworks_pair_choice)
+	fireworks_pair_choice.item_selected.connect(_fireworks_select_pair)
 	var row := HFlowContainer.new()
 	layout.add_child(row)
-	for pair in [["ahead", "Put raft ahead"], ["place", "Place cannon at raft center"],
+	for pair in [["add", "Add pair"], ["duplicate", "Duplicate pair"], ["remove", "Remove pair"],
+			["layout", "Spread rafts ahead"], ["ahead", "Put selected raft ahead"],
+			["place", "Place cannon at raft center"], ["frame", "Check camera framing"],
 			["raft", "Move / rotate raft..."], ["cannon", "Move / rotate cannon..."],
 			["test", "Test fire"], ["stop", "Stop test"]]:
 		var button := Button.new()
@@ -406,42 +417,108 @@ func _build_fireworks(layout: VBoxContainer) -> void:
 			values.append(number)
 		fireworks_vectors[key] = values
 	var labels := {
-		"delay": "Delay after milestone (s)", "count": "Number of explosions",
-		"volley_size": "Simultaneous shells per volley",
+		"delay": "Delay after milestone (s)", "count": "Total explosions across all rafts",
+		"volley_size": "Simultaneous shells across all rafts",
 		"frequency": "Average volleys per second", "jitter": "Volley-time randomness (0–1)",
 		"height": "Average burst height (m)", "height_variation": "Height randomness (0–1)",
 		"spread": "Horizontal burst spread (m)", "radius": "Average burst radius (m)",
 		"radius_variation": "Burst-size randomness (0–1)", "flight": "Rise time (s)",
-		"seed": "Fireworks random seed", "volume": "Fireworks sound volume",
+		"seed": "Fireworks random seed", "volume": "Fireworks master volume",
+		"whistle_volume": "Whistle level (relative)", "explosion_volume": "Explosion level (relative)",
+		"explosion_depth": "Explosion bass / depth (0–1)", "explosion_tail": "Explosion rumble length (s)",
+		"whistle_pitch": "Launch whistle pitch (semitones)",
 	}
 	for key in labels:
 		var number := SpinBox.new()
 		number.min_value = fireworks.RANGES[key][0]
 		number.max_value = fireworks.RANGES[key][1]
-		number.step = 1.0 if key in ["count", "volley_size", "seed"] else 0.01
+		number.step = 1.0 if key in ["count", "volley_size", "seed"] else (0.1 if key == "whistle_pitch" else 0.01)
+		if key == "whistle_pitch":
+			number.tooltip_text = "Lower values deepen the whistle; higher values raise it. Zero keeps the original pitch."
+		elif key in ["whistle_volume", "explosion_volume"]:
+			number.tooltip_text = "Relative to the master volume: 0 mutes, 1 is normal, and 2 doubles this level."
 		number.custom_minimum_size.x = 150
 		_row(layout, labels[key]).add_child(number)
 		fireworks_fields[key] = number
+	fireworks_palette = OptionButton.new()
+	for key in fireworks.PALETTES:
+		fireworks_palette.add_item(fireworks.PALETTES[key])
+		fireworks_palette.set_item_metadata(fireworks_palette.item_count - 1, key)
+	_row(layout, "Show color palette").add_child(fireworks_palette)
+	fireworks_style = OptionButton.new()
+	for key in fireworks.STYLES:
+		fireworks_style.add_item(fireworks.STYLES[key])
+		fireworks_style.set_item_metadata(fireworks_style.item_count - 1, key)
+	_row(layout, "Show burst shapes").add_child(fireworks_style)
+	var apply_button := Button.new()
+	apply_button.text = "Apply swarm & fireworks"
+	layout.add_child(apply_button)
+	fireworks_actions["apply"] = apply_button
+	apply_button.pressed.connect(func(): _action("apply"))
 	fireworks.placement_changed.connect(_load_fireworks_placement)
 
 
-func _load_fireworks_placement(kind: String = "") -> void:
+func _fireworks_save_pair() -> void:
+	var record: Dictionary = app.get_node("Fireworks")._find_pair(fireworks_draft_pairs, fireworks_selected)
+	if record.is_empty():
+		return
+	for key in fireworks_vectors:
+		record[key] = [fireworks_vectors[key][0].value, fireworks_vectors[key][1].value, fireworks_vectors[key][2].value]
+
+
+func _fireworks_show_pair() -> void:
+	var record: Dictionary = app.get_node("Fireworks")._find_pair(fireworks_draft_pairs, fireworks_selected)
+	if record.is_empty():
+		return
+	for key in fireworks_vectors:
+		for axis in 3:
+			fireworks_vectors[key][axis].set_value_no_signal(record[key][axis])
+
+
+func _fireworks_pair_choices(id: String) -> void:
+	fireworks_pair_choice.clear()
+	for record in fireworks_draft_pairs:
+		fireworks_pair_choice.add_item("Raft / cannon " + record.id)
+		fireworks_pair_choice.set_item_metadata(fireworks_pair_choice.item_count - 1, record.id)
+		if record.id == id:
+			fireworks_pair_choice.select(fireworks_pair_choice.item_count - 1)
+	fireworks_selected = str(fireworks_pair_choice.get_selected_metadata())
+	_fireworks_show_pair()
+
+
+func _fireworks_select_pair(index: int) -> void:
+	_fireworks_save_pair()
+	fireworks_selected = str(fireworks_pair_choice.get_item_metadata(index))
+	_fireworks_show_pair()
+
+
+func _load_fireworks_placement(kind: String = "", id: String = "") -> void:
+	if id.is_empty():
+		id = fireworks_selected
 	var config: Dictionary = swarm.state.show.get("fireworks", app.get_node("Fireworks").DEFAULTS)
+	var applied: Dictionary = app.get_node("Fireworks")._find_pair(app.get_node("Fireworks").pair_records(config), id)
+	var draft: Dictionary = app.get_node("Fireworks")._find_pair(fireworks_draft_pairs, id)
+	if applied.is_empty() or draft.is_empty():
+		return
 	for key in fireworks_vectors:
 		if not kind.is_empty() and not key.begins_with(kind + "_"):
 			continue
-		for axis in 3:
-			fireworks_vectors[key][axis].set_value_no_signal(config[key][axis])
+		draft[key] = applied[key].duplicate()
+		if id == fireworks_selected:
+			for axis in 3:
+				fireworks_vectors[key][axis].set_value_no_signal(applied[key][axis])
 
 
 func _fireworks_config() -> Dictionary:
-	var config: Dictionary = swarm.state.show.get("fireworks", app.get_node("Fireworks").DEFAULTS).duplicate(true)
+	var config: Dictionary = app.get_node("Fireworks").upgraded(swarm.state.show.get("fireworks", app.get_node("Fireworks").DEFAULTS))
 	config.enabled = fireworks_enabled.button_pressed
 	config.cue = fireworks_cue.get_selected_metadata()
 	for key in fireworks_fields:
 		config[key] = fireworks_fields[key].value
-	for key in fireworks_vectors:
-		config[key] = [fireworks_vectors[key][0].value, fireworks_vectors[key][1].value, fireworks_vectors[key][2].value]
+	_fireworks_save_pair()
+	config.pairs = fireworks_draft_pairs.duplicate(true)
+	config.palette = fireworks_palette.get_selected_metadata()
+	config.style = fireworks_style.get_selected_metadata()
 	return config
 
 
@@ -450,7 +527,32 @@ func _fireworks_action(action: String) -> void:
 	if _locked() or swarm.show_controller.active:
 		_report("Stop the show and resume preview before editing or testing fireworks.")
 		return
-	if action == "ahead":
+	if action in ["add", "duplicate", "remove"]:
+		_fireworks_save_pair()
+		if action == "remove":
+			if fireworks_draft_pairs.size() == 1:
+				_report("Keep at least one raft/cannon pair.")
+				return
+			fireworks_draft_pairs.erase(fireworks._find_pair(fireworks_draft_pairs, fireworks_selected))
+			_fireworks_pair_choices(fireworks_draft_pairs[0].id)
+		else:
+			if fireworks_draft_pairs.size() >= fireworks.MAX_PAIRS:
+				_report("At most %d raft/cannon pairs are supported." % fireworks.MAX_PAIRS)
+				return
+			var number := 1
+			while not fireworks._find_pair(fireworks_draft_pairs, "pair-%d" % number).is_empty():
+				number += 1
+			var record: Dictionary = fireworks._find_pair(fireworks_draft_pairs, fireworks_selected).duplicate(true)
+			record.id = "pair-%d" % number
+			record.raft_position[0] += 20.0
+			if action == "add":
+				fireworks.place_cannon(record)
+				record.raft_rotation = [0.0, 0.0, 0.0]
+			fireworks_draft_pairs.append(record)
+			_fireworks_pair_choices(record.id)
+		message.text = "Pair changes staged; select Apply swarm & fireworks."
+	elif action in ["ahead", "layout"]:
+		_fireworks_save_pair()
 		var camera: Camera3D = app.ocean.get_node("Camera")
 		var direction := -camera.global_basis.z
 		direction.y = 0.0
@@ -459,16 +561,54 @@ func _fireworks_action(action: String) -> void:
 			return
 		var point := camera.global_position + direction.normalized() * 180.0
 		point.y = app.ocean.get_node("Water").global_position.y
-		for axis in 3:
-			fireworks_vectors.raft_position[axis].value = point[axis]
-		message.text = "Raft placement staged; select Apply configuration."
+		if action == "ahead":
+			fireworks._find_pair(fireworks_draft_pairs, fireworks_selected).raft_position = [point.x, point.y, point.z]
+		else:
+			var viewport_size := camera.get_viewport().get_visible_rect().size
+			var aspect := viewport_size.x / maxf(1.0, viewport_size.y)
+			var half_width := camera.size * 0.5 if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else 180.0 * tan(deg_to_rad(camera.fov) * 0.5)
+			if camera.keep_aspect == Camera3D.KEEP_HEIGHT:
+				half_width *= aspect
+			var right := Vector3(-direction.z, 0.0, direction.x).normalized()
+			for index in fireworks_draft_pairs.size():
+				var offset := 0.0 if fireworks_draft_pairs.size() == 1 else (float(index) / float(fireworks_draft_pairs.size() - 1) * 2.0 - 1.0) * half_width * 0.65
+				var location := point + right * offset
+				fireworks_draft_pairs[index].raft_position = [location.x, location.y, location.z]
+		_fireworks_show_pair()
+		message.text = "Raft placement staged; select Apply swarm & fireworks."
 	elif action == "place":
-		var error: String = fireworks.center_cannon()
+		var error: String = fireworks.center_cannon(fireworks_selected)
 		_report(error)
 		if error.is_empty():
 			message.text = "Cannon centered on the raft."
 	elif action in ["raft", "cannon"]:
-		app.transform_tool.open_object("fireworks_" + action, action)
+		app.transform_tool.open_object("fireworks_" + action, fireworks_selected)
+	elif action == "frame":
+		var config := _fireworks_config()
+		var error: String = fireworks.validate(config)
+		if not error.is_empty():
+			_report(error)
+			return
+		config.volume = 0.0
+		fireworks.start(config, true)
+		var camera: Camera3D = app.ocean.get_node("Camera")
+		var viewport := camera.get_viewport().get_visible_rect()
+		var centers := 0
+		var fully_visible := 0
+		for shot in fireworks.shots:
+			if camera.is_position_behind(shot.target):
+				continue
+			var center := camera.unproject_position(shot.target)
+			if viewport.has_point(center):
+				centers += 1
+			var right := camera.unproject_position(shot.target + camera.global_basis.x * float(shot.radius))
+			var up := camera.unproject_position(shot.target + camera.global_basis.y * float(shot.radius))
+			var extent := Vector2(absf(right.x - center.x), absf(up.y - center.y))
+			if viewport.has_point(center - extent) and viewport.has_point(center + extent):
+				fully_visible += 1
+		var total: int = fireworks.shots.size()
+		fireworks.stop()
+		message.text = "Camera preview: %d/%d burst centers and approximately %d/%d full bursts fit. Camera movement and falling sparks may change framing." % [centers, total, fully_visible, total]
 	elif action == "test":
 		var config: Dictionary = swarm.state.show.get("fireworks", fireworks.DEFAULTS)
 		if not config.enabled:
@@ -900,13 +1040,21 @@ func _load() -> void:
 	quiet_toggle.set_pressed_no_signal(swarm.state.show.get("quiet_end", Swarm.Show.DEFAULTS.quiet_end))
 	quiet_db.value = swarm.state.show.get("quiet_db", Swarm.Show.DEFAULTS.quiet_db)
 	var firework_config: Dictionary = swarm.state.show.get("fireworks", app.get_node("Fireworks").DEFAULTS)
+	var editable_fireworks: Dictionary = app.get_node("Fireworks").upgraded(firework_config)
 	fireworks_enabled.set_pressed_no_signal(firework_config.enabled)
 	for index in fireworks_cue.item_count:
 		if fireworks_cue.get_item_metadata(index) == firework_config.cue:
 			fireworks_cue.select(index)
 	for key in fireworks_fields:
-		fireworks_fields[key].value = firework_config[key]
-	_load_fireworks_placement()
+		fireworks_fields[key].value = firework_config.get(key, app.get_node("Fireworks").DEFAULTS[key])
+	for choice in [fireworks_palette, fireworks_style]:
+		var value: String = editable_fireworks.palette if choice == fireworks_palette else editable_fireworks.style
+		for index in choice.item_count:
+			if choice.get_item_metadata(index) == value:
+				choice.select(index)
+	fireworks_draft_pairs = editable_fireworks.pairs.duplicate(true)
+	var selected: String = fireworks_selected if not app.get_node("Fireworks")._find_pair(fireworks_draft_pairs, fireworks_selected).is_empty() else fireworks_draft_pairs[0].id
+	_fireworks_pair_choices(selected)
 	for index in 2:
 		var values: Array = swarm.state["color" if index == 0 else "color2"]
 		colors[index].color = Color(values[0], values[1], values[2])
@@ -926,6 +1074,9 @@ func _refresh() -> void:
 	var editing_locked: bool = locked or swarm.show_controller.active
 	fireworks_enabled.disabled = editing_locked
 	fireworks_cue.disabled = editing_locked
+	fireworks_pair_choice.disabled = editing_locked
+	fireworks_palette.disabled = editing_locked
+	fireworks_style.disabled = editing_locked
 	for field in fireworks_fields.values():
 		field.editable = not editing_locked
 	for group in fireworks_vectors.values():
