@@ -27,17 +27,18 @@ func _run() -> void:
 	if not await _checkpoint():
 		_finish()
 		return
-	if not _progress("Starting deterministic score renderer..."):
+	var show_mode: bool = job.get("show_mode", false)
+	if not _progress("Starting deterministic %s renderer..." % ("show" if show_mode else "score")):
 		_finish()
 		return
 	var arguments := PackedStringArray([
 		"--path", ProjectSettings.globalize_path("res://"),
 		"--write-movie", job.score_movie, "--fixed-fps", str(SCORE_FPS),
-		"--resolution", "320x240", "--audio-driver", "Dummy", "--disable-vsync",
+		"--resolution", "320x180" if show_mode else "320x240", "--audio-driver", "Dummy", "--disable-vsync",
 	])
 	if str(job.display_driver).to_lower() == "wayland":
 		arguments.append_array(PackedStringArray(["--display-driver", "wayland"]))
-	arguments.append_array(PackedStringArray(["--script", "res://score_movie_worker.gd", "--", args[0]]))
+	arguments.append_array(PackedStringArray(["--script", "res://show_movie_worker.gd" if show_mode else "res://score_movie_worker.gd", "--", args[0]]))
 	child_pid = OS.create_process(OS.get_executable_path(), arguments)
 	if child_pid < 0:
 		failure = "Cannot start the deterministic score renderer."
@@ -61,6 +62,9 @@ func _run() -> void:
 	_trace("score_renderer_finished", {"exit_code": code, "error": failure, "score": result})
 	if not failure.is_empty() or not await _checkpoint():
 		_finish()
+		return
+	if show_mode:
+		await _mux_show(result)
 		return
 	var streams := _probe_streams(job.score_movie)
 	var video: Dictionary = streams.video
@@ -125,6 +129,43 @@ func _run() -> void:
 			var rename_error := DirAccess.rename_absolute(job.temporary_output, job.output)
 			if rename_error != OK:
 				failure = "Cannot save MP4: " + error_string(rename_error)
+	_finish()
+
+
+# A show's frames are already encoded; add the audio kept by the movie writer.
+func _mux_show(result: Dictionary) -> void:
+	if not result.get("frames") is float or result.frames < 1 or not FileAccess.file_exists(job.show_video):
+		failure = "The show renderer produced no video."
+		_finish()
+		return
+	if not _progress("Adding the show audio..."):
+		_finish()
+		return
+	var program := "ffmpeg"
+	var arguments := PackedStringArray()
+	if OS.has_environment("FLATPAK_ID"):
+		program = "/usr/bin/flatpak-spawn"
+		arguments.append_array(PackedStringArray(["--host", "ffmpeg"]))
+	arguments.append_array(PackedStringArray([
+		"-v", "error", "-n", "-i", job.show_video,
+		"-ss", "%.9f" % (float(result.start_frame) / SCORE_FPS), "-i", job.score_movie,
+		"-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-af", "apad",
+		"-t", "%.6f" % (float(result.frames) / int(job.fps)), "-movflags", "+faststart", job.temporary_output,
+	]))
+	var output := []
+	var code := OS.execute(program, arguments, output, true)
+	if code != 0:
+		failure = "FFmpeg failed (%d): %s" % [code, "\n".join(output).strip_edges()]
+	elif await _checkpoint():
+		var streams := _probe_streams(job.temporary_output)
+		var video: Dictionary = streams.video
+		if streams.audio.is_empty() or int(video.get("width", 0)) != int(job.width) or int(video.get("height", 0)) != int(job.height) \
+				or absi(int(video.get("nb_frames", "0")) - int(result.frames)) > 1:
+			failure = "The rendered show MP4 is incomplete."
+		else:
+			var renamed := DirAccess.rename_absolute(job.temporary_output, job.output)
+			if renamed != OK:
+				failure = "Cannot save MP4: " + error_string(renamed)
 	_finish()
 
 

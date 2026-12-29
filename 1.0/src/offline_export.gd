@@ -16,7 +16,8 @@ var watchdog_pid := -1
 var watchdog_error := ""
 
 
-func start(take_path: String, output: String, width: int, height: int, fps: int, scene: Node, debug_enabled: bool = false, score_mode: bool = false) -> String:
+# With show_mode, take_path is a recorded swarm show file instead of a take.
+func start(take_path: String, output: String, width: int, height: int, fps: int, scene: Node, debug_enabled: bool = false, score_mode: bool = false, show_mode: bool = false) -> String:
 	if scene.ensemble_preview_active:
 		return "Apply or cancel the temporary ensemble preview before export."
 	if active:
@@ -33,9 +34,10 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 	if width > max_width or height > max_height:
 		return "The GPU cannot render %dx%d (maximum %dx%d)." % [width, height, max_width, max_height]
 	var take := TakeFile.new()
-	var error := take.load_take(take_path, scene, not score_mode)
+	var error := "" if show_mode else take.load_take(take_path, scene, not score_mode)
 	if not error.is_empty():
 		return error
+	var movie_mode := score_mode or show_mode
 	if score_mode:
 		var count := 0
 		for cloud in take.data.settings.get("clouds", []):
@@ -86,11 +88,13 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 		"debug_log": output.get_base_dir().path_join("%s.debug-%s.jsonl" % [output.get_file(), token]) if debug_enabled else "",
 		"watchdog_log": output.get_base_dir().path_join("%s.debug-%s.watchdog.jsonl" % [output.get_file(), token]) if debug_enabled else "",
 		"score_mode": score_mode,
-		"score_movie": prefix + ".avi" if score_mode else "",
-		"score_result": prefix + ".score-result" if score_mode else "",
+		"score_movie": prefix + ".avi" if movie_mode else "",
+		"score_result": prefix + ".score-result" if movie_mode else "",
+		"show_mode": show_mode,
+		"show_video": output.get_base_dir().path_join(".%s.waves1-%s.video.mp4" % [output.get_file(), token]) if show_mode else "",
 		"display_driver": DisplayServer.get_name(),
 	}
-	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.pause, job.debug_log, job.watchdog_log, job.score_movie, job.score_result]:
+	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.pause, job.debug_log, job.watchdog_log, job.score_movie, job.score_result, job.show_video]:
 		if not path.is_empty() and FileAccess.file_exists(path):
 			return "Temporary export file already exists; try again."
 	var probe := FileAccess.open(job.temporary_output, FileAccess.WRITE)
@@ -136,14 +140,14 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 			return error + _cleanup() + _debug_suffix()
 		paused = true
 	var worker_arguments := PackedStringArray()
-	if score_mode:
+	if movie_mode:
 		worker_arguments.append("--headless")
 	worker_arguments.append_array(PackedStringArray(["--path", ProjectSettings.globalize_path("res://")]))
-	if not score_mode:
+	if not movie_mode:
 		worker_arguments.append_array(PackedStringArray(["--fixed-fps", str(fps), "--disable-vsync"]))
 		if DisplayServer.get_name().to_lower() == "wayland":
 			worker_arguments.append_array(PackedStringArray(["--display-driver", "wayland"]))
-	worker_arguments.append_array(PackedStringArray(["--script", "res://score_export_worker.gd" if score_mode else "res://offline_worker.gd", "--", job_path]))
+	worker_arguments.append_array(PackedStringArray(["--script", "res://score_export_worker.gd" if movie_mode else "res://offline_worker.gd", "--", job_path]))
 	pid = OS.create_process(OS.get_executable_path(), worker_arguments)
 	if pid < 0:
 		return "Cannot start offline renderer." + _cleanup() + _debug_suffix()
@@ -164,7 +168,7 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 	cancelling = false
 	last_progress = ""
 	last_check_usec = 0
-	var mode := "deterministic score render" if score_mode else "faithful take replay"
+	var mode := "deterministic show render" if show_mode else "deterministic score render" if score_mode else "faithful take replay"
 	_emit_status(("Starting paused %s..." if paused else "Starting %s...") % mode + (" " + watchdog_error if not watchdog_error.is_empty() else ""))
 	return ""
 
@@ -278,7 +282,7 @@ func _emit_status(message: String) -> void:
 
 func _cleanup() -> String:
 	var errors := ""
-	for path in [job_path, job.get("temporary_output", ""), job.get("progress", ""), job.get("result", ""), job.get("cancel", ""), job.get("pause", ""), job.get("score_movie", ""), job.get("score_result", "")]:
+	for path in [job_path, job.get("temporary_output", ""), job.get("progress", ""), job.get("result", ""), job.get("cancel", ""), job.get("pause", ""), job.get("score_movie", ""), job.get("score_result", ""), job.get("show_video", "")]:
 		if not path.is_empty() and FileAccess.file_exists(path):
 			var result := DirAccess.remove_absolute(path)
 			if result != OK:

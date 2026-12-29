@@ -72,29 +72,34 @@ func _check_recording(scene: Node, swarm: Node, folder: String, instruments: Arr
 			if not instrument.emergence.is_at_submerged_target():
 				check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument for the recorded show")
 		panel.actions.start.pressed.emit()
-		check(recording.stage == "show" and scene.take_capture.active and swarm.show_controller.active,
-			"Start records the show: " + panel.message.text)
-		var take_path: String = recording.take_path
+		check(recording.stage == "show" and not scene.take_capture.active and swarm.show_controller.active,
+			"Start begins the steered show: " + panel.message.text)
+		var show_path: String = recording.show_path
 		var shape := RegEx.create_from_string("^swarm-\\d{8}-\\d{6}(-\\d+)?\\.json$")
-		check(shape.search(take_path.get_file()) != null and recording.movie_path == take_path.get_basename() + ".mp4"
-			and recording.movie_path not in movies, "take and movie share a new date-and-time name: " + take_path.get_file())
+		check(shape.search(show_path.get_file()) != null and recording.movie_path == show_path.get_basename() + ".mp4"
+			and recording.movie_path not in movies, "show file and movie share a new date-and-time name: " + show_path.get_file())
 		movies.append(recording.movie_path)
+		var camera: Camera3D = scene.ocean.get_node("Camera")
 		for frame in 60:
+			camera.global_position.x += 0.1
 			await process_frame
-		# Stand in for the end of a whole show, which the other checks cover.
+		var steered: Dictionary = recording.path.segments
+		check(steered.size() >= 1 and steered.values()[0].size() > 1
+			and steered.values()[0].back()[1] > steered.values()[0][0][1], "the steered camera path is recorded")
+		# Stand in for the end of the live show; the offline render still plays all of it.
 		swarm.show_controller.stop("Show complete; test." if completes else "Test stop.")
 		recording.movie_size = Vector2i(320, 180)
 		recording.movie_fps = 1
-		var deadline := Time.get_ticks_msec() + 180000
+		var deadline := Time.get_ticks_msec() + 600000
 		while recording.busy() and Time.get_ticks_msec() < deadline:
 			await process_frame
-		check(not recording.busy() and FileAccess.file_exists(take_path), "the show take is saved: " + panel.record_message.text)
+		check(not recording.busy(), "show recording ends: " + panel.record_message.text)
 		if completes:
-			check(panel.record_message.text.begins_with("Saved ") and FileAccess.file_exists(recording.movie_path),
-				"a completed show is rendered: " + panel.record_message.text)
+			check(panel.record_message.text.begins_with("Saved ") and FileAccess.file_exists(show_path)
+				and FileAccess.file_exists(recording.movie_path), "a completed show is rendered offline: " + panel.record_message.text)
 		else:
 			check(panel.record_message.text.contains("stopped early") and not FileAccess.file_exists(recording.movie_path),
-				"a stopped show keeps its take without rendering: " + panel.record_message.text)
+				"a stopped show is not rendered: " + panel.record_message.text)
 	panel.record_toggle.button_pressed = false
 	for instrument in instruments:
 		if not instrument.emergence.is_at_submerged_target():

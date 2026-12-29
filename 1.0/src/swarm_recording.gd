@@ -1,28 +1,31 @@
 extends Node
 
-# Records a swarm show as a take, then renders that take to an MP4.
+# Plays a swarm show live while the camera is steered, keeping only the camera
+# path, then renders the same show offline with fixed time steps.
 signal status_changed(message: String)
 
+const ShowCamera = preload("res://show_camera.gd")
+const SettingsFile = preload("res://settings_file.gd")
 const TAIL_SECONDS := 3.0
 
 var swarm: Node3D
 var app: Node
 var folder := ""  # empty: the project's render folder
 var stage := ""  # "", "show", "tail" or "render"
-var take_path := ""
+var show_path := ""
 var movie_path := ""
 var movie_size := Vector2i.ZERO
 var movie_fps := 0
 var tail := 0.0
-var take_message := ""
-var export_message := ""
+var elapsed := 0.0
+var recorded := {}
+var path: RefCounted
 
 
 func setup(value: Node3D) -> void:
 	swarm = value
 	app = swarm.get_parent()
 	# The panel is ready before the app's @onready references are.
-	app.get_node("TakeCapture").status_changed.connect(func(message): take_message = message)
 	app.get_node("OfflineExport").status_changed.connect(_export_status)
 
 
@@ -33,11 +36,11 @@ func busy() -> bool:
 func output_folder() -> String:
 	if not folder.is_empty():
 		return folder
-	var path := ProjectSettings.globalize_path("res://").trim_suffix("/")
-	while path != path.get_base_dir():
-		if DirAccess.dir_exists_absolute(path.path_join("build_support")):
-			return path.path_join("render")
-		path = path.get_base_dir()
+	var directory := ProjectSettings.globalize_path("res://").trim_suffix("/")
+	while directory != directory.get_base_dir():
+		if DirAccess.dir_exists_absolute(directory.path_join("build_support")):
+			return directory.path_join("render")
+		directory = directory.get_base_dir()
 	return ProjectSettings.globalize_path("user://render")
 
 
@@ -54,20 +57,29 @@ func start(size: Vector2i, fps: int) -> String:
 	var made := DirAccess.make_dir_recursive_absolute(directory)
 	if made != OK:
 		return "Cannot create %s: %s" % [directory, error_string(made)]
+	# The render starts from the scene as it is now, not as the show leaves it.
+	var settings := SettingsFile.new()
+	var snapshot: Dictionary = settings._snapshot(app).duplicate(true)
+	var error: String = settings._validate(snapshot, app)
+	if not error.is_empty():
+		return "Cannot record the show: " + error
+	var wave_times := []
+	for parameter in app.ocean.get_node("Water").parameters:
+		wave_times.append(parameter.time)
+	recorded = {"settings": snapshot, "preferences": app.general_settings.values.duplicate(true), "wave_times": wave_times}
+	error = swarm.show_controller.start()
+	if not error.is_empty():
+		return error
 	var base := _unused_name(directory)
-	take_path = base + ".json"
+	show_path = base + ".json"
 	movie_path = base + ".mp4"
 	movie_size = size
 	movie_fps = fps
-	var error: String = app.take_capture.start(take_path, app)
-	if not error.is_empty():
-		return "Cannot record the show: " + error
-	error = swarm.show_controller.start()
-	if not error.is_empty():
-		app.take_capture.discard()
-		return error
+	path = ShowCamera.new()
+	elapsed = 0.0
 	stage = "show"
-	status_changed.emit("Recording the show to %s" % take_path.get_file())
+	_sample(0.0)
+	status_changed.emit("Steer the camera now; %s is rendered after the show." % movie_path.get_file())
 	return ""
 
 
@@ -83,39 +95,51 @@ func _unused_name(directory: String) -> String:
 	return base
 
 
+func _sample(delta: float) -> void:
+	elapsed += delta
+	path.record(ShowCamera.key(swarm.show_controller), delta, app.ocean.get_node("Camera"))
+
+
 func _process(delta: float) -> void:
+	if stage not in ["show", "tail"] or app.preview_paused:
+		return
 	if stage == "show":
-		if not app.take_capture.active:
-			_finish("Recording ended before the show did, so nothing was rendered. " + take_message)
-		elif not swarm.show_controller.active:
-			if swarm.show_controller.last_status.begins_with("Show complete"):
-				stage = "tail"
-				tail = 0.0
-			else:
-				app.take_capture.stop()
-				_finish("The show stopped early, so it was not rendered. " + take_message)
-	elif stage == "tail" and not app.preview_paused:
+		if swarm.show_controller.active:
+			if swarm.state.running:
+				_sample(delta)
+		elif swarm.show_controller.last_status.begins_with("Show complete"):
+			stage = "tail"
+			tail = 0.0
+		else:
+			_finish("The show stopped early, so it was not rendered.")
+	else:
 		tail += delta
-		if tail >= TAIL_SECONDS or not app.take_capture.active:
+		_sample(delta)
+		if tail >= TAIL_SECONDS:
 			_render()
 
 
 func _render() -> void:
-	if app.take_capture.active:
-		app.take_capture.stop()
-	if not FileAccess.file_exists(take_path):
-		_finish(take_message)
+	recorded.duration = elapsed
+	recorded.camera = path.segments
+	var text := JSON.stringify(recorded, "", true, true)
+	var file := FileAccess.open(show_path, FileAccess.WRITE)
+	if file != null:
+		file.store_string(text)
+		file.flush()
+	if file == null or file.get_error() != OK:
+		_finish("Cannot save the recorded show " + show_path.get_file())
 		return
+	file.close()
 	stage = "render"
-	var error: String = app.offline_export.start(take_path, movie_path, movie_size.x, movie_size.y, movie_fps, app)
+	var error: String = app.offline_export.start(show_path, movie_path, movie_size.x, movie_size.y, movie_fps, app, false, false, true)
 	if not error.is_empty():
-		_finish("Saved take %s but could not render it: %s" % [take_path.get_file(), error])
+		_finish("Saved %s but could not render it: %s" % [show_path.get_file(), error])
 
 
 func _export_status(message: String) -> void:
 	if stage != "render":
 		return
-	export_message = message
 	if app.offline_export.active:
 		status_changed.emit("Rendering %s: %s" % [movie_path.get_file(), message])
 	else:
@@ -124,5 +148,7 @@ func _export_status(message: String) -> void:
 
 func _finish(message: String) -> void:
 	stage = ""
+	recorded = {}
+	path = null
 	status_changed.emit(message)
 	app.status.text = "Show recording: " + message

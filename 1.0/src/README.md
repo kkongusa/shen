@@ -1874,15 +1874,26 @@ Controls:
   affects shows with a conductor playlist, and overrides the instrument-visit
   color if the two overlap.
 - **Record and render on Start** (off by default; 3840 × 2160 at 30 fps unless
-  changed): **Start** captures the show as a take, stops it a few seconds after
-  the show completes, and renders it to MP4. Both files go in `1.0/render`,
-  named `swarm-YYYYMMDD-HHMMSS.json` and `.mp4` (with `-2`, `-3`... if taken);
-  the take's audio WAV sits beside them. The checkbox and its choices apply
-  without **Apply configuration**. A show that stops early keeps its take but is
-  not rendered. Rendering is much slower than the show, especially at 4K; keep
-  the app open until it says the MP4 is saved (closing it cancels the render).
-  **Cancel export** in the main panel stops it, and **Render take...** can render
-  the saved take again. Takes and MP4s are never deleted automatically.
+  changed): **Start** plays the show while you steer the camera. A few seconds
+  after it completes, the same show is rendered offline, at fixed time steps,
+  with your camera moves, to an MP4 in `1.0/render` named
+  `swarm-YYYYMMDD-HHMMSS.mp4` (with `-2`, `-3`... if taken). The `.json` beside
+  it holds the starting scene and the camera path. The checkbox and its choices
+  apply without **Apply configuration**. A show that stops early is not
+  rendered.
+  - Only the camera is taken from the live run. The render starts from the scene
+    and preferences as they were at **Start**, so later edits and pauses do not
+    appear. MIDI, instrument and audio files are read again while rendering.
+  - The camera is matched to show steps (song, instrument visit, word cue), so
+    it stays in sync if a step takes slightly longer offline; it eases over
+    half a second between steps.
+  - The live preview's speed does not affect the video. Rendering is much slower
+    than the show, especially at 4K; keep the app open until it says the MP4 is
+    saved (closing it cancels the render). **Cancel export** in the main panel
+    stops it.
+  - The audio comes from a temporary movie in the app's user data folder that
+    grows with the show's length (about 1 GB per 10 minutes). The render
+    stops if it reaches 4 GB, at roughly 40 minutes of show.
 - **Hold each title until its song ends** (off by default; shown with musical
   word cues): a title stays written while its song plays and disperses once the
   song finishes or fades out as quiet. **Word hold time** is then the shortest it

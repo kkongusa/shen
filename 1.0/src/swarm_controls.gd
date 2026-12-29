@@ -208,7 +208,7 @@ func _build_recording(layout: VBoxContainer) -> void:
 	recording.setup(swarm)
 	var row := HBoxContainer.new()
 	record_toggle = CheckBox.new()
-	record_toggle.tooltip_text = "Start records the show as a take, then renders it to an MP4 in %s.\nKeep the app open until rendering finishes." % recording.output_folder()
+	record_toggle.tooltip_text = "Start plays the show while you steer the camera, then renders it offline, with your camera moves, to an MP4 in %s.\nOnly the camera is taken from the live run. Keep the app open until rendering finishes." % recording.output_folder()
 	row.add_child(record_toggle)
 	record_size = OptionButton.new()
 	for height in Swarm.Show.RECORD_HEIGHTS:
