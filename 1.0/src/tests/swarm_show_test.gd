@@ -21,26 +21,66 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 	config.playlist = [midi_path, midi_path]
 	config.deactivation_depart = "wait"
 	config.word_cues = [{"song": 2, "time": 0.0}] if cued else []
+	config.finale = "HAPPY NEW|YEAR!"
 	config.finale_hold = 0.5
+	config.rain_flash = true
+	config.rain_flash_color = [0.9, 0.2, 0.1]
+	config.rain_flash_seconds = 0.5
+	config.finale_flash_seconds = 3.0
+	config.fireworks.enabled = true
+	config.fireworks.cue = "finale"
+	config.fireworks.delay = 2.0
+	config.fireworks.firing_duration = 0.1
+	config.fireworks.volley_size = 1
+	config.fireworks.flight = 0.5
+	config.fireworks.volume = 0.0
 	var panel = scene.get_node("Controls/Panel/Layout/SettingsButtons/Swarm")
 	check(swarm.configure({"show": config, "words": ["HI"], "count": 500, "formation": 1.0, "hold": 0.5, "wander": 0.5, "loops": 1}).is_empty(), "configure a closing message")
 	panel._load()
+	check(panel.fireworks_cue.get_selected_metadata() == "finale", "the fireworks cue is available in the show UI")
+	check(panel.finale_flash_seconds.value == 3.0, "the closing-message flash duration loads in the show UI")
+	panel.finale_flash_seconds.value = 12.0
 	panel.finale_text.text = "Happy New|Year!"
 	panel.finale_text.text_changed.emit()
 	check(panel.lint_label.text.contains("HAPPY NEW / YEAR!"), "the panel previews the line split: " + panel.lint_label.text)
 	panel.actions.apply.pressed.emit()
 	check(swarm.state.show.finale == "HAPPY NEW|YEAR!", "apply keeps the closing message: " + panel.message.text)
+	check(swarm.state.show.finale_flash_seconds == 12.0 and swarm.state.show.rain_flash_seconds == 0.5
+		and scene.SettingsFile.new()._snapshot(scene).swarm.show.finale_flash_seconds == 12.0,
+		"the separately configured closing-message flash duration is applied and saved")
 	check(swarm.show_controller.start().is_empty(), "start the closing message show: " + swarm.show_controller.last_status)
 	var written := false
 	var held_after_song := false
+	var fireworks = scene.get_node("Fireworks")
+	var fired := false
+	var aged_flash := false
+	var flash_advanced := false
+	var waiting_for_flash := false
+	var waited_for_flash := false
 	var previous := PackedVector3Array()
 	var previous_kind := ""
 	var deadline := Time.get_ticks_msec() + 90000
 	while swarm.show_controller.active and Time.get_ticks_msec() < deadline:
 		await process_frame
+		if not swarm.show_controller.active:
+			break
 		var motion: Dictionary = swarm.state.show_motion
 		var points: PackedVector3Array = swarm.positions_at(swarm.state.elapsed)
 		var closing: bool = motion.kind == "cue" and int(motion.word) == 1
+		if not written and not closing:
+			check(not fireworks.running, "closing-message fireworks do not start before the message")
+			if swarm.show_controller.phase == "perform" and swarm.show_controller.song == 1:
+				swarm.state.flash_age = 100.0
+				aged_flash = true
+		if closing and not written:
+			fired = fireworks.running and fireworks.clock >= -2.0 and fireworks.clock < -1.5
+			check(fired, "closing-message fireworks start once as formation begins, with the configured delay")
+			check(aged_flash and swarm.state.flash_finale and swarm.state.flash_age >= 0.0 and swarm.state.flash_age < 0.5,
+				"the closing message restarts the rain-summoning colors")
+			swarm.render_frame()
+			var flash_color: Array = swarm.state.show.rain_flash_color
+			check(swarm.material.get_shader_parameter("color") == Color(flash_color[0], flash_color[1], flash_color[2]),
+				"the closing message uses the configured rain-summoning color")
 		if not previous.is_empty() and motion.kind != previous_kind and (closing or previous_kind == "cue" and motion.kind == "visit"):
 			var jump := 0.0
 			for member in points.size():
@@ -48,12 +88,26 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 			check(jump < float(swarm.state.speed) * 0.25, "the closing message begins and ends without a jump (%.1f m)" % jump)
 		if closing:
 			written = true
+			if not flash_advanced and swarm.state.flash_age > 0.75:
+				swarm.render_frame()
+				flash_advanced = swarm.material.get_shader_parameter("unison") >= 0.0
 			if swarm.phase_at(swarm.state.elapsed).kind == "hold" and swarm.show_controller.score_finished:
 				held_after_song = true
+		if swarm.show_controller.phase == "home" and not waited_for_flash:
+			if waiting_for_flash:
+				waited_for_flash = true
+				swarm.state.flash_age = 12.0
+			else:
+				swarm.state.flash_age = 0.0
+				if swarm.state.elapsed >= float(motion.duration) and swarm.show_controller.pending_movements.is_empty() and not fireworks.running:
+					waiting_for_flash = true
 		check(swarm.show_controller.direction != "deactivate" or written, "deactivation waits for the closing message")
 		previous = points
 		previous_kind = motion.kind
 	check(written and held_after_song, "the closing message is on screen as the last song ends")
+	check(flash_advanced, "the closing-message flash continues past the shorter rain-summoning duration")
+	check(waited_for_flash, "the show waits at home for a longer closing-message flash")
+	check(fired and fireworks.explosions == 1, "the closing-message fireworks complete without retriggering")
 	check(swarm.show_controller.last_status.contains("Show complete"), "the closing message show finishes: " + swarm.show_controller.last_status)
 
 
@@ -117,6 +171,12 @@ func _check_recording(scene: Node, swarm: Node, folder: String, instruments: Arr
 					.get("fireworks", {}).get("explosion_tail") == swarm.state.show.fireworks.explosion_tail,
 					"the offline show retains the explosion sound controls")
 				var saved_fireworks: Dictionary = saved_show.settings.swarm.show.fireworks if saved_show is Dictionary else {}
+				check(saved_show is Dictionary and saved_show.settings.swarm.show.finale_flash_seconds == swarm.state.show.finale_flash_seconds,
+					"the offline show retains the closing-message flash duration")
+				check(saved_fireworks.get("firing_duration") == swarm.state.show.fireworks.firing_duration,
+					"the offline show retains the firing window")
+				check(saved_fireworks.get("cue") == swarm.state.show.fireworks.cue,
+					"the offline show retains the fireworks cue")
 				check(saved_fireworks.get("whistle_volume") == swarm.state.show.fireworks.whistle_volume
 					and saved_fireworks.get("explosion_volume") == swarm.state.show.fireworks.explosion_volume
 					and saved_fireworks.get("explosion_depth") == swarm.state.show.fireworks.explosion_depth,
@@ -212,6 +272,25 @@ func _check_rain_flash(swarm: Node) -> void:
 	check(look.call(0.2)[0] > 0.9 and look.call(0.2)[1] == Color(1, 1, 1), "the swarm flashes together in the first summoning color")
 	check(look.call(0.7)[1] == Color(0.6, 0.2, 1.0), "the next flash takes the second color")
 	check(look.call(2.6)[0] < 0.0 and look.call(2.6)[1] == usual, "the swarm returns to its colors after the flash duration")
+	swarm.state.show.rain_flash_seconds = 1.0
+	swarm.state.show.finale_flash_seconds = 3.0
+	swarm.state.flash_finale = false
+	check(look.call(1.2)[0] < 0.0, "playlist flashes use the rain-summoning duration")
+	swarm.state.flash_finale = true
+	check(look.call(1.2)[0] >= 0.0 and look.call(3.0)[0] < 0.0,
+		"closing-message flashes use their own duration and stop at its endpoint")
+	look.call(1.2)
+	var captured: Dictionary = swarm.settings_snapshot()
+	check(swarm.apply_settings(captured, true).is_empty() and swarm.state.flash_finale and look.call(1.2)[0] >= 0.0,
+		"a replayed swarm preserves the closing-message flash type and duration")
+	captured.erase("flash_finale")
+	check(swarm.apply_settings(captured, true).is_empty() and not swarm.state.flash_finale and look.call(1.2)[0] < 0.0,
+		"older recorded states without a flash type keep the playlist duration")
+	captured.flash_finale = true
+	captured.show.erase("finale_flash_seconds")
+	check(swarm.apply_settings(captured, true).is_empty() and look.call(1.2)[0] < 0.0,
+		"older show settings default the closing flash duration to the rain duration")
+	swarm.state.flash_finale = false
 	swarm.state.show.rain_flash_style = "twinkle"
 	swarm.state.show.rain_flash_rate = 3.0
 	var twinkle: Array = look.call(0.2)
@@ -223,6 +302,13 @@ func _check_rain_flash(swarm: Node) -> void:
 	var invalid: Dictionary = original.show.duplicate(true)
 	invalid.rain_flash_style = "strobe"
 	check(not swarm.Show.validate(invalid).is_empty(), "reject an unknown flash style")
+	for value in [0.0, 30.25, NAN]:
+		invalid = original.show.duplicate(true)
+		invalid.finale_flash_seconds = value
+		check(not swarm.Show.validate(invalid).is_empty(), "reject an invalid closing-message flash duration")
+	var legacy_show: Dictionary = original.show.duplicate(true)
+	legacy_show.erase("finale_flash_seconds")
+	check(swarm.Show.validate(legacy_show).is_empty(), "older shows without a closing flash duration remain valid")
 	check(swarm.apply_settings(original).is_empty() and swarm.state.flash_age < 0.0, "restore the swarm after flash checks")
 
 
@@ -405,6 +491,31 @@ func _run() -> void:
 		"bounds": [10.0, 10.0, 10.0], "speed": 100.0, "formation": 0.25, "wander": 0.25,
 		"hold": 0.25, "loops": 1, "midi_trigger_distance": 20.0, "show": config,
 	}).is_empty(), "configure the complete show")
+	var missing_finale := config.duplicate(true)
+	missing_finale.fireworks.enabled = true
+	missing_finale.fireworks.cue = "finale"
+	check(swarm.Show.validate(missing_finale).contains("closing message"),
+		"the closing-message cue requires a closing message")
+	missing_finale.fireworks.enabled = false
+	check(swarm.Show.validate(missing_finale).is_empty(),
+		"a disabled closing-message cue does not require a message")
+	if "--fireworks-finale-only" in OS.get_cmdline_user_args():
+		var legacy_config := config.duplicate(true)
+		legacy_config.erase("finale_flash_seconds")
+		legacy_config.rain_flash_seconds = 4.5
+		check(swarm.configure({"show": legacy_config}).is_empty(), "load settings without a closing flash duration")
+		scene.swarm_controls._load()
+		check(scene.swarm_controls.finale_flash_seconds.value == 4.5, "old settings initialize the closing flash duration from the rain duration")
+		check(swarm.configure({"show": config}).is_empty(), "restore the test show settings")
+		_check_rain_flash(swarm)
+		for cued in [false, true]:
+			await _check_finale(scene, swarm, config, midi_path, [first, second], cued)
+		DirAccess.remove_absolute(midi_path)
+		scene.queue_free()
+		await process_frame
+		print("Closing-message fireworks: ", "PASS" if failures == 0 else "FAIL")
+		quit(1 if failures else 0)
+		return
 	var legacy_state: Dictionary = swarm.state.duplicate(true)
 	legacy_state.show_motion = {"kind": "hover", "from": [0.0, 10.0, 0.0], "to": [0.0, 10.0, 0.0], "duration": 1.0}
 	check(swarm.apply_settings(legacy_state, true).is_empty(), "load a legacy recorded hover")
@@ -449,8 +560,16 @@ func _run() -> void:
 	check(defaults.menus.swarm.show == saved_config, "swarm defaults persist the complete show configuration")
 	if "--fireworks-export-only" in OS.get_cmdline_user_args():
 		config.playlist = [midi_path]
+		config.finale = "HI"
+		config.finale_hold = 0.5
+		config.finale_flash_seconds = 4.0
 		config.fireworks.enabled = true
-		config.fireworks.count = 3
+		config.fireworks.cue = "finale"
+		config.fireworks.firing_duration = 1.5
+		config.fireworks.erase("count")
+		config.fireworks.volley_size = 3
+		config.fireworks.frequency = 1.5
+		config.fireworks.jitter = 0.5
 		config.fireworks.delay = 0.0
 		config.fireworks.flight = 0.5
 		config.fireworks.volume = 0.5
@@ -459,7 +578,16 @@ func _run() -> void:
 		config.fireworks.explosion_volume = 1.4
 		config.fireworks.explosion_depth = 0.9
 		config.fireworks.explosion_tail = 4.0
-		check(swarm.configure({"show": config, "launch": 0.25, "return": 0.25}).is_empty(), "configure fireworks show export")
+		var export_error: String = swarm.configure({"show": config, "launch": 0.25, "return": 0.25})
+		check(export_error.is_empty(), "configure fireworks show export: " + export_error)
+		if not export_error.is_empty():
+			DirAccess.remove_absolute(midi_path)
+			DirAccess.remove_absolute(prefix + ".cfg")
+			DirAccess.remove_absolute(prefix + ".json")
+			scene.queue_free()
+			await process_frame
+			quit(1)
+			return
 		var folder := prefix + "-render"
 		await _check_recording(scene, swarm, folder, [first, second])
 		for recorded in DirAccess.get_files_at(folder):
@@ -467,6 +595,7 @@ func _run() -> void:
 		DirAccess.remove_absolute(folder)
 		DirAccess.remove_absolute(midi_path)
 		DirAccess.remove_absolute(prefix + ".cfg")
+		DirAccess.remove_absolute(prefix + ".json")
 		scene.queue_free()
 		await process_frame
 		print("Fireworks show export: ", "PASS" if failures == 0 else "FAIL")
@@ -678,7 +807,7 @@ func _run() -> void:
 	config.deactivation_delay = 0.0
 	config.fireworks.enabled = true
 	config.fireworks.cue = "home"
-	config.fireworks.count = 3
+	config.fireworks.firing_duration = 0.1
 	config.fireworks.delay = 5.0
 	config.fireworks.flight = 0.5
 	config.fireworks.volume = 0.0
@@ -717,7 +846,7 @@ func _run() -> void:
 	one_song.playlist = [midi_path]
 	one_song.word_cues = []
 	one_song.fireworks.enabled = true
-	one_song.fireworks.count = 3
+	one_song.fireworks.firing_duration = 0.1
 	one_song.fireworks.delay = 0.0
 	one_song.fireworks.flight = 0.5
 	one_song.fireworks.volume = 0.5

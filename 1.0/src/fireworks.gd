@@ -5,19 +5,20 @@ signal placement_changed(kind: String, id: String)
 const CUES := {
 	"start": "Show starts",
 	"writing": "Sky-writing begins",
+	"finale": "Closing message begins",
 	"deactivate": "Swarm begins deactivation",
 	"home": "Swarm departs for home",
 }
 const DEFAULTS := {
 	"enabled": false, "cue": "home", "delay": 0.0,
-	"version": 3.0,
+	"version": 4.0,
 	"pairs": [
 		{"id": "pair-1", "raft_position": [-75.0, 0.0, -180.0], "raft_rotation": [0.0, 0.0, 0.0], "cannon_position": [0.0, 1.07, 0.0], "cannon_rotation": [0.0, 0.0, 0.0]},
 		{"id": "pair-2", "raft_position": [0.0, 0.0, -180.0], "raft_rotation": [0.0, 0.0, 0.0], "cannon_position": [0.0, 1.07, 0.0], "cannon_rotation": [0.0, 0.0, 0.0]},
 		{"id": "pair-3", "raft_position": [75.0, 0.0, -180.0], "raft_rotation": [0.0, 0.0, 0.0], "cannon_position": [0.0, 1.07, 0.0], "cannon_rotation": [0.0, 0.0, 0.0]},
 	],
 	"palette": "mixed", "style": "mixed",
-	"count": 12.0, "volley_size": 3.0, "frequency": 1.5, "jitter": 0.25,
+	"count": 12.0, "firing_duration": 10.0, "volley_size": 3.0, "frequency": 1.5, "jitter": 0.25,
 	"height": 80.0, "height_variation": 0.25, "spread": 30.0,
 	"radius": 18.0, "radius_variation": 0.3, "flight": 2.5,
 	"seed": 4721.0, "volume": 0.7, "whistle_pitch": 0.0,
@@ -31,6 +32,7 @@ const RANGES := {
 	"whistle_pitch": [-12.0, 12.0],
 	"whistle_volume": [0.0, 2.0], "explosion_volume": [0.0, 2.0],
 	"explosion_depth": [0.0, 1.0], "explosion_tail": [0.5, 5.0],
+	"firing_duration": [0.1, 600.0],
 }
 const DECK_HEIGHT := 1.0
 const SPARKS := 64
@@ -38,6 +40,8 @@ const BURST_SECONDS := 3.5
 const SOUND_SECONDS := 2.0
 const RATE := 22050
 const MAX_PAIRS := 8
+const MAX_SCHEDULED_SHELLS := 1200
+const MIN_INTERVAL := 0.001
 const PALETTES := {"mixed": "Mixed colors", "warm": "Warm colors", "cool": "Cool colors", "gold": "Gold"}
 const STYLES := {"mixed": "Mixed shapes", "round": "Round", "ring": "Ring", "willow": "Willow"}
 const POSE_KEYS := ["raft_position", "raft_rotation", "cannon_position", "cannon_rotation"]
@@ -63,6 +67,8 @@ var previewing := false
 var volume := 0.0
 var flight_time := 0.0
 var explosions := 0
+var scheduled_explosions := 0
+var burst_lifetime := BURST_SECONDS
 var replaying := false
 var replay_config: Dictionary = {}
 var effect_config: Dictionary = {}
@@ -72,17 +78,21 @@ var mix_gain := 1.0
 static func validate(data: Variant) -> String:
 	if not data is Dictionary or not data.get("enabled") is bool or data.get("cue") not in CUES:
 		return "Invalid fireworks enable or cue setting."
+	var version: Variant = data.get("version", 1)
+	if not (version is int or version is float) or not is_finite(float(version)) \
+			or float(version) not in [1.0, 2.0, 3.0, 4.0]:
+		return "Invalid fireworks version."
 	for key in RANGES:
+		if (key == "count" and int(version) >= 4) or (key == "firing_duration" and int(version) < 4):
+			continue
 		var value: Variant = data.get(key, DEFAULTS[key] if key in AUDIO_OPTIONS else null)
 		var limits: Array = RANGES[key]
 		if not (value is int or value is float) or not is_finite(float(value)) or value < limits[0] or value > limits[1]:
 			return "Invalid fireworks " + key + "."
 		if key in ["count", "volley_size", "seed"] and float(value) != floorf(float(value)):
 			return "Fireworks %s must be an integer." % key
-	var version: Variant = data.get("version", 1)
-	if not (version is int or version is float) or not is_finite(float(version)) \
-			or float(version) not in [1.0, 2.0, 3.0]:
-		return "Invalid fireworks version."
+	if int(version) >= 4 and _volley_times(data).size() * int(data.volley_size) > MAX_SCHEDULED_SHELLS:
+		return "This firing window schedules more than %d shells. Reduce the window, frequency, or shells per volley." % MAX_SCHEDULED_SHELLS
 	var records: Variant = data.get("pairs") if int(version) >= 2 else [data]
 	if not records is Array or records.is_empty() or records.size() > MAX_PAIRS:
 		return "Choose between 1 and %d fireworks raft/cannon pairs." % MAX_PAIRS
@@ -118,17 +128,38 @@ static func pair_records(config: Dictionary) -> Array:
 
 static func upgraded(config: Dictionary) -> Dictionary:
 	var result := config.duplicate(true)
-	if int(result.get("version", 1)) == 1:
+	var version := int(result.get("version", 1))
+	if version == 1:
 		result.pairs = pair_records(result)
 		result.palette = "mixed"
 		result.style = "mixed"
 		for key in POSE_KEYS:
 			result.erase(key)
-	result.version = 3.0
+		result.version = 3.0
+	if version < 4:
+		var volleys := ceili(float(result.count) / float(result.volley_size))
+		result.firing_duration = clampf(float(volleys) / float(result.frequency), 0.1, 600.0)
+		result.version = 4.0
 	for key in AUDIO_OPTIONS:
 		if not result.has(key):
 			result[key] = DEFAULTS[key]
 	return result
+
+
+static func _volley_times(config: Dictionary) -> PackedFloat64Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(config.seed) + 104729
+	var mean := 1.0 / float(config.frequency)
+	var randomness := float(config.jitter)
+	var low := maxf(MIN_INTERVAL, mean * (1.0 - randomness))
+	var high := mean * (1.0 + randomness)
+	var times := PackedFloat64Array()
+	var at := 0.0
+	var max_volleys := floori(float(MAX_SCHEDULED_SHELLS) / float(config.volley_size))
+	while at < float(config.firing_duration) and times.size() <= max_volleys:
+		times.append(at)
+		at += rng.randf_range(low, high)
+	return times
 
 
 func _make_pair(id: String) -> Dictionary:
@@ -228,11 +259,14 @@ func center_cannon(id: String = "pair-1") -> String:
 	if swarm.show_controller.active:
 		return "Stop the swarm show before placing the cannon."
 	var show: Dictionary = swarm.state.show.duplicate(true)
-	var config: Dictionary = upgraded(show.get("fireworks", DEFAULTS))
-	var record := _find_pair(config.pairs, id)
+	var config: Dictionary = show.get("fireworks", DEFAULTS).duplicate(true)
+	var record := _find_pair(pair_records(config), id)
 	if record.is_empty():
 		return "Apply the new pair before placing its cannon."
 	place_cannon(record)
+	if int(config.get("version", 1)) == 1:
+		for key in POSE_KEYS:
+			config[key] = record[key]
 	var error := validate(config)
 	if not error.is_empty():
 		return error
@@ -255,14 +289,17 @@ func apply_pose(kind: String, id: String, pose: Transform3D) -> String:
 	if swarm.show_controller.active:
 		return "Stop the swarm show before moving the raft or cannon."
 	var show: Dictionary = swarm.state.show.duplicate(true)
-	var config: Dictionary = upgraded(show.get("fireworks", DEFAULTS))
-	var record := _find_pair(config.pairs, id)
+	var config: Dictionary = show.get("fireworks", DEFAULTS).duplicate(true)
+	var record := _find_pair(pair_records(config), id)
 	if record.is_empty() or not pairs.has(id):
 		return "The fireworks pair no longer exists."
 	var local: Transform3D = pairs[id].raft.global_transform.affine_inverse() * pose if kind == "cannon" else global_transform.affine_inverse() * pose
 	var angles := local.basis.orthonormalized().get_euler() * 180.0 / PI
 	record[kind + "_position"] = [local.origin.x, local.origin.y, local.origin.z]
 	record[kind + "_rotation"] = [angles.x, angles.y, angles.z]
+	if int(config.get("version", 1)) == 1:
+		for key in POSE_KEYS:
+			config[key] = record[key]
 	var error := validate(config)
 	if not error.is_empty():
 		return error
@@ -281,16 +318,26 @@ func cue(milestone: String) -> void:
 
 func start(config: Dictionary, preview: bool) -> void:
 	stop()
+	explosions = 0
+	scheduled_explosions = 0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(config.seed)
 	var version := int(config.get("version", 1))
 	var legacy := version == 1
+	var volley_times := _volley_times(config) if version >= 4 else PackedFloat64Array()
+	var shell_count := volley_times.size() * int(config.volley_size) if version >= 4 else int(config.count)
+	if version >= 4 and shell_count > MAX_SCHEDULED_SHELLS:
+		push_error("The fireworks firing window exceeds the scheduled shell limit.")
+		return
 	var records := pair_records(config).duplicate(true)
 	records.sort_custom(func(a, b): return a.id < b.id)
 	effect_config = config.duplicate(true)
-	explosions = 0
+	scheduled_explosions = shell_count
 	volume = float(config.volume)
 	flight_time = float(config.flight)
+	var sound_tail := float(config.get("explosion_tail", DEFAULTS.explosion_tail)) if version >= 3 and volume > 0.0 \
+		and float(config.get("explosion_volume", DEFAULTS.explosion_volume)) > 0.0 else SOUND_SECONDS
+	burst_lifetime = maxf(BURST_SECONDS, sound_tail) if version >= 4 else BURST_SECONDS
 	if volume > 0.0:
 		_prepare_audio()
 		if not legacy:
@@ -299,10 +346,12 @@ func start(config: Dictionary, preview: bool) -> void:
 				whistle_sounds.append(_whistle(flight_time, int(config.seed) + variant * 7919,
 					float(config.get("whistle_pitch", DEFAULTS.whistle_pitch))))
 	clock = -float(config.delay) if not preview else 0.0
-	duration = 0.0
+	duration = float(config.firing_duration) if version >= 4 else 0.0
 	var at := 0.0
-	for index in int(config.count):
-		if index % int(config.volley_size) == 0:
+	for index in shell_count:
+		if version >= 4:
+			at = volley_times[floori(float(index) / float(config.volley_size))]
+		elif index % int(config.volley_size) == 0:
 			var volley := floori(float(index) / float(config.volley_size))
 			at = maxf(0.0, (float(volley) + rng.randf_range(-float(config.jitter), float(config.jitter))) / float(config.frequency))
 		var record: Dictionary = records[0 if legacy else index % records.size()]
@@ -343,16 +392,33 @@ func start(config: Dictionary, preview: bool) -> void:
 			shot.style = style
 			shot.voice = floori(float(index) / float(config.volley_size)) % 3
 		shots.append(shot)
-		var sound_tail := float(config.get("explosion_tail", DEFAULTS.explosion_tail)) if version >= 3 and volume > 0.0 \
-			and float(config.get("explosion_volume", DEFAULTS.explosion_volume)) > 0.0 else SOUND_SECONDS
-		duration = maxf(duration, burst_at + maxf(BURST_SECONDS, sound_tail))
+		duration = maxf(duration, burst_at + maxf(burst_lifetime, sound_tail))
 	if version >= 3 and volume > 0.0 and float(config.get("explosion_volume", DEFAULTS.explosion_volume)) > 0.0:
 		_prepare_explosions(config)
 	mix_gain = 1.0 if legacy else _mix_headroom()
-	sparks.multimesh.instance_count = shots.size() * (12 + SPARKS * 3)
+	var capacity := _peak_active_shots() if version >= 4 else shots.size()
+	sparks.multimesh.instance_count = capacity * (12 + SPARKS * 3)
 	sparks.multimesh.visible_instance_count = 0
 	running = true
 	previewing = preview
+
+
+func _peak_active_shots() -> int:
+	var edges: Array[Dictionary] = []
+	for shot in shots:
+		edges.append({"time": shot.launch, "change": 1})
+		edges.append({"time": float(shot.burst) + burst_lifetime, "change": -1})
+	edges.sort_custom(func(a, b): return a.time < b.time)
+	var active := 0
+	var maximum := 0
+	var index := 0
+	while index < edges.size():
+		var time: float = edges[index].time
+		while index < edges.size() and float(edges[index].time) == time:
+			active += int(edges[index].change)
+			index += 1
+		maximum = maxi(maximum, active)
+	return maximum
 
 
 func _mix_headroom() -> float:
@@ -375,12 +441,27 @@ func _mix_headroom() -> float:
 		elif modern:
 			bursts[shot.burst].peak = maxf(bursts[shot.burst].peak, peak)
 	var maximum := 0.0
-	for event in events:
-		var peak := 0.0
-		for other in events:
-			if other.time <= event.time and event.time < other.time + other.duration:
-				peak += float(other.peak)
-		maximum = maxf(maximum, peak)
+	if int(effect_config.get("version", 1)) >= 4:
+		var edges: Array[Dictionary] = []
+		for event in events:
+			edges.append({"time": event.time, "change": float(event.peak)})
+			edges.append({"time": float(event.time) + float(event.duration), "change": -float(event.peak)})
+		edges.sort_custom(func(a, b): return a.time < b.time)
+		var active := 0.0
+		var index := 0
+		while index < edges.size():
+			var time: float = edges[index].time
+			while index < edges.size() and float(edges[index].time) == time:
+				active += float(edges[index].change)
+				index += 1
+			maximum = maxf(maximum, active)
+	else:
+		for event in events:
+			var peak := 0.0
+			for other in events:
+				if other.time <= event.time and event.time < other.time + other.duration:
+					peak += float(other.peak)
+			maximum = maxf(maximum, peak)
 	return minf(1.0, 0.9 / maxf(0.9, maximum * (1.0 if modern else volume)))
 
 
@@ -488,7 +569,7 @@ func advance(delta: float, audible: bool = true) -> void:
 				var p := maxf(0.0, t - float(trail) * 0.012)
 				var position: Vector3 = (shot.origin as Vector3).lerp(shot.target, 1.0 - (1.0 - p) * (1.0 - p))
 				visible = _sprite(visible, position, 1.6 - float(trail) * 0.08, Color(1.0, 0.65, 0.2, 1.0 - float(trail) / 12.0))
-		elif clock >= shot.burst and clock < float(shot.burst) + BURST_SECONDS:
+		elif clock >= shot.burst and clock < float(shot.burst) + burst_lifetime:
 			var age := clock - float(shot.burst)
 			for direction in shot.directions:
 				for trail in 3:
@@ -497,7 +578,7 @@ func advance(delta: float, audible: bool = true) -> void:
 					var gravity := 3.2 if shot.get("style", "") == "willow" else 1.6
 					var position: Vector3 = shot.target + direction * distance + Vector3.DOWN * (t * t * gravity)
 					var color: Color = shot.color
-					color.a = maxf(0.0, 1.0 - age / BURST_SECONDS) * (1.0 - float(trail) * 0.25)
+					color.a = maxf(0.0, 1.0 - age / burst_lifetime) * (1.0 - float(trail) * 0.25)
 					visible = _sprite(visible, position, 1.6 - float(trail) * 0.3, color)
 	for shot in loudest.values():
 		_play(explosion_sounds[_boom_class(float(shot.radius))], 1.0, explosion_level * _boom_gain(float(shot.radius)))

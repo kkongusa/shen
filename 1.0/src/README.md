@@ -1872,9 +1872,11 @@ Controls:
   the selected applied cannon on its raft. Cannon coordinates are relative to
   the raft. Use the fields or **Move / rotate** to position each applied
   object. Rafts stay at their chosen height rather than following waves.
-- Select the show-start, sky-writing, deactivation or home-departure milestone
-  and an optional delay for the fireworks. Configure the total number of
-  explosions and simultaneous shells across all pairs, average volleys per second, timing
+- Select the show-start, sky-writing, closing-message, deactivation or
+  home-departure milestone and an optional delay for the fireworks. The
+  closing-message cue fires as that message begins forming and requires a
+  closing message. Configure the firing window (0.1-600
+  seconds), simultaneous shells across all pairs, average volleys per second, timing
   randomness, burst height and spread, burst radius and its variation, rise
   time, seed, master sound volume, relative whistle and explosion levels,
   launch whistle pitch, explosion bass and rumble length, palette and burst shapes.
@@ -1886,7 +1888,13 @@ Controls:
   waiting for a show or the configured cue delay; **Stop test** clears it.
   Height and radius vary uniformly by the configured fraction above or below
   their average. Spread is the maximum offset in each horizontal direction;
-  timing randomness is a fraction of the average interval between volleys.
+  the first volley fires at the start of the window. Each following interval is
+  independently drawn uniformly from the average interval plus or minus the
+  timing-randomness fraction (with a 0.001-second minimum). Zero randomness
+  gives steady intervals; the minimum makes the average rate approximate at
+  maximum randomness. No launches occur at or after the window's end. The
+  number of shells varies with the seed; settings that schedule more than 1,200
+  shells are rejected with an error.
   Colors and spark directions also vary with the seed. **Check camera framing**
   estimates how many planned burst centers and full bursts fit in the current
   view; it stops any running test. Falling sparks and camera movement can change
@@ -1895,12 +1903,15 @@ Controls:
   volleys are attenuated to leave fireworks-mix headroom. Bigger bursts have
   deeper, louder explosions; simultaneous bursts share the sound of the largest.
   Increase **Explosion bass / depth** for more low-frequency rumble, or
-  **Explosion rumble length** for a longer tail. The show waits for the finale
-  and its sound to finish before ending.
+  **Explosion rumble length** for a longer tail. The show waits until the firing
+  window has elapsed and the final embers and sound have finished. Long rumbles
+  extend the ember fade to match. A sparse schedule can finish visibly before
+  the firing window closes.
   The seed and simulated clock reproduce the same volley distribution in the
   fixed-step show renderer; captured takes also replay the recorded effect.
-  Older configurations and takes retain their original sound; applying an edited
-  configuration upgrades it to the new sound. **Apply swarm & fireworks** applies
+  Older configurations and takes retain their original count-based timing and
+  sound; applying edited settings upgrades them to the firing-window scheduler.
+  Placement commands do not change the scheduling version. **Apply swarm & fireworks** applies
   all staged swarm and fireworks fields. **Set all instrument times** only
   changes the rise/lower time of the conductor's instruments.
 - **Word center**, maximum width/height and pitch/yaw/roll place real 3D lettering.
@@ -1908,7 +1919,11 @@ Controls:
   **Face camera now** sets the staged orientation once; the words do not follow
   later camera movement. Viewed side-on, they naturally become less readable.
 - **Change color when summoning rain** (on by default): each time the swarm cues
-  a playlist song, it changes color while the canopy starts to rain. Choose
+  a playlist song, it changes color while the canopy starts to rain. The same
+  effect restarts when the closing message begins forming. **Closing message
+  flash duration** controls its length independently (0.25-30 s); the message's
+  hold time still determines how long it remains visible. The show waits for
+  the flash to finish, even if the swarm has already returned home. Choose
   **Flash together** (the whole swarm pulses, alternating the two colors),
   **Twinkle individually** (members flash separately in a mix of the colors) or
   **Steady color (no flashing)**, plus the duration (0.25-30 s) and flashes per

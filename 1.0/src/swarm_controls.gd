@@ -52,6 +52,7 @@ var rain_toggle: CheckBox
 var rain_style: OptionButton
 var rain_colors: Array[ColorPickerButton] = []
 var rain_seconds: SpinBox
+var finale_flash_seconds: SpinBox
 var rain_rate: SpinBox
 var debounce_toggle: CheckBox
 var hold_title_toggle: CheckBox
@@ -417,9 +418,9 @@ func _build_fireworks(layout: VBoxContainer) -> void:
 			values.append(number)
 		fireworks_vectors[key] = values
 	var labels := {
-		"delay": "Delay after milestone (s)", "count": "Total explosions across all rafts",
+		"delay": "Delay after milestone (s)", "firing_duration": "Firing window (s)",
 		"volley_size": "Simultaneous shells across all rafts",
-		"frequency": "Average volleys per second", "jitter": "Volley-time randomness (0–1)",
+		"frequency": "Average volleys per second", "jitter": "Interval randomness (0–1)",
 		"height": "Average burst height (m)", "height_variation": "Height randomness (0–1)",
 		"spread": "Horizontal burst spread (m)", "radius": "Average burst radius (m)",
 		"radius_variation": "Burst-size randomness (0–1)", "flight": "Rise time (s)",
@@ -432,11 +433,15 @@ func _build_fireworks(layout: VBoxContainer) -> void:
 		var number := SpinBox.new()
 		number.min_value = fireworks.RANGES[key][0]
 		number.max_value = fireworks.RANGES[key][1]
-		number.step = 1.0 if key in ["count", "volley_size", "seed"] else (0.1 if key == "whistle_pitch" else 0.01)
+		number.step = 1.0 if key in ["volley_size", "seed"] else (0.1 if key == "whistle_pitch" else 0.01)
 		if key == "whistle_pitch":
 			number.tooltip_text = "Lower values deepen the whistle; higher values raise it. Zero keeps the original pitch."
 		elif key in ["whistle_volume", "explosion_volume"]:
 			number.tooltip_text = "Relative to the master volume: 0 mutes, 1 is normal, and 2 doubles this level."
+		elif key == "firing_duration":
+			number.tooltip_text = "Cannons launch during this window. The show waits for the last embers and sounds afterward."
+		elif key == "jitter":
+			number.tooltip_text = "Each interval is randomly chosen above or below the average by this fraction; 0 is steady."
 		number.custom_minimum_size.x = 150
 		_row(layout, labels[key]).add_child(number)
 		fireworks_fields[key] = number
@@ -879,6 +884,14 @@ func _show_configuration(layout: VBoxContainer) -> void:
 	rain_seconds.suffix = "s"
 	rain_seconds.custom_minimum_size.x = 150
 	_row(layout, "Rain summon duration").add_child(rain_seconds)
+	finale_flash_seconds = SpinBox.new()
+	finale_flash_seconds.min_value = 0.25
+	finale_flash_seconds.max_value = 30.0
+	finale_flash_seconds.step = 0.25
+	finale_flash_seconds.suffix = "s"
+	finale_flash_seconds.custom_minimum_size.x = 150
+	finale_flash_seconds.tooltip_text = "Uses the rain-summon colors and style. Increase the closing message hold time to keep it visible while flashing."
+	_row(layout, "Closing message flash duration").add_child(finale_flash_seconds)
 	rain_rate = SpinBox.new()
 	rain_rate.min_value = 0.25
 	rain_rate.max_value = 10.0
@@ -1019,6 +1032,7 @@ func _load() -> void:
 		var tint: Array = swarm.state.show.get(key, defaults[key])
 		rain_colors[index].color = Color(tint[0], tint[1], tint[2])
 	rain_seconds.value = swarm.state.show.get("rain_flash_seconds", defaults.rain_flash_seconds)
+	finale_flash_seconds.value = swarm.state.show.get("finale_flash_seconds", rain_seconds.value)
 	rain_rate.value = swarm.state.show.get("rain_flash_rate", defaults.rain_flash_rate)
 	_load_visit_lists(swarm.state.show)
 	words.text = "\n".join(swarm.state.words)
@@ -1046,7 +1060,7 @@ func _load() -> void:
 		if fireworks_cue.get_item_metadata(index) == firework_config.cue:
 			fireworks_cue.select(index)
 	for key in fireworks_fields:
-		fireworks_fields[key].value = firework_config.get(key, app.get_node("Fireworks").DEFAULTS[key])
+		fireworks_fields[key].value = editable_fireworks.get(key, app.get_node("Fireworks").DEFAULTS[key])
 	for choice in [fireworks_palette, fireworks_style]:
 		var value: String = editable_fireworks.palette if choice == fireworks_palette else editable_fireworks.style
 		for index in choice.item_count:
@@ -1107,6 +1121,7 @@ func _refresh() -> void:
 	for picker in rain_colors:
 		picker.disabled = rain_locked
 	rain_seconds.editable = not rain_locked
+	finale_flash_seconds.editable = not rain_locked
 	rain_rate.editable = not rain_locked and rain_style.get_selected_metadata() != "steady"
 	playlist.editable = not editing_locked
 	cue_toggle.disabled = editing_locked
@@ -1200,6 +1215,7 @@ func _action(action: String) -> void:
 			var tint: Color = rain_colors[index].color
 			show["rain_flash_color" if index == 0 else "rain_flash_color2"] = [tint.r, tint.g, tint.b]
 		show.rain_flash_seconds = rain_seconds.value
+		show.finale_flash_seconds = finale_flash_seconds.value
 		show.rain_flash_rate = rain_rate.value
 		show.fireworks = _fireworks_config()
 		data.show = show

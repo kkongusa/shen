@@ -69,7 +69,12 @@ func _run() -> void:
 	var path := ShowCamera.new()
 	path.segments = show.camera
 	var estimate: float = float(show.get("duration", 0.0))
-	var deadline := ceili((estimate * 2.0 + 600.0) * FPS)
+	var firework_config: Dictionary = scene.swarm.state.show.get("fireworks", scene.get_node("Fireworks").DEFAULTS)
+	var firework_allowance := 0.0
+	if firework_config.enabled and int(firework_config.get("version", 1)) >= 4:
+		firework_allowance = float(firework_config.delay) + float(firework_config.firing_duration) \
+			+ float(firework_config.flight) + maxf(3.5, float(firework_config.get("explosion_tail", scene.get_node("Fireworks").DEFAULTS.explosion_tail)))
+	var deadline := ceili((estimate * 2.0 + 600.0 + firework_allowance) * FPS)
 	var start_frame := Engine.get_process_frames()
 	var tail := 0
 	var previous := ""
@@ -81,8 +86,8 @@ func _run() -> void:
 				failure = "The show stopped during rendering: " + controller.last_status
 				break
 			var fireworks: Node = scene.get_node("Fireworks")
-			var firework_config: Dictionary = scene.swarm.state.show.get("fireworks", fireworks.DEFAULTS)
-			if firework_config.enabled and fireworks.explosions != int(firework_config.count):
+			var expected: int = fireworks.scheduled_explosions if int(firework_config.get("version", 1)) >= 4 else int(firework_config.count)
+			if firework_config.enabled and (expected <= 0 or fireworks.explosions != expected):
 				failure = "The offline show did not render every configured fireworks explosion."
 				break
 			tail += 1

@@ -12,7 +12,7 @@ const DEFAULTS := {
 	"hover_height": 8.0, "flash_color": [0.2, 0.8, 1.0], "word_cues": [],
 	"quiet_end": true, "quiet_db": -60.0, "debounce": false, "hold_title": false,
 	"rain_flash": true, "rain_flash_style": "together", "rain_flash_color": [1.0, 1.0, 1.0],
-	"rain_flash_color2": [0.6, 0.2, 1.0], "rain_flash_seconds": 2.5, "rain_flash_rate": 2.0,
+	"rain_flash_color2": [0.6, 0.2, 1.0], "rain_flash_seconds": 2.5, "finale_flash_seconds": 2.5, "rain_flash_rate": 2.0,
 	"record_show": false, "record_height": 2160.0, "record_fps": 30.0,
 	"fireworks": Fireworks.DEFAULTS,
 }
@@ -98,6 +98,9 @@ static func validate(data: Variant) -> String:
 		return "The closing message can have at most 64 characters on 4 lines."
 	if not Lettering.unsupported(finale).is_empty() or (not finale.is_empty() and Lettering.block(Lettering.lines(finale)).is_empty()):
 		return "The closing message supports uppercase A-Z, 0-9, spaces and - . ! ? : ' with | between lines."
+	var fireworks: Dictionary = data.get("fireworks", Fireworks.DEFAULTS)
+	if fireworks.enabled and fireworks.cue == "finale" and finale.is_empty():
+		return "Enter a closing message to fire fireworks when it begins."
 	var finale_hold: Variant = data.get("finale_hold", DEFAULTS.finale_hold)
 	if not (finale_hold is int or finale_hold is float) or not is_finite(float(finale_hold)) or finale_hold < 0.25 or finale_hold > 120.0:
 		return "The closing message hold must be between 0.25 and 120 seconds."
@@ -131,6 +134,9 @@ static func validate(data: Variant) -> String:
 		var value: Variant = data.get(limits[0], DEFAULTS[limits[0]])
 		if not (value is int or value is float) or not is_finite(float(value)) or value < limits[1] or value > limits[2]:
 			return "Invalid swarm " + limits[0] + "."
+	var finale_flash: Variant = data.get("finale_flash_seconds", data.get("rain_flash_seconds", DEFAULTS.rain_flash_seconds))
+	if not (finale_flash is int or finale_flash is float) or not is_finite(float(finale_flash)) or finale_flash < 0.25 or finale_flash > 30.0:
+		return "Invalid swarm finale_flash_seconds."
 	var cues: Variant = data.get("word_cues", [])
 	if not cues is Array or cues.size() > 8:
 		return "Invalid swarm word cues."
@@ -231,7 +237,10 @@ func _update_finale() -> void:
 	var word: int = swarm.state.words.size()
 	if score_finished or show_clock + song_offset >= conductor.duration - swarm._word_times(word).x:
 		finale_done = true
+		swarm.state.flash_finale = true
+		swarm.state.flash_age = 0.0
 		_write_word(word)
+		app.get_node("Fireworks").cue("finale")
 
 
 # True once the word on screen, if any, has fully formed and been held.
@@ -381,6 +390,7 @@ func stop(message: String = "") -> void:
 	app.get_node("Fireworks").stop()
 	generation += 1
 	swarm.state.flash_age = -1.0
+	swarm.state.flash_finale = false
 	_set_single_hit(false)
 	_resume_movements()
 	pending_movements.clear()
@@ -445,6 +455,7 @@ func _start_song(number: int) -> String:
 	for warning in conductor.playback_warnings:
 		warnings.append("Playlist item %d: %s" % [number + 1, warning])
 	song_sources.assign(conductor.members)
+	swarm.state.flash_finale = false
 	swarm.state.flash_age = 0.0
 	_set_single_hit(swarm.state.show.get("debounce", DEFAULTS.debounce))
 	song_offset = -conductor.lead_time - show_clock
@@ -690,7 +701,8 @@ func _process(delta: float) -> void:
 		else:
 			_set_motion("cue", center, center, 1.0, {"word": -1, "cloud_time": 0.0})
 			_error("Waiting for the first word cue.")
-	elif phase == "home" and elapsed >= float(motion.duration) and pending_movements.is_empty() and not app.get_node("Fireworks").running:
+	elif phase == "home" and elapsed >= float(motion.duration) and pending_movements.is_empty() \
+			and not app.get_node("Fireworks").running and not swarm.finale_flash_active():
 		active = false
 		swarm.state.running = false
 		_set_single_hit(false)

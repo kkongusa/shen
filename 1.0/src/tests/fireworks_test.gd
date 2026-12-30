@@ -65,12 +65,16 @@ func _run() -> void:
 	check(fireworks.validate(config).is_empty() and not fireworks.raft.visible, "fireworks are valid and disabled by default: " + fireworks.validate(config))
 	check(JSON.parse_string(JSON.stringify(config, "", true, true)) == config,
 		"default fireworks configuration survives the settings JSON round trip")
-	for change in [{"frequency": 0.0}, {"height_variation": 1.1}, {"count": 1.5}, {"seed": NAN},
+	for change in [{"frequency": 0.0}, {"height_variation": 1.1}, {"firing_duration": 0.0}, {"seed": NAN},
 			{"cue": "missing"}, {"whistle_pitch": -12.1}, {"whistle_pitch": 12.1}, {"whistle_pitch": NAN},
 			{"whistle_volume": -0.1}, {"explosion_volume": 2.1}, {"explosion_depth": 1.1}, {"explosion_tail": 0.4}]:
 		var invalid := config.duplicate(true)
 		invalid.merge(change, true)
 		check(not fireworks.validate(invalid).is_empty(), "invalid fireworks setting is rejected: " + str(change))
+	var invalid_count := config.duplicate(true)
+	invalid_count.version = 3.0
+	invalid_count.count = 1.5
+	check(not fireworks.validate(invalid_count).is_empty(), "legacy shell counts must be integers")
 	var invalid_pairs := config.duplicate(true)
 	invalid_pairs.pairs[1].id = invalid_pairs.pairs[0].id
 	check(not fireworks.validate(invalid_pairs).is_empty(), "duplicate pair IDs are rejected")
@@ -88,6 +92,7 @@ func _run() -> void:
 	var upgraded: Dictionary = fireworks.upgraded(legacy)
 	check(upgraded.pairs.size() == 1 and upgraded.pairs[0].raft_position == legacy.raft_position,
 		"editing a legacy configuration preserves its single raft")
+	config.version = 3.0
 	config.enabled = true
 	config.delay = 1.0
 	config.count = 4
@@ -107,6 +112,10 @@ func _run() -> void:
 	var old_multi: Dictionary = old_show.fireworks.duplicate(true)
 	check(swarm.configure({"show": old_show}).is_empty(), "old multi-raft settings without whistle pitch load")
 	panel._load()
+	check(is_equal_approx(panel.fireworks_fields.firing_duration.value, 1.33),
+		"legacy shell counts initialize the editable firing window")
+	check(fireworks.center_cannon("pair-1").is_empty() and swarm.state.show.fireworks.version == 2.0,
+		"centering a legacy cannon preserves its scheduler and audio version")
 	check(panel.fireworks_fields.whistle_pitch.value == 0.0, "old settings default to the original whistle pitch")
 	check(panel.fireworks_fields.whistle_volume.value == 1.0 and panel.fireworks_fields.explosion_volume.value == 1.0,
 		"old settings default to balanced relative sound levels")
@@ -119,13 +128,15 @@ func _run() -> void:
 	check(swarm.configure({"show": old_show}).is_empty(), "apply the whistle pitch control")
 	panel._load()
 	check(panel.fireworks_fields.whistle_pitch.value == -4.5, "the whistle pitch control retains its applied value")
-	check(panel.fireworks_fields.explosion_tail.value == 4.0 and old_show.fireworks.version == 3.0,
-		"applying older settings upgrades the explosion controls")
+	check(panel.fireworks_fields.explosion_tail.value == 4.0 and old_show.fireworks.version == 4.0,
+		"applying older settings upgrades the explosion controls and firing window")
 	check(panel.actions.apply.text == panel.fireworks_actions.apply.text and panel.duration_button.text == "Set all instrument times",
 		"both show apply buttons are distinct from the instrument-time command")
 	panel.fireworks_fields.explosion_depth.value = 0.8
+	panel.fireworks_fields.firing_duration.value = 2.5
 	panel.fireworks_actions.apply.pressed.emit()
-	check(is_equal_approx(swarm.state.show.fireworks.explosion_depth, 0.8),
+	check(is_equal_approx(swarm.state.show.fireworks.explosion_depth, 0.8)
+		and is_equal_approx(swarm.state.show.fireworks.firing_duration, 2.5),
 		"the fireworks-section apply button applies the show configuration")
 	panel.fireworks_fields.explosion_depth.value = 0.9
 	panel.fireworks_actions.apply.pressed.emit()
@@ -182,6 +193,9 @@ func _run() -> void:
 		"moving an unselected pair updates its staged placement")
 	scene.transform_tool.close_tool()
 	var saved_show: Dictionary = swarm.state.show.duplicate(true)
+	saved_show.fireworks.version = 3.0
+	saved_show.fireworks.count = 4
+	check(swarm.configure({"show": saved_show}).is_empty(), "restore count-based settings for legacy regression tests")
 	var edited_show := saved_show.duplicate(true)
 	var added_pair: Dictionary = edited_show.fireworks.pairs[1].duplicate(true)
 	added_pair.id = "pair-4"
@@ -455,6 +469,8 @@ func _run() -> void:
 	legacy.count = 2
 	legacy_show.fireworks = legacy
 	check(swarm.configure({"show": legacy_show}).is_empty(), "load legacy fireworks")
+	check(fireworks.center_cannon("pair-1").is_empty() and not swarm.state.show.fireworks.has("version"),
+		"centering a version-one cannon preserves its legacy configuration")
 	fireworks.start(legacy, false)
 	var legacy_shots: Array = fireworks.shots.duplicate(true)
 	fireworks.advance(0.01)
@@ -485,6 +501,105 @@ func _run() -> void:
 	check(performance.apply_at(2.0, scene).is_empty() and fireworks.sparks.multimesh.visible_instance_count == expected_count,
 		"seeking forward reconstructs the fireworks again")
 	fireworks.stop()
+	check(swarm.apply_settings(swarm.settings_snapshot()).is_empty(), "exit legacy replay before editing")
+	var window: Dictionary = swarm.state.show.fireworks.duplicate(true)
+	window.version = 4.0
+	window.firing_duration = 5.0
+	window.volley_size = 2
+	window.frequency = 2.0
+	window.jitter = 0.75
+	window.delay = 0.0
+	window.flight = 1.0
+	window.volume = 0.3
+	window.explosion_tail = 5.0
+	window.erase("count")
+	check(fireworks.validate(window).is_empty(), "a firing-window show validates")
+	fireworks.start(window, false)
+	var window_shots: Array = fireworks.shots.duplicate(true)
+	check(window_shots.size() > 2 and window_shots.size() == fireworks.scheduled_explosions,
+		"the scheduler records all generated shells")
+	var previous_launch := -1.0
+	for index in range(0, window_shots.size(), int(window.volley_size)):
+		var launch: float = window_shots[index].launch
+		check(launch >= 0.0 and launch < window.firing_duration
+			and window_shots[index + 1].launch == launch, "each volley launches inside the firing window")
+		if previous_launch >= 0.0:
+			var interval := launch - previous_launch
+			check(interval >= 0.125 - 0.00001 and interval <= 0.875 + 0.00001,
+				"random volley intervals stay within the configured distribution")
+		previous_launch = launch
+	fireworks.start(window, false)
+	check(fireworks.shots == window_shots, "firing-window schedules are reproducible for a seed")
+	var changed_seed := window.duplicate(true)
+	changed_seed.seed += 1
+	fireworks.start(changed_seed, false)
+	check(fireworks.shots[2].launch != window_shots[2].launch, "another seed changes the volley intervals")
+	fireworks.start(window, false)
+	fireworks.advance(window.firing_duration, false)
+	check(fireworks.running and fireworks.shots.all(func(shot): return shot.launched),
+		"launches finish at the window while the finale remains active")
+	var remaining: float = fireworks.duration - fireworks.clock
+	fireworks.advance(remaining - 0.001, false)
+	check(fireworks.running and fireworks.sparks.multimesh.visible_instance_count > 0
+		and is_equal_approx(fireworks.burst_lifetime, 5.0), "the last embers last through the longer rumble")
+	fireworks.advance(0.002, false)
+	check(not fireworks.running and fireworks.explosions == window_shots.size(),
+		"the finale finishes after all scheduled explosions and embers")
+	var long_window := window.duplicate(true)
+	long_window.firing_duration = 120.0
+	long_window.frequency = 0.5
+	long_window.volley_size = 3
+	long_window.jitter = 1.0
+	long_window.volume = 0.0
+	check(fireworks.validate(long_window).is_empty(), "a two-minute randomized show fits the shell budget")
+	fireworks.start(long_window, false)
+	check(fireworks.shots.size() > 60 and fireworks.sparks.multimesh.instance_count < fireworks.shots.size() * (12 + fireworks.SPARKS * 3),
+		"long shows allocate sprites for peak overlap rather than all scheduled shells")
+	var excessive := long_window.duplicate(true)
+	excessive.firing_duration = 100.0
+	excessive.frequency = 1.0
+	excessive.volley_size = 12
+	excessive.jitter = 0.0
+	check(fireworks.validate(excessive).is_empty(), "exactly 1,200 scheduled shells are accepted")
+	excessive.firing_duration = 101.0
+	check(fireworks.validate(excessive).contains("1200"), "schedules over 1,200 shells are rejected explicitly")
+	var sparse := long_window.duplicate(true)
+	sparse.firing_duration = 8.0
+	sparse.frequency = 0.1
+	sparse.jitter = 0.0
+	sparse.flight = 0.5
+	fireworks.start(sparse, false)
+	check(fireworks.shots.size() == 3 and is_equal_approx(fireworks.duration, 8.0),
+		"a sparse show remains active until the firing window closes")
+	fireworks.advance(7.0, false)
+	check(fireworks.running and fireworks.sparks.multimesh.visible_instance_count == 0,
+		"the window can remain open after the last embers fade")
+	fireworks.advance(1.0, false)
+	check(not fireworks.running, "a sparse show ends when its window closes")
+	fireworks.stop()
+	var window_show: Dictionary = swarm.state.show.duplicate(true)
+	window_show.fireworks = window
+	check(swarm.configure({"show": window_show}).is_empty(), "apply firing-window settings")
+	var window_settings: Dictionary = scene.SettingsFile.new()._snapshot(scene)
+	check(window_settings.swarm.show.fireworks.firing_duration == 5.0,
+		"the firing window persists in scene settings")
+	var window_take = preload("res://performance_take.gd").new()
+	window_take.capture(0.0, scene)
+	fireworks.start(window, false)
+	fireworks.advance(2.0, false)
+	window_take.capture(2.0, scene)
+	var window_visible: int = fireworks.sparks.multimesh.visible_instance_count
+	var window_position: Vector3 = fireworks.sparks.multimesh.get_instance_transform(0).origin
+	fireworks.stop()
+	check(preload("res://performance_take.gd").validate(window_take.frames, 2.0, scene, window_settings).is_empty(),
+		"a firing-window take validates")
+	check(window_take.apply_at(2.0, scene).is_empty()
+		and fireworks.sparks.multimesh.visible_instance_count == window_visible
+		and fireworks.sparks.multimesh.get_instance_transform(0).origin.distance_to(window_position) < 0.001,
+		"take seeking reconstructs a firing-window show")
+	fireworks.stop()
+	check(swarm.apply_settings(swarm.settings_snapshot()).is_empty(), "exit firing-window replay before editing")
+	check(swarm.configure({"show": current_show}).is_empty(), "restore the legacy regression show")
 	var camera: Camera3D = scene.ocean.get_node("Camera")
 	camera.set_process(false)
 	camera.set_physics_process(false)

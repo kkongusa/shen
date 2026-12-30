@@ -24,6 +24,7 @@ const DEFAULTS := {
 	"show": Show.DEFAULTS, "show_motion": {},
 	# Seconds since the swarm last summoned the rain; negative when it has not.
 	"flash_age": -1.0,
+	"flash_finale": false,
 }
 const ENSEMBLE_ACTIONS := {"raise_then_play": "Raise then play", "raise": "Raise", "lower": "Lower"}
 const RANGES := {
@@ -35,7 +36,7 @@ const RANGES := {
 	"return": [0.25, 120.0], "loops": [0.0, 100.0], "elapsed": [0.0, 1000000000.0],
 	"midi_trigger_distance": [1.0, 1000.0],
 }
-const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor", "show_motion", "flash_age"]
+const TRANSPORT := ["enabled", "mode", "elapsed", "running", "anchor", "show_motion", "flash_age", "flash_finale"]
 const APPEARANCE := ["profile", "color", "color2", "brightness", "size", "blink_rate", "blink_version"]
 const ARRIVAL_SETTINGS := ["midi_cloud_id", "midi_trigger_distance", "ensemble_conductor_id", "ensemble_action"]
 const FLIGHT_SPREAD := 0.22
@@ -94,6 +95,8 @@ static func validate(data: Variant) -> String:
 		return show_error
 	if not _number(data.get("flash_age", -1.0), -1.0, 1000000000.0):
 		return "Invalid swarm rain summoning time."
+	if not data.get("flash_finale", false) is bool:
+		return "Invalid swarm closing-message flash state."
 	var motion: Variant = data.get("show_motion", {})
 	if not motion is Dictionary:
 		return "Invalid swarm show motion."
@@ -261,6 +264,7 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 	state.show = data.get("show", Show.DEFAULTS).duplicate(true)
 	state.show_motion = data.get("show_motion", {}).duplicate(true) if replay else {}
 	state.flash_age = float(data.get("flash_age", -1.0)) if replay else -1.0
+	state.flash_finale = data.get("flash_finale", false) if replay else false
 	# Older takes keep their original motion and glow; ordinary old settings upgrade.
 	state.motion_version = int(data.get("motion_version", 1 if replay else 2))
 	state.blink_version = int(data.get("blink_version", 1 if replay else 2))
@@ -818,6 +822,14 @@ func settings_snapshot() -> Dictionary:
 	return state.duplicate(true)
 
 
+func finale_flash_active() -> bool:
+	var config: Dictionary = state.show
+	var duration := float(config.get("finale_flash_seconds", config.get("rain_flash_seconds", Show.DEFAULTS.rain_flash_seconds)))
+	var age := float(state.get("flash_age", -1.0))
+	return state.get("flash_finale", false) and config.get("rain_flash", Show.DEFAULTS.rain_flash) \
+		and age >= 0.0 and age < duration
+
+
 func _build() -> void:
 	body = MultiMeshInstance3D.new()
 	lights = MultiMeshInstance3D.new()
@@ -880,8 +892,11 @@ func render_frame() -> void:
 	var unison := -1.0
 	var age := float(state.get("flash_age", -1.0))
 	var config: Dictionary = state.show
+	var flash_duration: float = config.get("rain_flash_seconds", Show.DEFAULTS.rain_flash_seconds)
+	if state.get("flash_finale", false):
+		flash_duration = config.get("finale_flash_seconds", flash_duration)
 	if age >= 0.0 and config.get("rain_flash", Show.DEFAULTS.rain_flash) \
-			and age < float(config.get("rain_flash_seconds", Show.DEFAULTS.rain_flash_seconds)):
+			and age < flash_duration:
 		var style: String = config.get("rain_flash_style", Show.DEFAULTS.rain_flash_style)
 		primary = config.get("rain_flash_color", Show.DEFAULTS.rain_flash_color)
 		secondary = config.get("rain_flash_color2", Show.DEFAULTS.rain_flash_color2)
