@@ -108,6 +108,7 @@ var preferences_path := "user://preferences.cfg"
 var swarm_midi_cue: RefCounted
 var transform_tool: Node
 var word_box: Node3D
+var audio_monitor: HBoxContainer
 
 func _ready() -> void:
 	_set_default_window_size()
@@ -176,6 +177,9 @@ func _ready() -> void:
 	transform_tool = preload("res://transform_tool.gd").new()
 	transform_tool.name = "TransformTool"
 	add_child(transform_tool)
+	audio_monitor = preload("res://audio_monitor.gd").new()
+	$Controls/Panel/Layout.add_child(audio_monitor)
+	$Controls/Panel/Layout.move_child(audio_monitor, $Controls/Panel/Layout/Buttons.get_index() + 1)
 
 func _swarm_midi_message(text: String) -> void:
 	status.text = ("Swarm MIDI: " if swarm.state.ensemble_conductor_id.is_empty() else "Swarm ensemble: ") + text

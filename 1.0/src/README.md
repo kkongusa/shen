@@ -40,6 +40,28 @@ dear_bindings, and PLY sources are vendored at pinned revisions; their provenanc
 and build changes are documented in [vendor/README.md](../vendor/README.md). The build does not depend
 on an adjacent GodotOceanWaves checkout or download dependency source.
 
+## Audio level monitor
+
+The compact **Master** meter below the main playback buttons shows the final
+mix in dBFS. **Audio...** opens a non-modal window with live levels and held peaks
+for ocean/wind, WAV music, rain ambience, fireworks, bonfire, water splashes and
+each instrument with an audio bus. New instruments appear automatically.
+
+Aim for master peaks around -6 to -3 dBFS. Yellow indicates levels above -1 dBFS;
+red **CLIPPED** means the mix reached 0 dBFS. The red warning and held peaks
+remain until you click the warning or **Reset peaks and clipping warnings**,
+including after playback stops or the source window closes. Nothing is muted,
+normalized or turned down automatically. Use the existing source volume controls
+to adjust the mix.
+
+Master detection checks buffered audio samples, including brief peaks between
+UI frames; an explicit warning appears if a long UI stall overflows that buffer.
+Source meters sample the audio buses after gain, spatial attenuation and effects
+(including instrument limiters); they identify loud contributors, but can miss
+very short source transients. This is sample-peak monitoring, not inter-sample
+true-peak measurement, and it cannot identify distortion baked into recordings
+or occurring before a limiter. The monitor is not included in exported movies.
+
 ## Ocean configuration
 
 Open **Ocean...** in the main panel, or press **Ctrl+H**, for native Shen
@@ -1919,8 +1941,10 @@ Controls:
   **Face camera now** sets the staged orientation once; the words do not follow
   later camera movement. Viewed side-on, they naturally become less readable.
 - **Change color when summoning rain** (on by default): each time the swarm cues
-  a playlist song, it changes color while the canopy starts to rain. The same
-  effect restarts when the closing message begins forming. **Closing message
+  a playlist song, it changes color while the canopy starts to rain. For a title
+  cued at the start of a song, both wait until the title is fully formed; the
+  song's hail pre-roll follows. The closing message flashes once fully formed,
+  without starting another song. **Closing message
   flash duration** controls its length independently (0.25-30 s); the message's
   hold time still determines how long it remains visible. The show waits for
   the flash to finish, even if the swarm has already returned home. Choose
@@ -1957,7 +1981,8 @@ Controls:
   stays. A later cue or the closing message still replaces it.
 - A title cued at the start of the next song begins forming as soon as the
   current song's score finishes, while its notes are still ringing; the next
-  song still waits for them to stop.
+  song waits for both the title to form and the notes to stop. Decorative rain
+  can already be visible if idle canopy rain is enabled.
 - **Debounce hail (one hit per stone)** (off by default): during a show, each
   stone stops colliding right after its first hit, so it cannot bounce back onto
   a key. A stone only ever sounds one note with or without this; it changes the
@@ -1966,6 +1991,7 @@ Controls:
   note of a song has struck and what is still ringing stays below this level for
   the gear settings' quiet hold, it fades out over 50 ms and the show moves on,
   without waiting for long sample tails or trailing silence in the file. The
+  check continues after the score ends if any sounds are still ringing. The
   level combines all of the song's instruments, before instrument volume. Raise
   it towards -20 to move on sooner; turn it off to play each file and its tails
   completely. **Delay after audible song tail** starts after this.

@@ -48,6 +48,7 @@ var warnings: Array[String] = []
 var song_offset := 0.0
 var next_cue := 0
 var finale_done := false
+var finale_flash_pending := false
 
 
 func _ready() -> void:
@@ -226,9 +227,15 @@ func _has_finale() -> bool:
 
 # The closing message is timed to be fully formed as the last song ends.
 func _update_finale() -> void:
-	if phase != "perform" or finale_done or not _has_finale() or song + 1 != swarm.state.show.playlist.size():
+	if phase != "perform" or not _has_finale() or song + 1 != swarm.state.show.playlist.size():
 		return
 	var motion: Dictionary = swarm.state.show_motion
+	if finale_done:
+		if finale_flash_pending and swarm.state.elapsed >= swarm._word_times(swarm.state.words.size()).x:
+			finale_flash_pending = false
+			swarm.state.flash_finale = true
+			swarm.state.flash_age = 0.0
+		return
 	if motion.kind == "writing":
 		if swarm.state.elapsed < float(motion.duration):
 			return
@@ -237,8 +244,9 @@ func _update_finale() -> void:
 	var word: int = swarm.state.words.size()
 	if score_finished or show_clock + song_offset >= conductor.duration - swarm._word_times(word).x:
 		finale_done = true
-		swarm.state.flash_finale = true
-		swarm.state.flash_age = 0.0
+		finale_flash_pending = true
+		swarm.state.flash_finale = false
+		swarm.state.flash_age = -1.0
 		_write_word(word)
 		app.get_node("Fireworks").cue("finale")
 
@@ -270,16 +278,18 @@ func _cue_ready_for_next_song() -> bool:
 		return false
 	var word := int(swarm.state.show_motion.word)
 	if word >= 0 and int(cues[word].song) == song + 2:
+		if float(cues[word].time) == 0.0:
+			return swarm.state.elapsed >= swarm._word_times(word).x
 		return swarm.state.elapsed >= swarm._word_times(word).x - float(cues[word].time) - conductor.lead_time
 	return _word_shown()
 
 
-# A title too early in the next song to form during it starts as soon as this song's
-# score has finished, while its notes are still ringing out.
+# Song-start titles and other early cues begin while the previous notes are ringing.
 func _prepare_next_title() -> void:
 	var cues := _cues()
 	if phase == "perform" and next_cue < cues.size() and int(cues[next_cue].song) == song + 2 \
-			and float(cues[next_cue].time) + conductor.lead_time < swarm._word_times(next_cue).x and _word_shown():
+			and (float(cues[next_cue].time) == 0.0 \
+				or float(cues[next_cue].time) + conductor.lead_time < swarm._word_times(next_cue).x) and _word_shown():
 		_fire_cue()
 
 
@@ -361,6 +371,7 @@ func start() -> String:
 	generation += 1
 	next_cue = 0
 	finale_done = false
+	finale_flash_pending = false
 	configured_routes = conductor.routes.duplicate(true)
 	active = true
 	phase = "approach"
@@ -715,7 +726,7 @@ func _process(delta: float) -> void:
 		for source in song_sources:
 			song_offset = source.clock - show_clock
 			break
-		_end_quiet_song()
+	_end_quiet_song()
 	if score_finished:
 		_release_title()
 	_update_cues()

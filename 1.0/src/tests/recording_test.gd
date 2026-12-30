@@ -11,6 +11,7 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	var original_effect_count := AudioServer.get_bus_effect_count(0)
 	var scene = load("res://waves1.tscn").instantiate()
 	scene.use_preferences = false
 	root.add_child(scene)
@@ -207,7 +208,7 @@ func _run() -> void:
 	while is_instance_valid(scene) and Time.get_ticks_msec() < deadline:
 		await process_frame
 	check(FileAccess.file_exists(exit_output), "closing the scene finalizes an active recording")
-	check(root.disable_3d == original_3d_disabled and AudioServer.get_bus_effect_count(0) == effect_count, "closing restores viewport and audio effects")
+	check(root.disable_3d == original_3d_disabled and AudioServer.get_bus_effect_count(0) == original_effect_count, "closing restores viewport and audio effects")
 	if FileAccess.file_exists(exit_output):
 		var decoded := []
 		var code := OS.execute("/usr/bin/flatpak-spawn", PackedStringArray(["--host", "ffmpeg", "-v", "error", "-n", "-i", exit_output, "-f", "f32le", "-ac", "2", "-ar", "44100", exit_audio_path]), decoded, true)

@@ -54,6 +54,7 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 	var fireworks = scene.get_node("Fireworks")
 	var fired := false
 	var aged_flash := false
+	var flash_started := false
 	var flash_advanced := false
 	var waiting_for_flash := false
 	var waited_for_flash := false
@@ -75,12 +76,8 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 		if closing and not written:
 			fired = fireworks.running and fireworks.clock >= -2.0 and fireworks.clock < -1.5
 			check(fired, "closing-message fireworks start once as formation begins, with the configured delay")
-			check(aged_flash and swarm.state.flash_finale and swarm.state.flash_age >= 0.0 and swarm.state.flash_age < 0.5,
-				"the closing message restarts the rain-summoning colors")
-			swarm.render_frame()
-			var flash_color: Array = swarm.state.show.rain_flash_color
-			check(swarm.material.get_shader_parameter("color") == Color(flash_color[0], flash_color[1], flash_color[2]),
-				"the closing message uses the configured rain-summoning color")
+			check(aged_flash and not swarm.state.flash_finale and swarm.state.flash_age < 0.0,
+				"the closing message does not flash while it starts forming")
 		if not previous.is_empty() and motion.kind != previous_kind and (closing or previous_kind == "cue" and motion.kind == "visit"):
 			var jump := 0.0
 			for member in points.size():
@@ -88,6 +85,16 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 			check(jump < float(swarm.state.speed) * 0.25, "the closing message begins and ends without a jump (%.1f m)" % jump)
 		if closing:
 			written = true
+			if swarm.state.elapsed < swarm._word_times(1).x:
+				check(not swarm.state.flash_finale, "the closing message does not flash before it is fully formed")
+			if swarm.state.flash_finale and not flash_started:
+				flash_started = true
+				check(swarm.state.elapsed >= swarm._word_times(1).x and swarm.state.flash_age < 0.5,
+					"the closing-message flash starts after formation")
+				swarm.render_frame()
+				var flash_color: Array = swarm.state.show.rain_flash_color
+				check(swarm.material.get_shader_parameter("color") == Color(flash_color[0], flash_color[1], flash_color[2]),
+					"the closing message uses the configured rain-summoning color")
 			if not flash_advanced and swarm.state.flash_age > 0.75:
 				swarm.render_frame()
 				flash_advanced = swarm.material.get_shader_parameter("unison") >= 0.0
@@ -105,6 +112,7 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 		previous = points
 		previous_kind = motion.kind
 	check(written and held_after_song, "the closing message is on screen as the last song ends")
+	check(flash_started, "the fully formed closing message starts flashing")
 	check(flash_advanced, "the closing-message flash continues past the shorter rain-summoning duration")
 	check(waited_for_flash, "the show waits at home for a longer closing-message flash")
 	check(fired and fireworks.explosions == 1, "the closing-message fireworks complete without retriggering")
@@ -374,6 +382,64 @@ func _check_quiet_end(scene: Node, swarm: Node, base: Dictionary, prefix: String
 		swarm.command("stop")
 
 
+func _check_finished_score_tail(scene: Node, swarm: Node, base: Dictionary, midi_path: String, instruments: Array) -> void:
+	var hail = scene.get_node("Hail")
+	var show: Node = swarm.show_controller
+	var sample := AudioStreamWAV.new()
+	sample.format = AudioStreamWAV.FORMAT_16_BITS
+	sample.mix_rate = 8000
+	var data := PackedByteArray()
+	data.resize(8000 * 2 * 10)
+	data.fill(64)
+	sample.data = data
+	for quiet_end in [true, false]:
+		for instrument in instruments:
+			var settle := Time.get_ticks_msec() + 30000
+			while instrument.emergence.is_active() and Time.get_ticks_msec() < settle:
+				await process_frame
+			if not instrument.emergence.is_at_submerged_target():
+				check(instrument.emergence.prepare_submerged().is_empty(), "reset an instrument for the finished-score tail")
+		var config := base.duplicate(true)
+		config.playlist = [midi_path, midi_path]
+		config.word_cues = [{"song": 2, "time": 0.0}]
+		config.quiet_end = quiet_end
+		config.quiet_db = -20.0
+		config.song_gap = 0.0
+		check(swarm.configure({"show": config, "words": ["HI"]}).is_empty(), "configure the finished-score tail show")
+		check(show.start().is_empty(), "start the finished-score tail show: " + show.last_status)
+		var tail := {}
+		var ended := func(completed: bool, _message: String):
+			if not completed or not tail.is_empty():
+				return
+			for source in show.song_sources:
+				hail.clear_emitter(source)
+			var source: Node = show.song_sources[0]
+			var receiver: Node = instruments[0]
+			if receiver.play_impact_event({"stream": sample}, receiver.global_position, source, true, 9.0, 127):
+				tail.voice = receiver.voices[(receiver.next_voice - 1 + receiver.voices.size()) % receiver.voices.size()]
+		show.conductor.playback_ended.connect(ended)
+		var deadline := Time.get_ticks_msec() + 30000
+		while tail.is_empty() and show.active and Time.get_ticks_msec() < deadline:
+			await process_frame
+		show.conductor.playback_ended.disconnect(ended)
+		check(not tail.is_empty(), "the finished score has a lingering test sound")
+		if not tail.is_empty():
+			await create_timer(0.5).timeout
+			check(tail.voice.playing and show.song == 0, "an above-threshold tail keeps the next song waiting")
+			tail.voice.volume_db = -60.0
+			await create_timer(0.7).timeout
+			if quiet_end:
+				check(not tail.voice.playing or show.song == 1, "a quiet tail fades even when the score has already finished")
+				deadline = Time.get_ticks_msec() + 10000
+				while show.song == 0 and show.active and Time.get_ticks_msec() < deadline:
+					await process_frame
+				check(show.song == 1, "the next song starts after the finished-score tail fades")
+			else:
+				check(tail.voice.playing and show.song == 0, "disabled quiet ending preserves the full tail")
+		show.stop()
+		swarm.command("stop")
+
+
 func _check_cues(scene: Node, swarm: Node, base: Dictionary, midi_path: String, instruments: Array) -> void:
 	for instrument in instruments:
 		instrument.emergence.duration = 0.4
@@ -398,6 +464,17 @@ func _check_cues(scene: Node, swarm: Node, base: Dictionary, midi_path: String, 
 	check(swarm.show_controller.start().contains("after 'HI'"), "cues closer than the forming time are refused")
 	check(swarm.configure({"show": config}).is_empty(), "restore word cues")
 	check(swarm.show_controller.start().is_empty(), "start the cued show: " + swarm.show_controller.last_status)
+	var starts := {}
+	var conductor: Node = swarm.show_controller.conductor
+	var started := func():
+		var number: int = swarm.show_controller.song
+		if number == 0:
+			return
+		var motion: Dictionary = swarm.state.show_motion
+		var word := int(motion.get("word", -1))
+		if word >= 0 and int(config.word_cues[word].song) == number + 1 and float(config.word_cues[word].time) == 0.0:
+			starts[number] = swarm.state.elapsed - swarm._word_times(word).x
+	conductor.playback_started.connect(started)
 	var formed := {}
 	var previous := PackedVector3Array()
 	var previous_motion: Dictionary = {}
@@ -419,17 +496,20 @@ func _check_cues(scene: Node, swarm: Node, base: Dictionary, midi_path: String, 
 				check(after[member].distance_to(before[member]) < 0.01, "a new word starts where the last one left off")
 		previous_motion = motion.duplicate(true)
 		var word := int(motion.word)
-		if word >= 0 and not formed.has(word) and swarm.phase_at(swarm.state.elapsed).kind == "hold":
+		if word >= 0 and float(config.word_cues[word].time) > 0.0 and not formed.has(word) and swarm.phase_at(swarm.state.elapsed).kind == "hold":
 			var times: Vector3 = swarm._word_times(word)
 			formed[word] = [swarm.show_controller.song,
 				swarm.show_controller.show_clock + swarm.show_controller.song_offset - (swarm.state.elapsed - times.x)]
+	conductor.playback_started.disconnect(started)
 	check(swarm.show_controller.last_status.contains("Show complete"), "the cued show finishes: " + swarm.show_controller.last_status)
-	check(formed.size() == 3, "every cued word is written")
+	check(starts.size() == 2, "both song-start cues have a formed title when the conductor starts")
+	for number in starts:
+		check(starts[number] >= 0.0, "song %d and its rain start only after the title is fully formed" % (number + 1))
+	check(formed.size() == 1, "the later cue is written")
 	for word in formed:
 		var cue: Dictionary = config.word_cues[word]
-		# A song-start cue lands during the hail pre-roll or on the downbeat.
 		var late: float = formed[word][1] - float(cue.time)
-		check(formed[word][0] == int(cue.song) - 1 and late < 0.2 and late > (-2.0 if cue.time == 0.0 else -0.2),
+		check(formed[word][0] == int(cue.song) - 1 and late < 0.2 and late > -0.2,
 			"word %d forms on its cue (song %d, %.2f s from it)" % [word, formed[word][0] + 1, late])
 
 
@@ -491,6 +571,24 @@ func _run() -> void:
 		"bounds": [10.0, 10.0, 10.0], "speed": 100.0, "formation": 0.25, "wander": 0.25,
 		"hold": 0.25, "loops": 1, "midi_trigger_distance": 20.0, "show": config,
 	}).is_empty(), "configure the complete show")
+	if "--title-rain-timing-only" in OS.get_cmdline_user_args():
+		await _check_cues(scene, swarm, config, midi_path, [first, second])
+		for cued in [false, true]:
+			await _check_finale(scene, swarm, config, midi_path, [first, second], cued)
+		DirAccess.remove_absolute(midi_path)
+		scene.queue_free()
+		await process_frame
+		print("Title rain timing: ", "PASS" if failures == 0 else "FAIL")
+		quit(1 if failures else 0)
+		return
+	if "--finished-score-tail-only" in OS.get_cmdline_user_args():
+		await _check_finished_score_tail(scene, swarm, config, midi_path, [first, second])
+		DirAccess.remove_absolute(midi_path)
+		scene.queue_free()
+		await process_frame
+		print("Finished-score quiet tail: ", "PASS" if failures == 0 else "FAIL")
+		quit(1 if failures else 0)
+		return
 	var missing_finale := config.duplicate(true)
 	missing_finale.fireworks.enabled = true
 	missing_finale.fireworks.cue = "finale"
@@ -842,6 +940,7 @@ func _run() -> void:
 	for cued in [false, true]:
 		await _check_finale(scene, swarm, config, midi_path, [first, second, kit], cued)
 	await _check_held_title(scene, swarm, config, midi_path, prefix, [first, second, kit])
+	await _check_finished_score_tail(scene, swarm, config, midi_path, [first, second, kit])
 	var one_song: Dictionary = swarm.state.show.duplicate(true)
 	one_song.playlist = [midi_path]
 	one_song.word_cues = []
