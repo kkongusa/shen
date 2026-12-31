@@ -91,13 +91,17 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 		"score_movie": prefix + ".avi" if movie_mode else "",
 		"score_result": prefix + ".score-result" if movie_mode else "",
 		"show_mode": show_mode,
+		"chapters": output.get_basename() + "-chapters.txt" if show_mode else "",
+		"chapters_temp": output.get_base_dir().path_join(".%s.waves1-%s.chapters.tmp" % [output.get_file(), token]) if show_mode else "",
 		"render_ignore_impact_errors": scene.swarm.state.show.get("render_ignore_impact_errors", false) if show_mode else false,
 		"show_video": output.get_base_dir().path_join(".%s.waves1-%s.video.mp4" % [output.get_file(), token]) if show_mode else "",
 		"display_driver": DisplayServer.get_name(),
 	}
-	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.pause, job.debug_log, job.watchdog_log, job.score_movie, job.score_result, job.show_video]:
+	for path in [job_path, job.temporary_output, job.progress, job.result, job.cancel, job.pause, job.debug_log, job.watchdog_log, job.score_movie, job.score_result, job.show_video, job.chapters_temp]:
 		if not path.is_empty() and FileAccess.file_exists(path):
 			return "Temporary export file already exists; try again."
+	if show_mode and FileAccess.file_exists(job.chapters):
+		return "Chapter file already exists: " + job.chapters
 	var probe := FileAccess.open(job.temporary_output, FileAccess.WRITE)
 	if probe == null:
 		return "Cannot write to the selected destination: " + error_string(FileAccess.get_open_error())
@@ -266,16 +270,42 @@ func _complete() -> void:
 		error = "Offline renderer failed (%d)." % code
 	if error.is_empty() and not FileAccess.file_exists(job.output):
 		error = "Offline renderer did not create an MP4."
+	if error.is_empty() and job.get("show_mode", false):
+		error = _save_show_chapters()
 	error += _cleanup()
 	active = false
 	cancelling = false
 	paused = false
 	pid = -1
 	if error.is_empty():
-		_emit_status("Saved %s%s%s" % [job.output.get_file(), " Warning: " + " ".join(warnings) if not warnings.is_empty() else "",
+		_emit_status("Saved %s%s%s%s" % [job.output.get_file(), " and " + job.chapters.get_file() if job.get("show_mode", false) else "",
+			" Warning: " + " ".join(warnings) if not warnings.is_empty() else "",
 			" " + watchdog_error if not watchdog_error.is_empty() else ""])
 	else:
 		_emit_status("Offline export failed: " + error + (" " + watchdog_error if not watchdog_error.is_empty() else ""))
+
+
+func _save_show_chapters() -> String:
+	var result: Variant = JSON.parse_string(FileAccess.get_file_as_string(job.score_result))
+	if not result is Dictionary or not result.get("chapters") is String or result.chapters.is_empty():
+		return "MP4 saved, but the show renderer returned invalid chapters."
+	if FileAccess.file_exists(job.chapters):
+		return "MP4 saved, but the chapter file already exists: " + job.chapters
+	var file := FileAccess.open(job.chapters_temp, FileAccess.WRITE)
+	if file == null:
+		return "MP4 saved, but cannot create the chapter file: " + error_string(FileAccess.get_open_error())
+	file.store_string(result.chapters)
+	file.flush()
+	if file.get_error() != OK or file.get_length() != result.chapters.to_utf8_buffer().size():
+		file.close()
+		return "MP4 saved, but cannot write the chapter file: " + job.chapters
+	file.close()
+	if FileAccess.file_exists(job.chapters):
+		return "MP4 saved, but the chapter file already exists: " + job.chapters
+	var renamed := DirAccess.rename_absolute(job.chapters_temp, job.chapters)
+	if renamed != OK:
+		return "MP4 saved, but cannot save the chapter file: " + error_string(renamed)
+	return ""
 
 
 func _debug_suffix() -> String:
@@ -290,7 +320,7 @@ func _emit_status(message: String) -> void:
 
 func _cleanup() -> String:
 	var errors := ""
-	for path in [job_path, job.get("temporary_output", ""), job.get("progress", ""), job.get("result", ""), job.get("cancel", ""), job.get("pause", ""), job.get("score_movie", ""), job.get("score_result", ""), job.get("show_video", "")]:
+	for path in [job_path, job.get("temporary_output", ""), job.get("progress", ""), job.get("result", ""), job.get("cancel", ""), job.get("pause", ""), job.get("score_movie", ""), job.get("score_result", ""), job.get("show_video", ""), job.get("chapters_temp", "")]:
 		if not path.is_empty() and FileAccess.file_exists(path):
 			var result := DirAccess.remove_absolute(path)
 			if result != OK:

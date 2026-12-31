@@ -1883,6 +1883,26 @@ hive or cave.
 
 Controls:
 
+- **Tour instruments during the playlist** (off by default): after the intro
+  and instrument activation, the camera flies climbing and diving passes along
+  the longer side of each assigned instrument and circles the ensemble,
+  continuing across songs rather than returning between them.
+  At the end of the last song it finishes its current leg (or completes the
+  orbit to avoid an abrupt turn) and returns along the safe route to the
+  original camera position and view, potentially during the
+  finale. The show waits for the return before finishing. Set maximum speed,
+  instrument standoff, and obstacle clearance, then click **Apply swarm &
+  fireworks**. The camera is locked to the tour during the show; stopping the
+  show releases it at its current position. Starting is refused if the route
+  cannot be cleared; try another camera position or adjust the tour settings.
+  To clear obstacles, a pass may use a greater standoff or reverse its climb
+  and dive.
+  Clearance checks approximate instrument, cloud, terrain, and still-water
+  geometry, not moving waves or every scenic object. The first playlist item is
+  the activation intro; a playlist that ends before the tour begins produces a
+  warning, and a short playlist may end before all passes and the orbit.
+  Recorded shows re-create the tour during offline rendering so their camera and
+  spatial audio move together. Pre-flight simulation is not included.
 - **Fireworks finale** is off by default. New shows have three virtual
   raft/cannon pairs. Use **Spread rafts ahead** for a layout based on the
   current camera, then enable fireworks and **Apply swarm & fireworks**. Select a
@@ -1959,7 +1979,18 @@ Controls:
   after it completes, the same show is rendered offline, at fixed time steps,
   with your camera moves, to an MP4 in `1.0/render` named
   `swarm-YYYYMMDD-HHMMSS.mp4` (with `-2`, `-3`... if taken). The `.json` beside
-  it holds the starting scene and the camera path. The checkbox and its choices
+  it holds the starting scene and the camera path. A matching
+  `swarm-YYYYMMDD-HHMMSS-chapters.txt` contains timestamps and titles ready to
+  copy into a YouTube description. The opening begins at 0:00; later songs use
+  the first observed instrument impact in the offline render, rounded down to
+  the previous second. A song with no instrument impact uses its scheduled
+  first note and produces a warning. A fully formed closing message is also
+  included. Titles come from song-start word cues; without one, the MIDI
+  filename is used. Review and edit the names before publishing.
+  Markers less than 10 seconds apart are combined, with the original time in
+  parentheses, so that YouTube can recognize the chapters. YouTube requires at
+  least three chapters; short shows may need manual editing and produce a
+  warning. The checkbox and its choices
   apply without **Apply swarm & fireworks**. A show that stops early is not
   rendered.
   - Only the camera is taken from the live run. The render starts from the scene

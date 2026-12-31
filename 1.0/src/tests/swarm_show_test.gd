@@ -13,6 +13,173 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
+func _stereo_rms(bytes: PackedByteArray, second: float) -> Vector2:
+	var offset := int((second + 0.02) * 16000.0) * 8
+	var frames := 8000
+	if offset < 0 or offset + frames * 8 > bytes.size():
+		return Vector2.ZERO
+	var sum := Vector2.ZERO
+	for i in frames:
+		var left := bytes.decode_float(offset + i * 8)
+		var right := bytes.decode_float(offset + i * 8 + 4)
+		sum += Vector2(left * left, right * right)
+	return Vector2(sqrt(sum.x / frames), sqrt(sum.y / frames))
+
+
+func _check_camera_tour(scene: Node, swarm: Node, base: Dictionary, prefix: String) -> void:
+	var midi_path := prefix + "-tour.mid"
+	var file := FileAccess.open(midi_path, FileAccess.WRITE)
+	file.store_buffer(PackedByteArray([
+		77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224,
+		77, 84, 114, 107, 0, 0, 0, 30,
+		0, 255, 81, 3, 7, 161, 32, 0, 144, 60, 110, 129, 112, 128, 60, 0,
+		203, 0, 144, 60, 110, 129, 112, 128, 60, 0, 0, 255, 47, 0,
+	]))
+	file.close()
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var original := camera.global_transform
+	camera.global_position = Vector3(0, 35, 100)
+	var home := camera.global_transform
+	var config := base.duplicate(true)
+	config.playlist = [midi_path, midi_path, midi_path]
+	config.tour_enabled = true
+	config.tour_speed = 30.0
+	config.tour_standoff = 12.0
+	config.tour_clearance = 2.0
+	check(swarm.configure({"show": config}).is_empty(), "configure the playlist camera tour")
+	var panel = scene.swarm_controls
+	panel._load()
+	check(panel.tour_toggle.button_pressed and panel.tour_fields.tour_speed.value == 30.0,
+		"camera tour controls reload the saved settings")
+	camera.global_position.y = -100.0
+	var camera_processing := camera.is_processing()
+	var blocked: String = swarm.show_controller.start()
+	check(blocked.begins_with("Camera tour:") and not swarm.show_controller.active
+		and camera.is_processing() == camera_processing, "a blocked starting view is rejected without locking the camera")
+	camera.global_transform = home
+	var conductor_index: int = scene.get_node("Clouds").find_cloud_index(config.conductor)
+	var conductor: Node = scene.get_node("Clouds").conductors[conductor_index]
+	var single_tour = preload("res://swarm_camera_tour.gd").new()
+	var single_error: String = single_tour.prepare(scene, conductor, [config.activate_order[0]], config, conductor.canopy_plan())
+	check(single_error.is_empty() and single_tour.orbit_last > single_tour.orbit_first,
+		"a single instrument gets a flyby and an ensemble orbit: " + single_error)
+	var waves := []
+	for parameter in scene.ocean.get_node("Water").parameters:
+		waves.append(parameter.time)
+	var recorded := {"settings": scene.SettingsFile.new()._snapshot(scene), "camera": {},
+		"preferences": scene.general_settings.values.duplicate(true), "wave_times": waves, "duration": 60.0}
+	var error: String = swarm.show_controller.start()
+	check(error.is_empty(), "start the playlist camera tour: " + error)
+	if error.is_empty():
+		var tour = swarm.show_controller.camera_tour
+		var started := false
+		var saw_second_song := false
+		var moved := false
+		var paused := false
+		var deadline := Time.get_ticks_msec() + 120000
+		while swarm.show_controller.active and Time.get_ticks_msec() < deadline:
+			await process_frame
+			started = started or tour.started
+			saw_second_song = saw_second_song or (tour.started and swarm.show_controller.song == 2 and not tour.returning)
+			moved = moved or camera.global_position.distance_to(home.origin) > 0.25
+			if moved and not paused and swarm.show_controller.phase == "perform":
+				check(swarm.command("pause").is_empty(), "pause the show during the camera tour")
+				var held := camera.global_transform
+				await create_timer(0.3).timeout
+				check(camera.global_transform.is_equal_approx(held), "pausing the show holds the camera")
+				check(swarm.command("resume").is_empty(), "resume the camera tour")
+				paused = true
+		check(not swarm.show_controller.active and swarm.show_controller.last_status.begins_with("Show complete"),
+			"the camera tour and show finish: " + swarm.show_controller.last_status)
+		check(started and saw_second_song and moved and paused, "the camera moves throughout multiple playlist songs and pauses")
+		check(tour.finished and camera.global_transform.is_equal_approx(home), "the camera returns to its starting pose")
+		if swarm.show_controller.active:
+			swarm.show_controller.stop("Test timeout.")
+	if "--tour-export" in OS.get_cmdline_user_args():
+		var show_path := prefix + "-tour.json"
+		var movie_path := prefix + "-tour.mp4"
+		file = FileAccess.open(show_path, FileAccess.WRITE)
+		file.store_string(JSON.stringify(recorded))
+		file.close()
+		var exporter = scene.offline_export
+		var status := [""]
+		var changed := func(text: String): status[0] = text
+		exporter.status_changed.connect(changed)
+		error = exporter.start(show_path, movie_path, 320, 180, 1, scene, true, false, true)
+		check(error.is_empty(), "start the offline camera-tour render: " + error)
+		var deadline := Time.get_ticks_msec() + 600000
+		while exporter.active and Time.get_ticks_msec() < deadline:
+			await process_frame
+		if exporter.active:
+			exporter.cancel()
+			while exporter.active:
+				await process_frame
+		check(status[0].begins_with("Saved ") and FileAccess.file_exists(movie_path),
+			"the offline tour saves an MP4: " + status[0])
+		var log_path: String = exporter.job.get("debug_log", "")
+		var log := FileAccess.open(log_path, FileAccess.READ)
+		var trace := []
+		var score := {}
+		if log != null:
+			while not log.eof_reached():
+				var line := log.get_line()
+				if line.is_empty():
+					continue
+				var entry: Variant = JSON.parse_string(line)
+				if entry is Dictionary and entry.get("event") == "score_renderer_finished":
+					score = entry.get("score", {})
+					trace = score.get("tour_trace", [])
+			log.close()
+		var moved_offline := false
+		for sample in trace:
+			moved_offline = moved_offline or Vector3(sample[1], sample[2], sample[3]).distance_to(home.origin) > 0.25
+		check(trace.size() > 2 and moved_offline, "the rendered camera actually moves: " + str(trace.size()))
+		if not trace.is_empty():
+			var last: Array = trace.back()
+			check(Vector3(last[1], last[2], last[3]).distance_to(home.origin) < 0.1,
+				"the rendered camera returns to its starting position")
+			check(Quaternion(last[4], last[5], last[6], last[7]).angle_to(home.basis.get_rotation_quaternion()) < 0.01,
+				"the rendered camera returns to its starting view")
+		var audio_path := prefix + "-tour-audio.f32"
+		var executable := "ffmpeg"
+		var args := PackedStringArray(["-v", "error", "-y", "-i", movie_path, "-vn", "-ac", "2", "-ar", "16000", "-f", "f32le", audio_path])
+		if OS.has_environment("FLATPAK_ID"):
+			executable = "/usr/bin/flatpak-spawn"
+			args = PackedStringArray(["--host", "ffmpeg"]) + args
+		var output := []
+		var code := OS.execute(executable, args, output, true)
+		var audio := FileAccess.open(audio_path, FileAccess.READ)
+		var impacts: Array = score.get("impacts", []).filter(func(item): return int(item[1]) >= 0)
+		check(code == 0 and audio != null and impacts.size() >= 2, "extract audio and identify repeated instrument impacts")
+		if audio != null and impacts.size() >= 2:
+			var bytes := audio.get_buffer(audio.get_length())
+			audio.close()
+			var samples := []
+			for impact in impacts:
+				var sample := _stereo_rms(bytes, float(impact[0]) / 60.0)
+				if sample.x + sample.y > 0.001:
+					samples.append(sample)
+			var level_change := 0.0
+			var balance_change := 0.0
+			for first in samples:
+				for last in samples:
+					var first_level: float = first.x + first.y
+					var last_level: float = last.x + last.y
+					level_change = maxf(level_change, absf(first_level - last_level) / maxf(first_level, last_level))
+					balance_change = maxf(balance_change, absf((first.x - first.y) / first_level - (last.x - last.y) / last_level))
+			check(samples.size() >= 2 and level_change > 0.1,
+				"repeated notes change loudness as the rendered camera moves: " + str(samples))
+			check(samples.size() >= 2 and balance_change > 0.05,
+				"repeated notes change stereo balance as the rendered camera moves: " + str(samples))
+		exporter.status_changed.disconnect(changed)
+		for path in [show_path, movie_path, movie_path.get_basename() + "-chapters.txt",
+				log_path, str(exporter.job.get("watchdog_log", "")), audio_path]:
+			if not path.is_empty() and FileAccess.file_exists(path):
+				DirAccess.remove_absolute(path)
+	camera.global_transform = original
+	DirAccess.remove_absolute(midi_path)
+
+
 func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String, instruments: Array, cued: bool) -> void:
 	for instrument in instruments:
 		if not instrument.emergence.is_at_submerged_target():
@@ -143,13 +310,18 @@ func _check_impact_export(scene: Node, swarm: Node, base: Dictionary, midi_path:
 	var changed := func(text: String): status[0] = text
 	exporter.status_changed.connect(changed)
 	for allow in [false, true]:
+		recorded.settings.swarm.show.song_gap = 10.1 if allow else config.song_gap
+		file = FileAccess.open(path, FileAccess.WRITE)
+		file.store_string(JSON.stringify(recorded))
+		file.close()
 		panel._load()
 		panel.render_ignore_impacts.button_pressed = allow
 		check(swarm.state.show.render_ignore_impact_errors == allow, "the export checkbox applies without Apply")
 		var output: String = prefix + ("-continue.mp4" if allow else "-strict.mp4")
+		var chapters: String = output.get_basename() + "-chapters.txt"
 		var error: String = exporter.start(path, output, 320, 180, 1, scene, false, false, true)
 		check(error.is_empty(), "start the impact-error export: " + error)
-		var deadline := Time.get_ticks_msec() + 180000
+		var deadline := Time.get_ticks_msec() + 360000
 		while exporter.active and Time.get_ticks_msec() < deadline:
 			await process_frame
 		if exporter.active:
@@ -161,15 +333,27 @@ func _check_impact_export(scene: Node, swarm: Node, base: Dictionary, midi_path:
 		if allow:
 			check(status[0].begins_with("Saved ") and FileAccess.file_exists(output),
 				"tolerant rendering saves the complete MP4: " + status[0])
+			var text := FileAccess.get_file_as_string(chapters) if FileAccess.file_exists(chapters) else ""
+			check(text.begins_with("0:00 Opening - ") and text.count(midi_path.get_file().get_basename().replace("-", " ").replace("_", " ")) == 3,
+				"the show export saves all three song titles in a copyable chapter file: " + text)
+			var lines := text.strip_edges().split("\n")
+			check(lines.size() == 3 and not lines[1].begins_with("0:00") and lines[1] != lines[2],
+				"separated songs produce distinct timestamped chapters: " + text)
+			check(status[0].contains(chapters.get_file()), "the saved status identifies the chapter file")
+			var conflict: String = exporter.start(path, output, 320, 180, 1, scene, false, false, true)
+			check(conflict.contains("Chapter file already exists") and FileAccess.get_file_as_string(chapters) == text,
+				"an existing chapter file is never overwritten")
 			check(status[0].contains("Warning:") and status[0].contains("Playlist item 3 had missed or incorrect impacts"),
 				"the final status retains impact warnings from later playlist items")
 			check(not recorded.settings.swarm.show.render_ignore_impact_errors,
 				"the current export option can override an older strict recording")
 		else:
-			check(status[0].contains("missed or incorrect impacts") and not FileAccess.file_exists(output),
+			check(status[0].contains("missed or incorrect impacts") and not FileAccess.file_exists(output) and not FileAccess.file_exists(chapters),
 				"strict rendering still refuses incorrect impacts: " + status[0])
 		if FileAccess.file_exists(output):
 			DirAccess.remove_absolute(output)
+		if FileAccess.file_exists(chapters):
+			DirAccess.remove_absolute(chapters)
 	exporter.status_changed.disconnect(changed)
 	DirAccess.remove_absolute(path)
 
@@ -223,6 +407,12 @@ func _check_recording(scene: Node, swarm: Node, folder: String, instruments: Arr
 		if completes:
 			check(panel.record_message.text.begins_with("Saved ") and FileAccess.file_exists(show_path)
 				and FileAccess.file_exists(recording.movie_path), "a completed show is rendered offline: " + panel.record_message.text)
+			var chapters_path: String = recording.movie_path.get_basename() + "-chapters.txt"
+			var chapters := FileAccess.get_file_as_string(chapters_path) if FileAccess.file_exists(chapters_path) else ""
+			check(chapters.begins_with("0:00 Opening - "), "a recorded show saves its chapter file")
+			if not str(swarm.state.show.finale).is_empty():
+				check(chapters.contains("Finale - " + str(swarm.state.show.finale).replace("|", " ")),
+					"the fully formed closing message is included in the chapters: " + chapters)
 			if FileAccess.file_exists(recording.movie_path) and swarm.state.show.get("fireworks", {}).get("enabled", false):
 				var saved_show: Variant = JSON.parse_string(FileAccess.get_file_as_string(show_path))
 				check(saved_show is Dictionary and saved_show.settings.swarm.show.fireworks.pairs.size() == 3,
@@ -641,6 +831,14 @@ func _run() -> void:
 	scene.swarm_controls._load()
 	check(scene.swarm_controls.render_ignore_impacts.button_pressed, "the export option reloads in the UI")
 	scene.swarm_controls.render_ignore_impacts.button_pressed = false
+	if "--tour-only" in OS.get_cmdline_user_args():
+		await _check_camera_tour(scene, swarm, config, prefix)
+		DirAccess.remove_absolute(midi_path)
+		scene.queue_free()
+		await process_frame
+		print("Swarm show camera tour: ", "PASS" if failures == 0 else "FAIL")
+		quit(1 if failures else 0)
+		return
 	if "--impact-export-only" in OS.get_cmdline_user_args():
 		await _check_impact_export(scene, swarm, config, midi_path, prefix, [first, second])
 		DirAccess.remove_absolute(midi_path)

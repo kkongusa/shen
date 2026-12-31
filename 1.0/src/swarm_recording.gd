@@ -79,7 +79,8 @@ func start(size: Vector2i, fps: int) -> String:
 	elapsed = 0.0
 	stage = "show"
 	_sample(0.0)
-	status_changed.emit("Steer the camera now; %s is rendered after the show." % movie_path.get_file())
+	var instruction := "The camera will tour the instruments" if swarm.state.show.get("tour_enabled", false) else "Steer the camera now"
+	status_changed.emit("%s; %s is rendered after the show." % [instruction, movie_path.get_file()])
 	return ""
 
 
@@ -89,7 +90,7 @@ func _unused_name(directory: String) -> String:
 		now.year, now.month, now.day, now.hour, now.minute, now.second])
 	var base := stem
 	var number := 2
-	while FileAccess.file_exists(base + ".json") or FileAccess.file_exists(base + ".mp4"):
+	while FileAccess.file_exists(base + ".json") or FileAccess.file_exists(base + ".mp4") or FileAccess.file_exists(base + "-chapters.txt"):
 		base = "%s-%d" % [stem, number]
 		number += 1
 	return base

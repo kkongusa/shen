@@ -53,4 +53,6 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/swarm_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/fireworks_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/swarm_midi_test.gd
+	sh build_support/godot.sh --headless --path "$(CURDIR)/build/waves1" --script res://tests/show_chapters_test.gd
+	sh build_support/godot.sh --headless --path "$(CURDIR)/build/waves1" --script res://tests/swarm_camera_tour_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/swarm_show_test.gd

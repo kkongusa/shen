@@ -62,6 +62,8 @@ var record_size: OptionButton
 var record_rate: OptionButton
 var render_ignore_impacts: CheckBox
 var record_message: Label
+var tour_toggle: CheckBox
+var tour_fields: Dictionary = {}
 var lint_label: Label
 var box_toggle: CheckBox
 var box_preview: OptionButton
@@ -221,7 +223,7 @@ func _build_recording(layout: VBoxContainer) -> void:
 	recording.setup(swarm)
 	var row := HBoxContainer.new()
 	record_toggle = CheckBox.new()
-	record_toggle.tooltip_text = "Start plays the show while you steer the camera, then renders it offline, with your camera moves, to an MP4 in %s.\nOnly the camera is taken from the live run. Keep the app open until rendering finishes." % recording.output_folder()
+	record_toggle.tooltip_text = "Start plays the show with manual camera steering or the optional instrument tour, then renders an MP4 in %s.\nKeep the app open until rendering finishes." % recording.output_folder()
 	row.add_child(record_toggle)
 	record_size = OptionButton.new()
 	for height in Swarm.Show.RECORD_HEIGHTS:
@@ -241,6 +243,23 @@ func _build_recording(layout: VBoxContainer) -> void:
 	render_ignore_impacts.tooltip_text = "Keep rendering when notes expire or hit the wrong instrument. Errors remain in the final warnings. Does not affect live shows or bypass file, encoder, or other fatal failures. Applies immediately to the next export, without Apply."
 	layout.add_child(render_ignore_impacts)
 	render_ignore_impacts.toggled.connect(func(value): _save_recording("render_ignore_impact_errors", value))
+	tour_toggle = CheckBox.new()
+	tour_toggle.text = "Tour instruments during the playlist"
+	tour_toggle.tooltip_text = "Hold the starting view while instruments rise, then fly between them. After the final song the camera returns to its starting view. Apply swarm & fireworks to use these settings."
+	layout.add_child(tour_toggle)
+	for item in [
+		["tour_speed", "Camera tour maximum speed (m/s)", 1.0, 60.0],
+		["tour_standoff", "Camera tour instrument distance (m)", 3.0, 100.0],
+		["tour_clearance", "Camera tour obstacle clearance (m)", 1.0, 40.0],
+	]:
+		var number := SpinBox.new()
+		number.min_value = item[2]
+		number.max_value = item[3]
+		number.step = 0.5
+		number.custom_minimum_size.x = 150
+		_row(layout, item[1]).add_child(number)
+		tour_fields[item[0]] = number
+	tour_toggle.toggled.connect(func(_value): _refresh())
 	record_message = Label.new()
 	record_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	record_message.custom_minimum_size.x = 580
@@ -1058,6 +1077,9 @@ func _load() -> void:
 	record_size.select(Swarm.Show.RECORD_HEIGHTS.find(int(swarm.state.show.get("record_height", defaults.record_height))))
 	record_rate.select(Swarm.Show.RECORD_RATES.find(int(swarm.state.show.get("record_fps", defaults.record_fps))))
 	render_ignore_impacts.set_pressed_no_signal(swarm.state.show.get("render_ignore_impact_errors", defaults.render_ignore_impact_errors))
+	tour_toggle.set_pressed_no_signal(swarm.state.show.get("tour_enabled", defaults.tour_enabled))
+	for key in tour_fields:
+		tour_fields[key].value = swarm.state.show.get(key, defaults[key])
 	quiet_toggle.set_pressed_no_signal(swarm.state.show.get("quiet_end", Swarm.Show.DEFAULTS.quiet_end))
 	quiet_db.value = swarm.state.show.get("quiet_db", Swarm.Show.DEFAULTS.quiet_db)
 	var firework_config: Dictionary = swarm.state.show.get("fireworks", app.get_node("Fireworks").DEFAULTS)
@@ -1146,6 +1168,9 @@ func _refresh() -> void:
 	actions.start.disabled = locked or swarm.show_controller.active or recording.busy()
 	record_toggle.disabled = editing_locked or recording.busy()
 	render_ignore_impacts.disabled = record_toggle.disabled
+	tour_toggle.disabled = editing_locked
+	for field in tour_fields.values():
+		field.editable = not editing_locked and tour_toggle.button_pressed
 	record_size.disabled = record_toggle.disabled or not record_toggle.button_pressed
 	record_rate.disabled = record_size.disabled
 	profile.disabled = editing_locked
@@ -1201,6 +1226,10 @@ func _action(action: String) -> void:
 		show.quiet_end = quiet_toggle.button_pressed
 		show.debounce = debounce_toggle.button_pressed
 		show.hold_title = hold_title_toggle.button_pressed
+		show.tour_enabled = tour_toggle.button_pressed
+		for key in tour_fields:
+			tour_fields[key].apply()
+			show[key] = tour_fields[key].value
 		show.quiet_db = quiet_db.value
 		show.word_cues = []
 		if cue_toggle.button_pressed:

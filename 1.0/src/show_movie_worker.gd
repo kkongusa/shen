@@ -3,6 +3,7 @@ extends SceneTree
 # Re-runs a swarm show with fixed time steps under Godot's movie writer. The movie
 # writer only keeps the audio (and a tiny window); full-size frames go to FFmpeg.
 const ShowCamera = preload("res://show_camera.gd")
+const ShowChapters = preload("res://show_chapters.gd")
 const SettingsFile = preload("res://settings_file.gd")
 const PreferencesFile = preload("res://preferences_file.gd")
 const FPS := 60
@@ -18,6 +19,10 @@ var captured := 0
 var timeline: Array = []
 var impacts: Array = []
 var tick := 0
+var song_markers: Array = []
+var impact_connections: Array = []
+var finale_tick := -1
+var tour_trace: Array = []
 
 
 func _initialize() -> void:
@@ -60,6 +65,7 @@ func _run() -> void:
 	var controller: Node = scene.swarm.show_controller
 	controller.allow_impact_errors = job.get("render_ignore_impact_errors",
 		scene.swarm.state.show.get("render_ignore_impact_errors", false))
+	controller.song_started.connect(_song_started)
 	failure = controller.start()
 	if not failure.is_empty():
 		_finish(0, 0)
@@ -99,10 +105,17 @@ func _run() -> void:
 			failure = "The show did not finish within its expected time."
 			break
 		var step := ShowCamera.key(controller)
+		if finale_tick < 0 and controller.finale_done and not controller.finale_flash_pending:
+			finale_tick = tick
 		if step != previous:
 			previous = step
 			timeline.append([tick, step])
-		path.apply(step, 1.0 / FPS, source)
+		if not scene.swarm.state.show.get("tour_enabled", false):
+			path.apply(step, 1.0 / FPS, source)
+		elif tick % FPS == 0 and not str(job.get("debug_log", "")).is_empty():
+			var position := source.global_position
+			var rotation := source.global_basis.get_rotation_quaternion()
+			tour_trace.append([tick, position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w])
 		if tick * int(job.fps) / FPS >= captured:
 			await _capture(viewport, camera, source)
 		if tick % FPS == 0 and not _write_text(job.progress, "Rendering show: %d s of about %d s" % [tick / FPS, roundi(estimate)]):
@@ -111,6 +124,54 @@ func _run() -> void:
 		tick += 1
 		await process_frame
 	_finish(start_frame, Engine.get_process_frames())
+
+
+func _song_started(number: int) -> void:
+	for connection in impact_connections:
+		if is_instance_valid(connection.source) and connection.source.impact.is_connected(connection.callback):
+			connection.source.impact.disconnect(connection.callback)
+	impact_connections.clear()
+	var controller: Node = scene.swarm.show_controller
+	var first := INF
+	for source in controller.conductor.members:
+		for event in source.performance_notes:
+			first = minf(first, float(event.time) - float(source.clock))
+		var callback := _song_impact.bind(number)
+		source.impact.connect(callback)
+		impact_connections.append({"source": source, "callback": callback})
+	song_markers.append({"number": number, "impact": -1, "expected": tick + maxi(0, floori(first * FPS))})
+
+
+func _song_impact(_expected: float, _actual: float, note: int, _velocity: int, number: int) -> void:
+	if note >= 0 and number < song_markers.size() and int(song_markers[number].impact) < 0:
+		song_markers[number].impact = tick
+
+
+func _chapters() -> Dictionary:
+	var config: Dictionary = scene.swarm.state.show
+	if song_markers.size() != config.playlist.size():
+		return {"error": "The show renderer did not record every playlist item."}
+	var words: Array = scene.swarm.state.words
+	var events := [{"time": 0.0, "title": "Opening - " + ShowChapters.song_title(0, config, words)}]
+	var warnings := PackedStringArray()
+	for number in range(1, song_markers.size()):
+		var marker: Dictionary = song_markers[number]
+		var frame := int(marker.impact)
+		if frame < 0:
+			frame = int(marker.expected)
+			warnings.append("Playlist item %d had no instrument impact; its chapter uses the scheduled first note." % (number + 1))
+		events.append({"time": float(frame) / FPS, "title": ShowChapters.song_title(number, config, words)})
+	if finale_tick >= 0:
+		var finale := {"time": float(finale_tick) / FPS, "title": "Finale - " + scene.swarm._word_text(words.size())}
+		var position := events.size()
+		while position > 1 and float(events[position - 1].time) > float(finale.time):
+			position -= 1
+		events.insert(position, finale)
+	var result: Dictionary = ShowChapters.make(events, float(captured) / int(job.fps))
+	if result.has("warning") and not str(result.warning).is_empty():
+		warnings.append(result.warning)
+	result["warnings"] = Array(warnings)
+	return result
 
 
 func _restore(show: Dictionary) -> String:
@@ -236,10 +297,19 @@ func _finish(start_frame: int, end_frame: int) -> void:
 	var result := {"error": failure, "start_frame": start_frame, "end_frame": end_frame,
 		"frames": captured, "timeline": timeline, "impacts": impacts,
 		"warnings": scene.swarm.show_controller.warnings if is_instance_valid(scene) else []}
+	if not tour_trace.is_empty():
+		result["tour_trace"] = tour_trace
+	if failure.is_empty():
+		var chapters := _chapters()
+		if chapters.has("error"):
+			result.error = chapters.error
+		else:
+			result["chapters"] = chapters.text
+			result.warnings.append_array(chapters.warnings)
 	if not _write_text(job.score_result, JSON.stringify(result)):
 		printerr("Cannot write show rendering result: ", failure)
 		quit(1)
 		return
 	if is_instance_valid(scene):
 		scene.queue_free()
-	quit(0 if failure.is_empty() else 1)
+	quit(0 if str(result.error).is_empty() else 1)

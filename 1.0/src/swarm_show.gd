@@ -1,8 +1,11 @@
 extends Node
 
+signal song_started(number: int)
+
 const MidiFile = preload("res://midi_file.gd")
 const Lettering = preload("res://swarm_font.gd")
 const Fireworks = preload("res://fireworks.gd")
+const CameraTour = preload("res://swarm_camera_tour.gd")
 const MAX_PHRASES := 100
 const DEFAULTS := {
 	"finale": "", "finale_hold": 10.0,
@@ -16,6 +19,7 @@ const DEFAULTS := {
 	"rain_flash_color2": [0.6, 0.2, 1.0], "rain_flash_seconds": 2.5, "finale_flash_seconds": 2.5, "rain_flash_rate": 2.0,
 	"record_show": false, "record_height": 2160.0, "record_fps": 30.0,
 	"render_ignore_impact_errors": false,
+	"tour_enabled": false, "tour_speed": 12.0, "tour_standoff": 12.0, "tour_clearance": 3.0,
 	"fireworks": Fireworks.DEFAULTS,
 }
 const RECORD_HEIGHTS := [480, 720, 1080, 2160, 4320]
@@ -52,6 +56,7 @@ var song_offset := 0.0
 var next_cue := 0
 var finale_done := false
 var finale_flash_pending := false
+var camera_tour: RefCounted
 
 
 func _ready() -> void:
@@ -123,6 +128,12 @@ static func validate(data: Variant) -> String:
 		return "Invalid swarm show recording setting."
 	if not data.get("hold_title", DEFAULTS.hold_title) is bool:
 		return "Invalid swarm title hold setting."
+	if not data.get("tour_enabled", DEFAULTS.tour_enabled) is bool:
+		return "Invalid camera tour setting."
+	for limits in [["tour_speed", 1.0, 60.0], ["tour_standoff", 3.0, 100.0], ["tour_clearance", 1.0, 40.0]]:
+		var value: Variant = data.get(limits[0], DEFAULTS[limits[0]])
+		if not (value is int or value is float) or not is_finite(float(value)) or value < limits[1] or value > limits[2]:
+			return "Invalid camera tour " + limits[0] + "."
 	if not data.get("debounce", DEFAULTS.debounce) is bool:
 		return "Invalid swarm hail debounce setting."
 	if not data.get("rain_flash", DEFAULTS.rain_flash) is bool \
@@ -372,6 +383,14 @@ func start() -> String:
 	var cue_error := _cue_guard()
 	if not cue_error.is_empty():
 		return cue_error
+	camera_tour = null
+	if config.get("tour_enabled", DEFAULTS.tour_enabled):
+		camera_tour = CameraTour.new()
+		error = camera_tour.prepare(app, conductor, config.activate_order, config, plan)
+		if not error.is_empty():
+			camera_tour = null
+			return error
+		camera_tour.lock_camera()
 	generation += 1
 	next_cue = 0
 	finale_done = false
@@ -402,6 +421,9 @@ func start() -> String:
 
 func stop(message: String = "") -> void:
 	active = false
+	if camera_tour != null:
+		camera_tour.stop()
+		camera_tour = null
 	app.get_node("Fireworks").stop()
 	generation += 1
 	swarm.state.flash_age = -1.0
@@ -480,6 +502,7 @@ func _start_song(number: int) -> String:
 	tail_since = -1.0
 	app._stop_music()
 	_error("Playing playlist item %d of %d: %s. %s" % [number + 1, swarm.state.show.playlist.size(), swarm.state.show.playlist[number].get_file(), conductor.status])
+	song_started.emit(number)
 	return ""
 
 
@@ -653,6 +676,10 @@ func _process(delta: float) -> void:
 		return
 	show_clock += delta
 	app.get_node("Fireworks").advance(delta)
+	if camera_tour != null:
+		if phase == "perform" and song > 0 and not score_finished and not camera_tour.returning:
+			camera_tour.begin()
+		camera_tour.advance(delta)
 	if not score_error.is_empty():
 		_fail(score_error)
 		return
@@ -739,9 +766,12 @@ func _process(delta: float) -> void:
 			_set_motion("cue", center, center, 1.0, {"word": -1, "cloud_time": 0.0})
 			_error("Waiting for the first word cue.")
 	elif phase == "home" and elapsed >= float(motion.duration) and pending_movements.is_empty() \
-			and not app.get_node("Fireworks").running and not swarm.finale_flash_active():
+			and not app.get_node("Fireworks").running and not swarm.finale_flash_active() \
+			and (camera_tour == null or camera_tour.finished):
 		active = false
 		swarm.state.running = false
+		if camera_tour != null:
+			camera_tour.unlock_camera()
 		_set_single_hit(false)
 		_disconnect()
 		swarm.changed.emit()
@@ -753,6 +783,10 @@ func _process(delta: float) -> void:
 			song_offset = source.clock - show_clock
 			break
 	_end_quiet_song()
+	if camera_tour != null and score_finished and song + 1 == swarm.state.show.playlist.size() and not camera_tour.returning:
+		if not camera_tour.started:
+			warnings.append("Camera tour did not start before the playlist ended.")
+		camera_tour.return_home()
 	if score_finished:
 		_release_title()
 	_update_cues()
