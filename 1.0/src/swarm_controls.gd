@@ -60,6 +60,7 @@ var recording: Node
 var record_toggle: CheckBox
 var record_size: OptionButton
 var record_rate: OptionButton
+var render_ignore_impacts: CheckBox
 var record_message: Label
 var lint_label: Label
 var box_toggle: CheckBox
@@ -235,6 +236,11 @@ func _build_recording(layout: VBoxContainer) -> void:
 	record_toggle.toggled.connect(func(value): _save_recording("record_show", value))
 	record_size.item_selected.connect(func(index): _save_recording("record_height", float(Swarm.Show.RECORD_HEIGHTS[index])))
 	record_rate.item_selected.connect(func(index): _save_recording("record_fps", float(Swarm.Show.RECORD_RATES[index])))
+	render_ignore_impacts = CheckBox.new()
+	render_ignore_impacts.text = "Continue offline rendering despite missed / incorrect notes"
+	render_ignore_impacts.tooltip_text = "Keep rendering when notes expire or hit the wrong instrument. Errors remain in the final warnings. Does not affect live shows or bypass file, encoder, or other fatal failures. Applies immediately to the next export, without Apply."
+	layout.add_child(render_ignore_impacts)
+	render_ignore_impacts.toggled.connect(func(value): _save_recording("render_ignore_impact_errors", value))
 	record_message = Label.new()
 	record_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	record_message.custom_minimum_size.x = 580
@@ -696,8 +702,8 @@ func _lint() -> void:
 	var warnings := PackedStringArray()
 	var notes := PackedStringArray()
 	var phrases := _phrases()
-	if phrases.size() > 8:
-		warnings.append("Phrases: at most 8 are allowed.")
+	if phrases.size() > Swarm.Show.MAX_PHRASES:
+		warnings.append("Phrases: at most %d are allowed." % Swarm.Show.MAX_PHRASES)
 	for phrase in phrases:
 		_lint_text("Phrase", phrase, 32, warnings, notes)
 	var closing := _closing()
@@ -1051,6 +1057,7 @@ func _load() -> void:
 	record_toggle.set_pressed_no_signal(swarm.state.show.get("record_show", defaults.record_show))
 	record_size.select(Swarm.Show.RECORD_HEIGHTS.find(int(swarm.state.show.get("record_height", defaults.record_height))))
 	record_rate.select(Swarm.Show.RECORD_RATES.find(int(swarm.state.show.get("record_fps", defaults.record_fps))))
+	render_ignore_impacts.set_pressed_no_signal(swarm.state.show.get("render_ignore_impact_errors", defaults.render_ignore_impact_errors))
 	quiet_toggle.set_pressed_no_signal(swarm.state.show.get("quiet_end", Swarm.Show.DEFAULTS.quiet_end))
 	quiet_db.value = swarm.state.show.get("quiet_db", Swarm.Show.DEFAULTS.quiet_db)
 	var firework_config: Dictionary = swarm.state.show.get("fireworks", app.get_node("Fireworks").DEFAULTS)
@@ -1138,6 +1145,7 @@ func _refresh() -> void:
 	actions.apply.disabled = editing_locked
 	actions.start.disabled = locked or swarm.show_controller.active or recording.busy()
 	record_toggle.disabled = editing_locked or recording.busy()
+	render_ignore_impacts.disabled = record_toggle.disabled
 	record_size.disabled = record_toggle.disabled or not record_toggle.button_pressed
 	record_rate.disabled = record_size.disabled
 	profile.disabled = editing_locked

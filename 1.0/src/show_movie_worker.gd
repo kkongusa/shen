@@ -58,6 +58,8 @@ func _run() -> void:
 	for index in mini(water.parameters.size(), show.wave_times.size()):
 		water.parameters[index].time = show.wave_times[index]
 	var controller: Node = scene.swarm.show_controller
+	controller.allow_impact_errors = job.get("render_ignore_impact_errors",
+		scene.swarm.state.show.get("render_ignore_impact_errors", false))
 	failure = controller.start()
 	if not failure.is_empty():
 		_finish(0, 0)
@@ -232,7 +234,8 @@ func _finish(start_frame: int, end_frame: int) -> void:
 		if code != 0:
 			failure = (failure + " " if not failure.is_empty() else "") + "FFmpeg failed (%d): %s" % [code, diagnostic]
 	var result := {"error": failure, "start_frame": start_frame, "end_frame": end_frame,
-		"frames": captured, "timeline": timeline, "impacts": impacts}
+		"frames": captured, "timeline": timeline, "impacts": impacts,
+		"warnings": scene.swarm.show_controller.warnings if is_instance_valid(scene) else []}
 	if not _write_text(job.score_result, JSON.stringify(result)):
 		printerr("Cannot write show rendering result: ", failure)
 		quit(1)

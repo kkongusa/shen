@@ -6,6 +6,7 @@ var job: Dictionary
 var failure := ""
 var child_pid := -1
 var encoder: Dictionary = {}
+var render_warnings: Array = []
 
 
 func _initialize() -> void:
@@ -59,6 +60,8 @@ func _run() -> void:
 		failure = "Score renderer did not create its temporary movie."
 	elif not result.get("start_frame") is float or not result.get("end_frame") is float or result.end_frame < result.start_frame:
 		failure = "Score renderer returned invalid frame timing."
+	if result is Dictionary and result.get("warnings", []) is Array:
+		render_warnings = result.get("warnings", [])
 	_trace("score_renderer_finished", {"exit_code": code, "error": failure, "score": result})
 	if not failure.is_empty() or not await _checkpoint():
 		_finish()
@@ -242,7 +245,7 @@ func _write_text(path: String, text: String) -> bool:
 
 
 func _finish() -> void:
-	if not _write_text(job.result, JSON.stringify({"error": failure})):
+	if not _write_text(job.result, JSON.stringify({"error": failure, "warnings": render_warnings})):
 		printerr("Cannot write score export result: ", failure)
 		quit(1)
 		return

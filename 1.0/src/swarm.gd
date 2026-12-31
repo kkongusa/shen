@@ -155,8 +155,8 @@ static func validate(data: Variant) -> String:
 		for component in data[key]:
 			if not _number(component, limits[0], limits[1]):
 				return "Invalid swarm " + key
-	if not data.get("words") is Array or data.words.is_empty() or data.words.size() > 8:
-		return "Choose between 1 and 8 swarm phrases."
+	if not data.get("words") is Array or data.words.is_empty() or data.words.size() > Show.MAX_PHRASES:
+		return "Choose between 1 and %d swarm phrases." % Show.MAX_PHRASES
 	for word in data.words:
 		if not word is String or word.is_empty() or word.length() > 32:
 			return "Each swarm phrase must have 1-32 characters."

@@ -1975,6 +1975,15 @@ Controls:
   - The audio comes from a temporary movie in the app's user data folder that
     grows with the show's length (about 1 GB per 10 minutes). The render
     stops if it reaches 4 GB, at roughly 40 minutes of show.
+- **Continue offline rendering despite missed / incorrect notes** (off by
+  default, beside the recording options): lets an offline swarm-show render
+  finish even if some notes expire or hit the wrong instrument. The final
+  saved-movie status includes warnings with the affected song, instrument and
+  impact counts; missing notes are not repaired. This checkbox applies immediately
+  to the next export, without **Apply swarm & fireworks**, and is included in
+  saved settings/defaults. Live shows remain strict. Missing files, invalid
+  routes, encoder/disk failures and other fatal errors still stop rendering;
+  this is not a guarantee against every possible failure.
 - **Hold each title until its song ends** (off by default; shown with musical
   word cues): a title stays written while its song plays and disperses once the
   song finishes or fades out as quiet. **Word hold time** is then the shortest it
@@ -2053,7 +2062,7 @@ and absolute playlist paths; keep the referenced files available.
 
 The original built-in **5x7 dot lettering** supports uppercase A-Z, digits,
 spaces and `- . ! ? : '`. Typed lowercase is converted to uppercase. There can
-be 1-8 phrases, each up to 32 characters. Unsupported characters, blank phrases,
+be 1-100 phrases, each up to 32 characters. Unsupported characters, blank phrases,
 or too few members to cover a phrase's lit cells report an error and preserve
 the applied show. Additional members subdivide the lettering cells rather than
 all occupying the same point. More members and smaller glow sprites help when

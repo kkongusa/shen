@@ -179,6 +179,33 @@ func _run() -> void:
 		var invalid: Dictionary = swarm.DEFAULTS.duplicate(true)
 		invalid.merge(change, true)
 		check(not swarm.validate(invalid).is_empty(), "invalid configuration fails explicitly: " + str(change))
+	var phrases: Array = []
+	var cues: Array = []
+	for index in 100:
+		phrases.append("I")
+		cues.append({"song": 2, "time": float(index)})
+	var many: Dictionary = swarm.DEFAULTS.duplicate(true)
+	many.words = phrases.duplicate()
+	many.show.word_cues = cues.duplicate()
+	check(swarm.validate(many).is_empty(), "100 phrases with matching musical cues are accepted")
+	many.show.word_cues.append({"song": 2, "time": 100.0})
+	check(not swarm.Show.validate(many.show).is_empty(), "101 musical cues are rejected")
+	many.show.word_cues = []
+	many.words.append("I")
+	check(swarm.validate(many).contains("100"), "101 phrases are rejected with the current limit")
+	panel._load()
+	panel.fields.count.value = 32
+	panel.words.text = "\n".join(phrases)
+	panel.words.text_changed.emit()
+	check(not panel.lint_label.text.contains("at most"), "the UI accepts 100 phrases without a count warning")
+	panel.actions.apply.pressed.emit()
+	check(swarm.state.words.size() == 100 and swarm.word_targets.size() == 100,
+		"Apply builds the complete 100-phrase show")
+	panel.words.text += "\nI"
+	panel.words.text_changed.emit()
+	check(panel.lint_label.text.contains("at most 100"), "the UI warns when more than 100 phrases are entered")
+	panel.actions.apply.pressed.emit()
+	check(swarm.state.words.size() == 100, "an over-limit Apply preserves the previous show")
 	check(swarm.configure({
 		"words": ["HI", "JOY"], "count": 500, "profile": "drone",
 		"center": [0.0, 55.0, 0.0], "home": [0.0, 4.0, 0.0],

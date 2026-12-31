@@ -119,6 +119,61 @@ func _check_finale(scene: Node, swarm: Node, base: Dictionary, midi_path: String
 	check(swarm.show_controller.last_status.contains("Show complete"), "the closing message show finishes: " + swarm.show_controller.last_status)
 
 
+func _check_impact_export(scene: Node, swarm: Node, base: Dictionary, midi_path: String, prefix: String, instruments: Array) -> void:
+	# Overlapping receivers deliberately make some notes hit the wrong instrument.
+	for instrument in instruments:
+		instrument.move_receiver(Vector3(0, 6, 0))
+		check(instrument.emergence.prepare_submerged().is_empty(), "submerge overlapping test instruments")
+	var config := base.duplicate(true)
+	config.playlist = [midi_path, midi_path, midi_path]
+	config.quiet_db = -20.0
+	check(swarm.configure({"show": config}).is_empty(), "configure the impact-error export")
+	var waves := []
+	for parameter in scene.ocean.get_node("Water").parameters:
+		waves.append(parameter.time)
+	var recorded := {"settings": scene.SettingsFile.new()._snapshot(scene), "camera": {},
+		"preferences": scene.general_settings.values.duplicate(true), "wave_times": waves, "duration": 30.0}
+	var path := prefix + "-impact-show.json"
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(recorded))
+	file.close()
+	var panel = scene.swarm_controls
+	var exporter = scene.offline_export
+	var status := [""]
+	var changed := func(text: String): status[0] = text
+	exporter.status_changed.connect(changed)
+	for allow in [false, true]:
+		panel._load()
+		panel.render_ignore_impacts.button_pressed = allow
+		check(swarm.state.show.render_ignore_impact_errors == allow, "the export checkbox applies without Apply")
+		var output: String = prefix + ("-continue.mp4" if allow else "-strict.mp4")
+		var error: String = exporter.start(path, output, 320, 180, 1, scene, false, false, true)
+		check(error.is_empty(), "start the impact-error export: " + error)
+		var deadline := Time.get_ticks_msec() + 180000
+		while exporter.active and Time.get_ticks_msec() < deadline:
+			await process_frame
+		if exporter.active:
+			exporter.cancel()
+			deadline = Time.get_ticks_msec() + 10000
+			while exporter.active and Time.get_ticks_msec() < deadline:
+				await process_frame
+		check(not exporter.active, "the impact-error export finishes within its deadline")
+		if allow:
+			check(status[0].begins_with("Saved ") and FileAccess.file_exists(output),
+				"tolerant rendering saves the complete MP4: " + status[0])
+			check(status[0].contains("Warning:") and status[0].contains("Playlist item 3 had missed or incorrect impacts"),
+				"the final status retains impact warnings from later playlist items")
+			check(not recorded.settings.swarm.show.render_ignore_impact_errors,
+				"the current export option can override an older strict recording")
+		else:
+			check(status[0].contains("missed or incorrect impacts") and not FileAccess.file_exists(output),
+				"strict rendering still refuses incorrect impacts: " + status[0])
+		if FileAccess.file_exists(output):
+			DirAccess.remove_absolute(output)
+	exporter.status_changed.disconnect(changed)
+	DirAccess.remove_absolute(path)
+
+
 func _check_recording(scene: Node, swarm: Node, folder: String, instruments: Array) -> void:
 	var panel = scene.swarm_controls
 	var recording = panel.recording
@@ -571,6 +626,29 @@ func _run() -> void:
 		"bounds": [10.0, 10.0, 10.0], "speed": 100.0, "formation": 0.25, "wander": 0.25,
 		"hold": 0.25, "loops": 1, "midi_trigger_distance": 20.0, "show": config,
 	}).is_empty(), "configure the complete show")
+	var legacy_export: Dictionary = config.duplicate(true)
+	legacy_export.erase("render_ignore_impact_errors")
+	check(swarm.Show.validate(legacy_export).is_empty(), "older shows retain strict rendering by default")
+	for value in [1, "true", null]:
+		var invalid_export: Dictionary = config.duplicate(true)
+		invalid_export.render_ignore_impact_errors = value
+		check(not swarm.Show.validate(invalid_export).is_empty(), "the impact-error export option must be boolean")
+	scene.swarm_controls._load()
+	check(not scene.swarm_controls.render_ignore_impacts.button_pressed, "impact-error continuation is off by default")
+	scene.swarm_controls.render_ignore_impacts.button_pressed = true
+	check(scene.SettingsFile.new()._snapshot(scene).swarm.show.render_ignore_impact_errors,
+		"the export option is saved in scene settings without Apply")
+	scene.swarm_controls._load()
+	check(scene.swarm_controls.render_ignore_impacts.button_pressed, "the export option reloads in the UI")
+	scene.swarm_controls.render_ignore_impacts.button_pressed = false
+	if "--impact-export-only" in OS.get_cmdline_user_args():
+		await _check_impact_export(scene, swarm, config, midi_path, prefix, [first, second])
+		DirAccess.remove_absolute(midi_path)
+		scene.queue_free()
+		await process_frame
+		print("Impact-error export: ", "PASS" if failures == 0 else "FAIL")
+		quit(1 if failures else 0)
+		return
 	if "--title-rain-timing-only" in OS.get_cmdline_user_args():
 		await _check_cues(scene, swarm, config, midi_path, [first, second])
 		for cued in [false, true]:
@@ -842,6 +920,15 @@ func _run() -> void:
 		check(swarm.show_controller._impact_failure(lane).contains("expected MIDI 60; hit MIDI 61"),
 			"wrong-note diagnostics include the expected and actual pitch")
 		lane.first_wrong_note = {"expected": 60, "actual": -1}
+		swarm.show_controller.song = 2
+		swarm.show_controller.allow_impact_errors = true
+		var warning_count: int = swarm.show_controller.warnings.size()
+		check(swarm.show_controller._check_impacts() and swarm.show_controller.warnings.size() == warning_count + 1,
+			"offline continuation turns incorrect impacts into a warning")
+		check(swarm.show_controller._check_impacts() and swarm.show_controller.warnings.size() == warning_count + 1,
+			"waiting for the next song does not repeat the same warning")
+		swarm.show_controller.allow_impact_errors = false
+		swarm.state.show.render_ignore_impact_errors = true
 		swarm.show_controller.active = true
 		swarm.state.running = true
 		swarm.show_controller.phase = "perform"
@@ -850,7 +937,8 @@ func _run() -> void:
 		swarm.show_controller._process(0.0)
 		check(not swarm.show_controller.active and swarm.show_controller.last_status.contains(lane.instrument.instrument_label)
 			and swarm.show_controller.last_status.contains("expected MIDI 60; hit water or another instrument"),
-			"a later-song wrong receiver still stops the show with an actionable diagnostic")
+			"the export option does not suppress live-show impact failures")
+		swarm.state.show.render_ignore_impact_errors = false
 		lane.wrong_notes = 0
 		lane.first_wrong_note.clear()
 	if "--export" in OS.get_cmdline_user_args():

@@ -3,6 +3,7 @@ extends Node
 const MidiFile = preload("res://midi_file.gd")
 const Lettering = preload("res://swarm_font.gd")
 const Fireworks = preload("res://fireworks.gd")
+const MAX_PHRASES := 100
 const DEFAULTS := {
 	"finale": "", "finale_hold": 10.0,
 	"conductor": "", "playlist": [], "activate_order": [], "deactivate_order": [],
@@ -14,6 +15,7 @@ const DEFAULTS := {
 	"rain_flash": true, "rain_flash_style": "together", "rain_flash_color": [1.0, 1.0, 1.0],
 	"rain_flash_color2": [0.6, 0.2, 1.0], "rain_flash_seconds": 2.5, "finale_flash_seconds": 2.5, "rain_flash_rate": 2.0,
 	"record_show": false, "record_height": 2160.0, "record_fps": 30.0,
+	"render_ignore_impact_errors": false,
 	"fireworks": Fireworks.DEFAULTS,
 }
 const RECORD_HEIGHTS := [480, 720, 1080, 2160, 4320]
@@ -44,6 +46,7 @@ var configured_routes: Array = []
 var pending_movements: Array[Node] = []
 var paused_movements: Array[Node] = []
 var warnings: Array[String] = []
+var allow_impact_errors := false  # Enabled only by the offline show renderer.
 # Seconds from the show clock to the current song's score time.
 var song_offset := 0.0
 var next_cue := 0
@@ -112,6 +115,7 @@ static func validate(data: Variant) -> String:
 	var record_height: Variant = data.get("record_height", DEFAULTS.record_height)
 	var record_fps: Variant = data.get("record_fps", DEFAULTS.record_fps)
 	if not data.get("record_show", DEFAULTS.record_show) is bool \
+			or not data.get("render_ignore_impact_errors", DEFAULTS.render_ignore_impact_errors) is bool \
 			or not (record_height is int or record_height is float) or float(record_height) != int(record_height) \
 			or int(record_height) not in RECORD_HEIGHTS \
 			or not (record_fps is int or record_fps is float) or float(record_fps) != int(record_fps) \
@@ -139,7 +143,7 @@ static func validate(data: Variant) -> String:
 	if not (finale_flash is int or finale_flash is float) or not is_finite(float(finale_flash)) or finale_flash < 0.25 or finale_flash > 30.0:
 		return "Invalid swarm finale_flash_seconds."
 	var cues: Variant = data.get("word_cues", [])
-	if not cues is Array or cues.size() > 8:
+	if not cues is Array or cues.size() > MAX_PHRASES:
 		return "Invalid swarm word cues."
 	var previous_song := 0
 	var previous_time := 0.0
@@ -614,6 +618,28 @@ func _impact_failure(source: Node) -> String:
 	return detail
 
 
+func _check_impacts() -> bool:
+	if song <= 0:
+		return true
+	var failures := PackedStringArray()
+	for source in song_sources:
+		var detail := _impact_failure(source)
+		if not detail.is_empty():
+			failures.append(detail)
+	if failures.is_empty():
+		return true
+	var message := "Playlist item %d had missed or incorrect impacts: %s. Check instrument placement and conductor routes." % [song + 1, "; ".join(failures)]
+	if not allow_impact_errors:
+		print("Swarm show: " + message)
+		_fail(message)
+		return false
+	if not warnings.has(message):
+		warnings.append(message)
+		push_warning("Swarm show: " + message + " Continuing offline rendering.")
+		_error("Continuing offline rendering despite impact errors.")
+	return true
+
+
 func _movement_finished(_action: String, completed: bool, message: String, movement: Node, label: String, token: int) -> void:
 	if not active or token != generation:
 		return
@@ -734,16 +760,7 @@ func _process(delta: float) -> void:
 	elapsed = swarm.state.elapsed
 	motion = swarm.state.show_motion
 	if score_finished:
-		var impact_failures := PackedStringArray()
-		for source in song_sources:
-			if song > 0:
-				var detail := _impact_failure(source)
-				if not detail.is_empty():
-					impact_failures.append(detail)
-		if not impact_failures.is_empty():
-			var message := "Playlist item %d had missed or incorrect impacts: %s. Check instrument placement and conductor routes." % [song + 1, "; ".join(impact_failures)]
-			print("Swarm show: " + message)
-			_fail(message)
+		if not _check_impacts():
 			return
 		_prepare_next_title()
 		for source in song_sources:

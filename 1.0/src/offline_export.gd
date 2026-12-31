@@ -91,6 +91,7 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 		"score_movie": prefix + ".avi" if movie_mode else "",
 		"score_result": prefix + ".score-result" if movie_mode else "",
 		"show_mode": show_mode,
+		"render_ignore_impact_errors": scene.swarm.state.show.get("render_ignore_impact_errors", false) if show_mode else false,
 		"show_video": output.get_base_dir().path_join(".%s.waves1-%s.video.mp4" % [output.get_file(), token]) if show_mode else "",
 		"display_driver": DisplayServer.get_name(),
 	}
@@ -247,12 +248,18 @@ func set_paused(value: bool) -> String:
 func _complete() -> void:
 	var code := OS.get_process_exit_code(pid)
 	var error := ""
+	var warnings: Array = []
 	if FileAccess.file_exists(job.result):
 		var result: Variant = JSON.parse_string(FileAccess.get_file_as_string(job.result))
 		if typeof(result) != TYPE_DICTIONARY or typeof(result.get("error")) != TYPE_STRING:
 			error = "Invalid offline export result."
 		else:
 			error = result.error
+			var reported: Variant = result.get("warnings", [])
+			if not reported is Array or not reported.all(func(item): return item is String):
+				error = "Invalid offline export warnings."
+			else:
+				warnings = reported
 	else:
 		error = "Offline renderer exited without a result (%d)." % code
 	if code != 0 and error.is_empty():
@@ -265,7 +272,8 @@ func _complete() -> void:
 	paused = false
 	pid = -1
 	if error.is_empty():
-		_emit_status("Saved %s%s" % [job.output.get_file(), " " + watchdog_error if not watchdog_error.is_empty() else ""])
+		_emit_status("Saved %s%s%s" % [job.output.get_file(), " Warning: " + " ".join(warnings) if not warnings.is_empty() else "",
+			" " + watchdog_error if not watchdog_error.is_empty() else ""])
 	else:
 		_emit_status("Offline export failed: " + error + (" " + watchdog_error if not watchdog_error.is_empty() else ""))
 
