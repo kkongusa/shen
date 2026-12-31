@@ -50,6 +50,15 @@ func _run() -> void:
 		check(root.get_texture().get_image().save_png(args[0].path_join("drum-kit.png")) == OK, "capture kit view")
 	var notes := [36, 38, 41, 42, 45, 48, 49, 51]
 	check(kit.launch_points().size() == 8 and kit.samples.size() == 8, "eight independently mapped recorded pieces")
+	for note in [36, 49]:
+		kit.play_impact_event({"stream": kit.samples[note]}, kit.launch_points()[note], null, false, 9.0, 0)
+	for step in 4:
+		kit._process(0.02)
+	check(kit.beater.rotation.x < 0.0 and not kit.cymbals[49].rotation.is_zero_approx(), "hits swing the kick beater and wobble the struck cymbal")
+	kit._process(10.0)
+	check(is_equal_approx(kit.beater.rotation.x, kit.BEATER_REST) and kit.cymbals[49].rotation.is_zero_approx() and kit.cymbals[51].rotation.is_zero_approx(), "beater and cymbals return to rest")
+	for voice in kit.voices:
+		voice.stop()
 	for note in notes:
 		var body: StaticBody3D = kit.targets[note]
 		var top := body.to_global(Vector3(0, 0.05, 0))

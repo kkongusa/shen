@@ -622,11 +622,15 @@ hi-hat, crash and ride. Their supported General MIDI notes are respectively
 36, 38, 48, 45, 41, 42, 49 and 51. Other notes and articulations are skipped,
 not substituted. Hail sounds the first playing surface it actually hits;
 click a surface for a manual drop, or use **Drop hail** for the kick.
-The kick's footplate is a direct hail target, not a moving pedal or beater;
-the hi-hat does not open or close, and the kit's stands and shells are visual
-only. Cymbals and drum heads do not animate. Simultaneous hits produce
-independent recorded sounds; the one recording per piece is volume-scaled by
-velocity rather than switching velocity layers.
+The kick's round footboard is a direct hail target; a kick hit swings the
+beater, and cymbals wobble when struck. The hi-hat does not open or close, and
+drum heads do not move. Stands, hardware and the throne are visual only.
+Simultaneous hits produce independent recorded sounds; the one recording per
+piece is volume-scaled by velocity rather than switching velocity layers.
+
+The kit is modelled in code (`drum_kit_mesh.gd`) with red sparkle shells,
+chrome hardware, lathed cymbals and a printed front bass head facing away from
+the drummer. Glow barely affects its black hardware.
 
 The whole kit is displayed at 3.3 times its original model size, approximately
 33 m wide, comparable to the xylophone. Existing saved kits also use the new

@@ -104,7 +104,7 @@ func refresh() -> void:
 		var material: StandardMaterial3D = binding.material
 		# Materials store sRGB colors; combine emission energies in linear light.
 		var base: Color = source.emission.srgb_to_linear() * source.emission_energy_multiplier if source.emission_enabled else Color.BLACK
-		var glow: Color = source.albedo_color.lerp(tint, settings.tint).srgb_to_linear() * settings.energy * level
+		var glow: Color = source.albedo_color.lerp(tint, settings.tint).srgb_to_linear() * settings.energy * level * float(source.get_meta("glow_scale", 1.0))
 		var emission := Color(base.r + glow.r, base.g + glow.g, base.b + glow.b).linear_to_srgb()
 		material.emission_enabled = true
 		material.emission = emission
