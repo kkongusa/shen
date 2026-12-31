@@ -26,6 +26,152 @@ func _stereo_rms(bytes: PackedByteArray, second: float) -> Vector2:
 	return Vector2(sqrt(sum.x / frames), sqrt(sum.y / frames))
 
 
+func _check_render_configuration(scene: Node, swarm: Node) -> void:
+	var panel = scene.swarm_controls
+	var camera: Camera3D = scene.ocean.get_node("Camera")
+	var original := camera.global_transform
+	var original_fov := camera.fov
+	var old_window := root.size
+	var saved: Dictionary = swarm.state.show.duplicate(true)
+	panel._load()
+	check(panel.record_size.get_selected_metadata() == "window", "new shows match the window by default")
+	root.size = Vector2i(801, 601)
+	await process_frame
+	var actual: Vector2i = camera.get_viewport().size
+	check(panel._record_size() == Vector2i(actual.x - actual.x % 2, actual.y - actual.y % 2),
+		"match-window dimensions use actual viewport pixels rounded down to even values")
+	swarm.state.show.erase("record_size_mode")
+	swarm.state.show.erase("record_width")
+	swarm.state.show.erase("record_output_height")
+	swarm.state.show.record_height = 720.0
+	panel._load()
+	check(swarm.Show.validate(swarm.state.show).is_empty() and panel._record_size() == Vector2i(1280, 720),
+		"older show settings retain their selected landscape size")
+	swarm.state.show = saved.duplicate(true)
+	panel._load()
+	panel.record_toggle.button_pressed = true
+	var portrait_index := -1
+	for index in panel.record_size.item_count:
+		if panel.record_size.get_item_metadata(index) == "1080x1920":
+			portrait_index = index
+	check(portrait_index >= 0, "portrait output preset is available")
+	if portrait_index >= 0:
+		panel.record_size.select(portrait_index)
+		panel.record_size.item_selected.emit(portrait_index)
+		check(panel._record_size() == Vector2i(1080, 1920)
+			and swarm.state.show.record_size_mode == "custom"
+			and swarm.state.show.record_width == 1080 and swarm.state.show.record_output_height == 1920,
+			"portrait output is saved independently of the window")
+		panel.render_preview.button_pressed = true
+		await process_frame
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var preview_size: Vector2i = panel.preview_viewport.size
+		check(absf(float(preview_size.x) / preview_size.y - 9.0 / 16.0) < 0.005
+			and panel.preview_camera.global_transform.is_equal_approx(camera.global_transform),
+			"the live preview uses the portrait output aspect and camera")
+		var image: Image = panel.preview_viewport.get_texture().get_image()
+		check(image != null and not image.is_empty() and image.get_size() == preview_size,
+			"the portrait preview renders a real image")
+		var frame: Rect2 = panel.preview_frame.get_global_rect()
+		check(frame.position.x >= 0 and frame.end.x <= root.size.x + 1 and frame.position.y >= 0,
+			"the render preview is visible within the window: " + str(frame))
+		var viewport := SubViewport.new()
+		viewport.size = Vector2i(1080, 1920)
+		viewport.world_3d = camera.get_viewport().world_3d
+		scene.add_child(viewport)
+		var reference := Camera3D.new()
+		viewport.add_child(reference)
+		reference.current = true
+		preload("res://show_camera.gd").copy_view(camera, reference)
+		var point := camera.global_position - camera.global_basis.z * 20.0 + camera.global_basis.x * 5.0
+		var preview_point: Vector2 = panel.preview_camera.unproject_position(point) / Vector2(preview_size)
+		var output_point := reference.unproject_position(point) / Vector2(viewport.size)
+		check(preview_point.distance_to(output_point) < 0.01,
+			"the preview and output camera frame the same scene points")
+		viewport.queue_free()
+		panel.render_preview.button_pressed = false
+		check(panel.preview_viewport.render_target_update_mode == SubViewport.UPDATE_DISABLED,
+			"turning off the preview stops its rendering")
+	panel.record_width.value = 1200
+	panel.record_height.value = 1500
+	check(panel._record_size() == Vector2i(1200, 1500) and swarm.state.show.record_size_mode == "custom",
+		"custom dimensions remain independent of the window")
+	var invalid: Dictionary = swarm.state.show.duplicate(true)
+	invalid.record_size_mode = []
+	check(not swarm.Show.validate(invalid).is_empty(), "invalid render size modes are rejected")
+	invalid.record_size_mode = "custom"
+	invalid.record_width = 1201
+	check(not swarm.Show.validate(invalid).is_empty(), "odd custom dimensions are rejected")
+	invalid.record_width = 7000
+	invalid.record_output_height = 7000
+	check(not swarm.Show.validate(invalid).is_empty(), "oversized custom dimensions are rejected")
+	var error: String = panel.recording.start(Vector2i(7000, 7000), 30)
+	check(not error.is_empty() and not swarm.show_controller.active,
+		"unsupported dimensions are rejected before a show starts")
+	panel.record_toggle.button_pressed = false
+	camera.global_transform = original
+	camera.fov = original_fov
+	panel._camera_action("save")
+	var manually_saved := camera.global_transform
+	camera.global_position += Vector3(3, 4, 5)
+	camera.fov = 52.0
+	var before_show := camera.global_transform
+	error = panel._start_show()
+	check(error.is_empty(), "start a show with automatic camera bookmarking: " + error)
+	if error.is_empty():
+		check(panel.pre_show_camera_view.transform.is_equal_approx(before_show)
+			and is_equal_approx(panel.pre_show_camera_view.fov, 52.0),
+			"the successful start records its camera position and view")
+		panel._camera_action("restore")
+		check(camera.global_transform.is_equal_approx(before_show), "a running show cannot be interrupted by camera restore")
+		swarm.show_controller.stop("Test stop.")
+		camera.global_position += Vector3(10, 0, 0)
+		panel._camera_action("pre_show")
+		check(camera.global_transform.is_equal_approx(before_show) and is_equal_approx(camera.fov, 52.0),
+			"the pre-show camera view can be restored")
+		panel._camera_action("restore")
+		check(camera.global_transform.is_equal_approx(manually_saved) and is_equal_approx(camera.fov, original_fov),
+			"the independently saved camera view remains available")
+		var bookmarked: Dictionary = panel.pre_show_camera_view.duplicate()
+		var playlist: Array = swarm.state.show.playlist
+		swarm.state.show.playlist = []
+		error = panel._start_show()
+		check(not error.is_empty() and panel.pre_show_camera_view == bookmarked,
+			"a failed start does not overwrite the pre-show view")
+		swarm.state.show.playlist = playlist
+	panel.record_size.select(0)
+	panel.record_size.item_selected.emit(0)
+	panel.record_toggle.button_pressed = true
+	panel.recording.folder = ProjectSettings.globalize_path("user://")
+	var expected: Vector2i = panel._record_size()
+	error = panel._start_show()
+	check(error.is_empty(), "start a show recording matched to the window: " + error)
+	if error.is_empty():
+		check(panel.recording.movie_size == expected and panel.pre_show_camera_view.transform.is_equal_approx(manually_saved),
+			"recording snapshots both the selected dimensions and pre-show camera")
+		root.size = Vector2i(901, 701)
+		await process_frame
+		check(panel.recording.movie_size == expected, "window resizing does not change an active recording's dimensions")
+		swarm.show_controller.stop("Test stop.")
+		await process_frame
+		check(not panel.recording.busy(), "a stopped test recording ends without rendering")
+		panel.recording.stage = "render"
+		scene.offline_export.active = true
+		camera.global_position += Vector3(7, 0, 0)
+		panel._camera_action("pre_show")
+		check(camera.global_transform.is_equal_approx(manually_saved),
+			"the pre-show view can be restored while its offline render runs")
+		scene.offline_export.active = false
+		panel.recording.stage = ""
+	panel.record_toggle.button_pressed = false
+	swarm.state.show = saved
+	panel._load()
+	camera.global_transform = original
+	camera.fov = original_fov
+	root.size = old_window
+
+
 func _check_camera_tour(scene: Node, swarm: Node, base: Dictionary, prefix: String) -> void:
 	var midi_path := prefix + "-tour.mid"
 	var file := FileAccess.open(midi_path, FileAccess.WRITE)
@@ -105,7 +251,8 @@ func _check_camera_tour(scene: Node, swarm: Node, base: Dictionary, prefix: Stri
 		var status := [""]
 		var changed := func(text: String): status[0] = text
 		exporter.status_changed.connect(changed)
-		error = exporter.start(show_path, movie_path, 320, 180, 1, scene, true, false, true)
+		var output_size := Vector2i(1080, 1920) if "--portrait-export" in OS.get_cmdline_user_args() else Vector2i(320, 180)
+		error = exporter.start(show_path, movie_path, output_size.x, output_size.y, 1, scene, true, false, true)
 		check(error.is_empty(), "start the offline camera-tour render: " + error)
 		var deadline := Time.get_ticks_msec() + 600000
 		while exporter.active and Time.get_ticks_msec() < deadline:
@@ -116,6 +263,17 @@ func _check_camera_tour(scene: Node, swarm: Node, base: Dictionary, prefix: Stri
 				await process_frame
 		check(status[0].begins_with("Saved ") and FileAccess.file_exists(movie_path),
 			"the offline tour saves an MP4: " + status[0])
+		if "--portrait-export" in OS.get_cmdline_user_args() and FileAccess.file_exists(movie_path):
+			var probe := "ffprobe"
+			var probe_args := PackedStringArray(["-v", "error", "-select_streams", "v:0", "-show_entries",
+				"stream=width,height", "-of", "csv=s=x:p=0", movie_path])
+			if OS.has_environment("FLATPAK_ID"):
+				probe = "/usr/bin/flatpak-spawn"
+				probe_args = PackedStringArray(["--host", "ffprobe"]) + probe_args
+			var probe_output := []
+			var probe_code := OS.execute(probe, probe_args, probe_output, true)
+			check(probe_code == 0 and "\n".join(probe_output).strip_edges() == "1080x1920",
+				"the exported MP4 is exactly 1080 × 1920: " + str(probe_output))
 		var log_path: String = exporter.job.get("debug_log", "")
 		var log := FileAccess.open(log_path, FileAccess.READ)
 		var trace := []
@@ -365,8 +523,8 @@ func _check_recording(scene: Node, swarm: Node, folder: String, instruments: Arr
 	scene.ambient_volume_slider.value = 0.0
 	recording.folder = folder
 	check(recording.output_folder() == folder and not panel.record_toggle.button_pressed
-		and panel.record_size.get_item_text(panel.record_size.selected) == "3840 × 2160"
-		and panel.record_rate.get_item_text(panel.record_rate.selected) == "30 fps", "show recording is off and set to 4K 30 fps by default")
+		and panel.record_size.get_item_text(panel.record_size.selected) == "Match window"
+		and panel.record_rate.get_item_text(panel.record_rate.selected) == "30 fps", "show recording is off and matches the window at 30 fps by default")
 	panel.record_toggle.button_pressed = true
 	check(swarm.state.show.record_show, "the recording choice applies without Apply configuration")
 	var movies := []
@@ -831,6 +989,14 @@ func _run() -> void:
 	scene.swarm_controls._load()
 	check(scene.swarm_controls.render_ignore_impacts.button_pressed, "the export option reloads in the UI")
 	scene.swarm_controls.render_ignore_impacts.button_pressed = false
+	if "--render-size-only" in OS.get_cmdline_user_args():
+		await _check_render_configuration(scene, swarm)
+		DirAccess.remove_absolute(midi_path)
+		scene.queue_free()
+		await process_frame
+		print("Swarm render size and camera views: ", "PASS" if failures == 0 else "FAIL")
+		quit(1 if failures else 0)
+		return
 	if "--tour-only" in OS.get_cmdline_user_args():
 		await _check_camera_tour(scene, swarm, config, prefix)
 		DirAccess.remove_absolute(midi_path)

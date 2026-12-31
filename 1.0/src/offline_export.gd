@@ -16,6 +16,20 @@ var watchdog_pid := -1
 var watchdog_error := ""
 
 
+func validate_output(width: int, height: int, fps: int) -> String:
+	if width < 2 or height < 2 or maxi(width, height) > 7680 or mini(width, height) > 4320 \
+			or width % 2 != 0 or height % 2 != 0 or fps < 1 or fps > 120:
+		return "Invalid output dimensions or frame rate (use even dimensions up to 7680 × 4320 in either orientation)."
+	var device := RenderingServer.get_rendering_device()
+	if device == null:
+		return "Offline export requires a Vulkan rendering device."
+	var max_width := mini(device.limit_get(RenderingDevice.LIMIT_MAX_TEXTURE_SIZE_2D), mini(device.limit_get(RenderingDevice.LIMIT_MAX_FRAMEBUFFER_WIDTH), device.limit_get(RenderingDevice.LIMIT_MAX_VIEWPORT_DIMENSIONS_X)))
+	var max_height := mini(device.limit_get(RenderingDevice.LIMIT_MAX_TEXTURE_SIZE_2D), mini(device.limit_get(RenderingDevice.LIMIT_MAX_FRAMEBUFFER_HEIGHT), device.limit_get(RenderingDevice.LIMIT_MAX_VIEWPORT_DIMENSIONS_Y)))
+	if width > max_width or height > max_height:
+		return "The GPU cannot render %dx%d (maximum %dx%d)." % [width, height, max_width, max_height]
+	return ""
+
+
 # With show_mode, take_path is a recorded swarm show file instead of a take.
 func start(take_path: String, output: String, width: int, height: int, fps: int, scene: Node, debug_enabled: bool = false, score_mode: bool = false, show_mode: bool = false) -> String:
 	if scene.ensemble_preview_active:
@@ -24,15 +38,9 @@ func start(take_path: String, output: String, width: int, height: int, fps: int,
 		return "An offline export is already running."
 	if not output.to_lower().ends_with(".mp4"):
 		return "Choose an output filename ending in .mp4."
-	if width < 2 or height < 2 or width > 7680 or height > 4320 or width % 2 != 0 or height % 2 != 0 or fps < 1 or fps > 120:
-		return "Invalid output dimensions or frame rate."
-	var device := RenderingServer.get_rendering_device()
-	if device == null:
-		return "Offline export requires a Vulkan rendering device."
-	var max_width := mini(device.limit_get(RenderingDevice.LIMIT_MAX_TEXTURE_SIZE_2D), mini(device.limit_get(RenderingDevice.LIMIT_MAX_FRAMEBUFFER_WIDTH), device.limit_get(RenderingDevice.LIMIT_MAX_VIEWPORT_DIMENSIONS_X)))
-	var max_height := mini(device.limit_get(RenderingDevice.LIMIT_MAX_TEXTURE_SIZE_2D), mini(device.limit_get(RenderingDevice.LIMIT_MAX_FRAMEBUFFER_HEIGHT), device.limit_get(RenderingDevice.LIMIT_MAX_VIEWPORT_DIMENSIONS_Y)))
-	if width > max_width or height > max_height:
-		return "The GPU cannot render %dx%d (maximum %dx%d)." % [width, height, max_width, max_height]
+	var size_error := validate_output(width, height, fps)
+	if not size_error.is_empty():
+		return size_error
 	var take := TakeFile.new()
 	var error := "" if show_mode else take.load_take(take_path, scene, not score_mode)
 	if not error.is_empty():

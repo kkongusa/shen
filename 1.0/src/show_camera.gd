@@ -13,6 +13,12 @@ var applied: Array = []
 var blend := 1.0
 
 
+static func copy_view(source: Camera3D, target: Camera3D) -> void:
+	target.global_transform = source.global_transform
+	for property in ["projection", "fov", "size", "frustum_offset", "near", "far", "keep_aspect", "h_offset", "v_offset", "attributes", "environment", "cull_mask"]:
+		target.set(property, source.get(property))
+
+
 static func key(show: Node) -> String:
 	if not show.active:
 		return "tail"

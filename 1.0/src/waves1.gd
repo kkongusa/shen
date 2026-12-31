@@ -246,6 +246,9 @@ func _input(event: InputEvent) -> void:
 func _set_default_window_size() -> void:
 	if DisplayServer.get_name() == "Wayland" or DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
 		return
+	# Godot hides --resolution from scripts; a non-default size means one was requested.
+	if DisplayServer.window_get_size() != DEFAULT_WINDOW_SIZE:
+		return
 	var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
 	var size := Vector2i(mini(DEFAULT_WINDOW_SIZE.x, usable.size.x), mini(DEFAULT_WINDOW_SIZE.y, usable.size.y))
 	DisplayServer.window_set_size(size)

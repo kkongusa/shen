@@ -3,6 +3,7 @@ extends Button
 const Swarm = preload("res://swarm.gd")
 const MenuWindow = preload("res://menu_window.gd")
 const Stage = preload("res://ensemble_stage.gd")
+const ShowCamera = preload("res://show_camera.gd")
 const LABELS := {
 	"count": "Members", "size": "Member scale", "brightness": "Glow brightness",
 	"blink_rate": "Firefly flash rate (/s; 0 = steady)",
@@ -59,7 +60,20 @@ var hold_title_toggle: CheckBox
 var recording: Node
 var record_toggle: CheckBox
 var record_size: OptionButton
+var record_width: SpinBox
+var record_height: SpinBox
+var record_dimensions: Label
 var record_rate: OptionButton
+var render_preview: CheckBox
+var preview_layer: CanvasLayer
+var preview_viewport: SubViewport
+var preview_camera: Camera3D
+var preview_texture: TextureRect
+var preview_frame: PanelContainer
+var preview_label: Label
+var manual_camera_view := {}
+var pre_show_camera_view := {}
+var camera_buttons := {}
 var render_ignore_impacts: CheckBox
 var record_message: Label
 var tour_toggle: CheckBox
@@ -110,6 +124,14 @@ func _ready() -> void:
 		row.add_child(button)
 		actions[pair[0]] = button
 		button.pressed.connect(func(): _action(pair[0]))
+	var camera_row := HFlowContainer.new()
+	layout.add_child(camera_row)
+	for pair in [["save", "Save camera view"], ["restore", "Restore saved view"], ["pre_show", "Restore pre-show view"]]:
+		var button := Button.new()
+		button.text = pair[1]
+		camera_row.add_child(button)
+		camera_buttons[pair[0]] = button
+		button.pressed.connect(func(): _camera_action(pair[0]))
 	_build_recording(layout)
 	activity = Label.new()
 	layout.add_child(activity)
@@ -226,9 +248,13 @@ func _build_recording(layout: VBoxContainer) -> void:
 	record_toggle.tooltip_text = "Start plays the show with manual camera steering or the optional instrument tour, then renders an MP4 in %s.\nKeep the app open until rendering finishes." % recording.output_folder()
 	row.add_child(record_toggle)
 	record_size = OptionButton.new()
-	for height in Swarm.Show.RECORD_HEIGHTS:
-		var size: Vector2i = app.EXPORT_SIZES.filter(func(item): return item.y == height)[0]
+	record_size.add_item("Match window")
+	record_size.set_item_metadata(0, "window")
+	record_size.add_item("Custom")
+	record_size.set_item_metadata(1, "custom")
+	for size in [Vector2i(1080, 1920), Vector2i(1080, 1350), Vector2i(1080, 1080)] + app.EXPORT_SIZES:
 		record_size.add_item("%d × %d" % [size.x, size.y])
+		record_size.set_item_metadata(record_size.item_count - 1, "%dx%d" % [size.x, size.y])
 	row.add_child(record_size)
 	record_rate = OptionButton.new()
 	for fps in Swarm.Show.RECORD_RATES:
@@ -236,8 +262,29 @@ func _build_recording(layout: VBoxContainer) -> void:
 	row.add_child(record_rate)
 	_row(layout, "Record and render on Start").add_child(row)
 	record_toggle.toggled.connect(func(value): _save_recording("record_show", value))
-	record_size.item_selected.connect(func(index): _save_recording("record_height", float(Swarm.Show.RECORD_HEIGHTS[index])))
+	record_size.item_selected.connect(func(index): _select_record_size(index))
 	record_rate.item_selected.connect(func(index): _save_recording("record_fps", float(Swarm.Show.RECORD_RATES[index])))
+	var dimensions_row := _row(layout, "Custom render width / height (px)")
+	for axis in 2:
+		var number := SpinBox.new()
+		number.min_value = 2
+		number.max_value = 7680
+		number.step = 2
+		number.custom_minimum_size.x = 120
+		dimensions_row.add_child(number)
+		if axis == 0:
+			record_width = number
+		else:
+			record_height = number
+		number.value_changed.connect(func(_value): _change_record_dimensions())
+	record_dimensions = Label.new()
+	record_dimensions.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	layout.add_child(record_dimensions)
+	render_preview = CheckBox.new()
+	render_preview.text = "Show render framing preview"
+	render_preview.tooltip_text = "Show a live, independent view using the selected output aspect ratio. This preview is not included in the video."
+	layout.add_child(render_preview)
+	render_preview.toggled.connect(_toggle_render_preview)
 	render_ignore_impacts = CheckBox.new()
 	render_ignore_impacts.text = "Continue offline rendering despite missed / incorrect notes"
 	render_ignore_impacts.tooltip_text = "Keep rendering when notes expire or hit the wrong instrument. Errors remain in the final warnings. Does not affect live shows or bypass file, encoder, or other fatal failures. Applies immediately to the next export, without Apply."
@@ -275,12 +322,151 @@ func _save_recording(key: String, value: Variant) -> void:
 	_refresh()
 
 
+func _select_record_size(index: int) -> void:
+	var selection: String = record_size.get_item_metadata(index)
+	if selection not in ["window", "custom"]:
+		var dimensions := selection.split("x")
+		record_width.set_value_no_signal(int(dimensions[0]))
+		record_height.set_value_no_signal(int(dimensions[1]))
+	var show: Dictionary = swarm.state.show.duplicate(true)
+	show.record_size_mode = "window" if selection == "window" else "custom"
+	show.record_width = record_width.value
+	show.record_output_height = record_height.value
+	swarm.state.show = show
+	_refresh()
+
+
+func _change_record_dimensions() -> void:
+	if refreshing:
+		return
+	record_size.select(1)
+	_select_record_size(1)
+
+
+func _record_size() -> Vector2i:
+	if record_size.get_selected_metadata() == "window":
+		var size: Vector2i = app.ocean.get_node("Camera").get_viewport().size
+		return Vector2i(size.x - size.x % 2, size.y - size.y % 2)
+	return Vector2i(int(record_width.value), int(record_height.value))
+
+
+func _toggle_render_preview(enabled: bool) -> void:
+	if enabled and preview_layer == null:
+		var source: Camera3D = app.ocean.get_node("Camera")
+		preview_viewport = SubViewport.new()
+		preview_viewport.world_3d = source.get_viewport().world_3d
+		preview_viewport.audio_listener_enable_3d = false
+		preview_viewport.msaa_3d = get_tree().root.msaa_3d
+		preview_viewport.screen_space_aa = get_tree().root.screen_space_aa
+		preview_viewport.use_taa = get_tree().root.use_taa
+		preview_viewport.use_debanding = get_tree().root.use_debanding
+		add_child(preview_viewport)
+		preview_camera = Camera3D.new()
+		preview_viewport.add_child(preview_camera)
+		preview_camera.current = true
+		preview_layer = CanvasLayer.new()
+		preview_layer.layer = 15
+		add_child(preview_layer)
+		preview_frame = PanelContainer.new()
+		preview_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		preview_layer.add_child(preview_frame)
+		var contents := VBoxContainer.new()
+		contents.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		preview_frame.add_child(contents)
+		preview_label = Label.new()
+		preview_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		contents.add_child(preview_label)
+		preview_texture = TextureRect.new()
+		preview_texture.texture = preview_viewport.get_texture()
+		preview_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		preview_texture.stretch_mode = TextureRect.STRETCH_SCALE
+		preview_texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		contents.add_child(preview_texture)
+	if preview_layer != null:
+		preview_layer.visible = enabled
+		preview_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
+	if enabled:
+		_update_render_preview()
+
+
+func _update_render_preview() -> void:
+	var output: Vector2i = recording.movie_size if recording.busy() else _record_size()
+	if output.x < 2 or output.y < 2:
+		_preview_error("Preview unavailable: window too small")
+		return
+	var scale := minf(280.0 / output.x, 340.0 / output.y)
+	var preview_size := Vector2i(roundi(output.x * scale), roundi(output.y * scale))
+	if preview_size.x < 2 or preview_size.y < 2:
+		_preview_error("Preview unavailable for this aspect ratio")
+		return
+	preview_layer.show()
+	preview_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	preview_texture.show()
+	if preview_viewport.size != preview_size:
+		preview_viewport.size = preview_size
+		preview_texture.custom_minimum_size = Vector2(preview_size)
+		preview_frame.size = Vector2.ZERO
+	preview_label.text = "Render preview"
+	preview_frame.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	preview_frame.offset_left = -float(preview_size.x) - 24.0
+	preview_frame.offset_right = -12.0
+	preview_frame.offset_top = 12.0
+	preview_frame.offset_bottom = float(preview_size.y) + 52.0
+	ShowCamera.copy_view(app.ocean.get_node("Camera"), preview_camera)
+
+
+func _preview_error(text: String) -> void:
+	preview_layer.show()
+	preview_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	preview_texture.hide()
+	preview_label.text = text
+	preview_frame.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	preview_frame.offset_left = -300.0
+	preview_frame.offset_right = -12.0
+	preview_frame.offset_top = 12.0
+	preview_frame.offset_bottom = 48.0
+
+
 func _start_show() -> String:
+	record_width.apply()
+	record_height.apply()
+	var camera: Camera3D = app.ocean.get_node("Camera")
+	var before := {"transform": camera.global_transform, "fov": camera.fov}
+	var error: String
 	if not record_toggle.button_pressed:
-		return swarm.show_controller.start()
-	var height: int = Swarm.Show.RECORD_HEIGHTS[record_size.selected]
-	var size: Vector2i = app.EXPORT_SIZES.filter(func(item): return item.y == height)[0]
-	return recording.start(size, Swarm.Show.RECORD_RATES[record_rate.selected])
+		error = swarm.show_controller.start()
+	else:
+		error = recording.start(_record_size(), Swarm.Show.RECORD_RATES[record_rate.selected])
+	if error.is_empty():
+		pre_show_camera_view = before
+	return error
+
+
+func _camera_action(action: String) -> void:
+	if _camera_view_locked():
+		_report("Stop the show, live recording and automatic flight before saving or restoring the camera.")
+		return
+	var camera: Camera3D = app.ocean.get_node("Camera")
+	if action == "save":
+		manual_camera_view = {"transform": camera.global_transform, "fov": camera.fov}
+		_report("")
+		message.text = "Camera view saved."
+		return
+	var view: Dictionary = manual_camera_view if action == "restore" else pre_show_camera_view
+	if view.is_empty():
+		_report("No camera view has been saved yet.")
+		return
+	camera.global_transform = view.transform
+	camera.fov = view.fov
+	_report("")
+	message.text = "Camera view restored."
+
+
+func _camera_view_locked() -> bool:
+	return app.preview_paused or swarm.replaying or app.ensemble_preview_active \
+		or (app.offline_export.active and recording.stage != "render") \
+		or swarm.show_controller.active or recording.stage in ["show", "tail"] \
+		or app.auto_flight.active or app.take_capture.active or app.recorder.state != app.recorder.State.IDLE
 
 
 func _conductor() -> Node:
@@ -1074,7 +1260,21 @@ func _load() -> void:
 	hold_title_toggle.set_pressed_no_signal(swarm.state.show.get("hold_title", Swarm.Show.DEFAULTS.hold_title))
 	debounce_toggle.set_pressed_no_signal(swarm.state.show.get("debounce", Swarm.Show.DEFAULTS.debounce))
 	record_toggle.set_pressed_no_signal(swarm.state.show.get("record_show", defaults.record_show))
-	record_size.select(Swarm.Show.RECORD_HEIGHTS.find(int(swarm.state.show.get("record_height", defaults.record_height))))
+	var mode: String = swarm.state.show.get("record_size_mode", "legacy")
+	var output := Vector2i(int(swarm.state.show.get("record_width", defaults.record_width)),
+		int(swarm.state.show.get("record_output_height", defaults.record_output_height)))
+	if mode == "legacy":
+		var height: int = int(swarm.state.show.get("record_height", defaults.record_height))
+		output = app.EXPORT_SIZES.filter(func(item): return item.y == height)[0]
+	record_width.set_value_no_signal(output.x)
+	record_height.set_value_no_signal(output.y)
+	var selected_size := 0 if mode == "window" else 1
+	if mode != "window":
+		for item in range(2, record_size.item_count):
+			if record_size.get_item_metadata(item) == "%dx%d" % [output.x, output.y]:
+				selected_size = item
+				break
+	record_size.select(selected_size)
 	record_rate.select(Swarm.Show.RECORD_RATES.find(int(swarm.state.show.get("record_fps", defaults.record_fps))))
 	render_ignore_impacts.set_pressed_no_signal(swarm.state.show.get("render_ignore_impact_errors", defaults.render_ignore_impact_errors))
 	tour_toggle.set_pressed_no_signal(swarm.state.show.get("tour_enabled", defaults.tour_enabled))
@@ -1107,6 +1307,8 @@ func _load() -> void:
 
 
 func _process(_delta: float) -> void:
+	if render_preview != null and render_preview.button_pressed:
+		_update_render_preview()
 	if dialog.visible:
 		_refresh()
 
@@ -1173,6 +1375,18 @@ func _refresh() -> void:
 		field.editable = not editing_locked and tour_toggle.button_pressed
 	record_size.disabled = record_toggle.disabled or not record_toggle.button_pressed
 	record_rate.disabled = record_size.disabled
+	record_width.editable = not record_size.disabled and record_size.get_selected_metadata() != "window"
+	record_height.editable = record_width.editable
+	var size: Vector2i = recording.movie_size if recording.busy() else _record_size()
+	record_dimensions.text = "Output%s: %d × %d px" % [" (locked)" if recording.busy() else "", size.x, size.y]
+	if not recording.busy() and record_size.get_selected_metadata() == "window":
+		var actual: Vector2i = app.ocean.get_node("Camera").get_viewport().size
+		if actual != size:
+			record_dimensions.text += " (window %d × %d, rounded down to even pixels)" % [actual.x, actual.y]
+	var camera_locked := _camera_view_locked()
+	camera_buttons.save.disabled = camera_locked
+	camera_buttons.restore.disabled = camera_locked or manual_camera_view.is_empty()
+	camera_buttons.pre_show.disabled = camera_locked or pre_show_camera_view.is_empty()
 	profile.disabled = editing_locked
 	start_mode.disabled = editing_locked
 	midi_cloud.disabled = locked

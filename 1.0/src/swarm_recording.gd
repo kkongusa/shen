@@ -53,6 +53,9 @@ func start(size: Vector2i, fps: int) -> String:
 		return "Wait for the current export to finish."
 	if app.take_capture.active or app.recorder.state != app.recorder.State.IDLE:
 		return "Stop the current recording first."
+	var size_error: String = app.offline_export.validate_output(size.x, size.y, fps)
+	if not size_error.is_empty():
+		return size_error
 	var directory := output_folder()
 	var made := DirAccess.make_dir_recursive_absolute(directory)
 	if made != OK:

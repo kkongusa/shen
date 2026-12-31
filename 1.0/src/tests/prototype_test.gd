@@ -112,6 +112,14 @@ func run() -> void:
 	root.push_input(resize_key)
 	await create_timer(0.2).timeout
 	check(is_equal_approx(root.content_scale_factor, 1.0) and DisplayServer.window_get_size() == window_size, "resize shortcut does not interfere with text editing")
+	var launch_size := Vector2i(900, 1000)
+	DisplayServer.window_set_size(launch_size)
+	await create_timer(0.2).timeout
+	scene._set_default_window_size()
+	await create_timer(0.2).timeout
+	check(DisplayServer.get_name() == "Wayland" or DisplayServer.window_get_size() == launch_size, "startup keeps a requested window size")
+	DisplayServer.window_set_size(window_size)
+	await create_timer(0.2).timeout
 	var focused_pause := InputEventKey.new()
 	focused_pause.pressed = true
 	focused_pause.ctrl_pressed = true

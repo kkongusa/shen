@@ -235,9 +235,7 @@ func _start_encoder() -> bool:
 
 
 func _capture(viewport: SubViewport, camera: Camera3D, source: Camera3D) -> void:
-	camera.global_transform = source.global_transform
-	for property in ["projection", "fov", "size", "frustum_offset", "near", "far", "keep_aspect", "h_offset", "v_offset", "attributes", "environment", "cull_mask"]:
-		camera.set(property, source.get(property))
+	ShowCamera.copy_view(source, camera)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	await RenderingServer.frame_post_draw
 	var image := viewport.get_texture().get_image()

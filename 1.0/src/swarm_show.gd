@@ -18,6 +18,7 @@ const DEFAULTS := {
 	"rain_flash": true, "rain_flash_style": "together", "rain_flash_color": [1.0, 1.0, 1.0],
 	"rain_flash_color2": [0.6, 0.2, 1.0], "rain_flash_seconds": 2.5, "finale_flash_seconds": 2.5, "rain_flash_rate": 2.0,
 	"record_show": false, "record_height": 2160.0, "record_fps": 30.0,
+	"record_size_mode": "window", "record_width": 1080.0, "record_output_height": 1920.0,
 	"render_ignore_impact_errors": false,
 	"tour_enabled": false, "tour_speed": 12.0, "tour_standoff": 12.0, "tour_clearance": 3.0,
 	"fireworks": Fireworks.DEFAULTS,
@@ -126,6 +127,19 @@ static func validate(data: Variant) -> String:
 			or not (record_fps is int or record_fps is float) or float(record_fps) != int(record_fps) \
 			or int(record_fps) not in RECORD_RATES:
 		return "Invalid swarm show recording setting."
+	var size_mode: Variant = data.get("record_size_mode", "legacy")
+	if not size_mode is String or size_mode not in ["window", "custom", "legacy"]:
+		return "Invalid swarm show render size mode."
+	for key in ["record_width", "record_output_height"]:
+		var value: Variant = data.get(key, DEFAULTS[key])
+		if not (value is int or value is float) or not is_finite(float(value)) \
+				or float(value) != floorf(float(value)) or value < 2 or value > 7680 or int(value) % 2 != 0:
+			return "Swarm render dimensions must be even numbers from 2 to 7680."
+	if size_mode == "custom":
+		var width := int(data.get("record_width", DEFAULTS.record_width))
+		var height := int(data.get("record_output_height", DEFAULTS.record_output_height))
+		if maxi(width, height) > 7680 or mini(width, height) > 4320:
+			return "Swarm render dimensions cannot exceed 7680 × 4320 in either orientation."
 	if not data.get("hold_title", DEFAULTS.hold_title) is bool:
 		return "Invalid swarm title hold setting."
 	if not data.get("tour_enabled", DEFAULTS.tour_enabled) is bool:

@@ -1974,10 +1974,26 @@ Controls:
   second (0.25-10; more than 3 can trouble light-sensitive viewers). This only
   affects shows with a conductor playlist, and overrides the instrument-visit
   color if the two overlap.
-- **Record and render on Start** (off by default; 3840 × 2160 at 30 fps unless
-  changed): **Start** plays the show while you steer the camera. A few seconds
-  after it completes, the same show is rendered offline, at fixed time steps,
-  with your camera moves, to an MP4 in `1.0/render` named
+- **Save camera view** stores the current position, orientation and field of
+  view; **Restore saved view** recalls it. Each successful **Start** also
+  stores a separate view for **Restore pre-show view**. These views last for
+  the current session and cannot be restored while a show, live recording or
+  automatic flight is active. They can be restored while that show's offline
+  render runs.
+- **Record and render on Start** (off by default; match window at 30 fps):
+  **Start** plays the show while you steer the camera. Choose **Match window**,
+  a landscape/portrait/square preset, or **Custom** width and height. Match
+  window uses the actual scene viewport in pixels when Start is pressed, with
+  odd dimensions rounded down to even numbers; the displayed output size
+  remains fixed for the recording. Existing saved shows without these settings
+  retain their previous landscape resolution. Output dimensions must be even,
+  within 7680 × 4320 in either orientation, and supported by the GPU.
+  **Show render framing preview** displays a separate low-resolution live view
+  with the chosen output aspect ratio, even when the window has a different
+  shape. It stays visible when the Swarm dialog closes and is not included in
+  the video; turn it off to avoid its additional GPU work. A few seconds after
+  the show completes, it is rendered offline, at fixed time steps, with your
+  camera moves, to an MP4 in `1.0/render` named
   `swarm-YYYYMMDD-HHMMSS.mp4` (with `-2`, `-3`... if taken). The `.json` beside
   it holds the starting scene and the camera path. A matching
   `swarm-YYYYMMDD-HHMMSS-chapters.txt` contains timestamps and titles ready to
@@ -2566,7 +2582,9 @@ Shift to speed up, mouse wheel to change speed. **Ctrl+U** hides or shows the
 prototype panel; **Ctrl+H** opens the native **Ocean...** settings dialog.
 **Ctrl+F** toggles fullscreen.
 
-The default window is 1440×900, subject to the available display size.
+The default window is 1440×900, subject to the available display size. A
+different size requested at launch is kept, for example a vertical window with
+`GODOT_DISPLAY_DRIVER=x11 sh build_support/godot.sh --path "$PWD/build/waves1" --resolution 1080x1920`.
 **Ctrl++** (or **Ctrl+=**) enlarges the window and **Ctrl+-** shrinks it in
 steps; the normal window-frame resize controls also work. On X11, leave fullscreen
 or maximized mode before using the shortcuts. Godot 4.3 cannot programmatically
