@@ -2758,6 +2758,8 @@ or 60 fps; the default is 1080p at 60 fps. In take replay, each output frame
 advances the simulation by the selected fixed interval and updates each ocean
 cascade. Score rendering instead simulates at 60 fps and converts to the chosen
 output frame rate. Both run independently of wall-clock rendering speed.
+Swarm show rendering draws each simulation step itself, so minimizing or covering
+its small render window does not skip any of the show.
 FFmpeg encodes H.264/AAC without
 control overlays. Rendering can take much longer than the take and uses substantial
 GPU memory, CPU time and disk space, particularly at 4K or 8K. Supported dimensions

@@ -83,6 +83,9 @@ func _run() -> void:
 		firework_allowance = float(firework_config.delay) + float(firework_config.firing_duration) \
 			+ float(firework_config.flight) + maxf(3.5, float(firework_config.get("explosion_tail", scene.get_node("Fireworks").DEFAULTS.explosion_tail)))
 	var deadline := ceili((estimate * 2.0 + 600.0 + firework_allowance) * FPS)
+	# Godot stops drawing a minimized or hidden window while the show keeps running,
+	# so draw each tick here instead of waiting for the main loop to do it.
+	RenderingServer.render_loop_enabled = false
 	var start_frame := Engine.get_process_frames()
 	var tail := 0
 	var previous := ""
@@ -116,8 +119,7 @@ func _run() -> void:
 			var position := source.global_position
 			var rotation := source.global_basis.get_rotation_quaternion()
 			tour_trace.append([tick, position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w])
-		if tick * int(job.fps) / FPS >= captured:
-			await _capture(viewport, camera, source)
+		_draw_tick(viewport, camera, source)
 		if tick % FPS == 0 and not _write_text(job.progress, "Rendering show: %d s of about %d s" % [tick / FPS, roundi(estimate)]):
 			failure = "Could not update export progress."
 			break
@@ -234,10 +236,18 @@ func _start_encoder() -> bool:
 	return not encoder.is_empty()
 
 
-func _capture(viewport: SubViewport, camera: Camera3D, source: Camera3D) -> void:
-	ShowCamera.copy_view(source, camera)
-	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-	await RenderingServer.frame_post_draw
+func _draw_tick(viewport: SubViewport, camera: Camera3D, source: Camera3D) -> void:
+	var due := tick * int(job.fps) / FPS >= captured
+	if due:
+		ShowCamera.copy_view(source, camera)
+		camera.force_update_transform()
+		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	RenderingServer.force_draw(false, 1.0 / FPS)
+	if due:
+		_capture(viewport)
+
+
+func _capture(viewport: SubViewport) -> void:
 	var image := viewport.get_texture().get_image()
 	if image == null or image.is_empty() or image.get_size() != viewport.size:
 		failure = "Could not render the requested output resolution."

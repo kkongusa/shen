@@ -118,6 +118,9 @@ func parameter_controls(scene: Node) -> void:
 		check(motion.is_active(), "Lower reapplies a changed margin while already submerged")
 		await finish_motion(motion)
 		check(absf(receiver.global_position.y + motion._offset_bounds().end.y + 3.0) < 0.001, "the submerged margin changes the conservative model depth")
+		receiver.global_position.y += 0.33
+		motion.restore_settings(motion.settings_snapshot(), false)
+		check(motion.is_at_submerged_target(), "loading a depth saved for an older, differently sized model re-seats the instrument")
 		motion.duration = 7
 		check(motion.rise(0.2).is_empty(), "start a one-off fast rise")
 		check(motion.duration == 7 and motion.motion_duration == 0.2 and motion.settings_snapshot().duration == 7, "an operation duration override never overwrites the saved default")

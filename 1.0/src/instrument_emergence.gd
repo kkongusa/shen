@@ -410,6 +410,9 @@ func restore_settings(data: Dictionary, replay: bool) -> void:
 		state = "stopped"
 	if state != "unmanaged":
 		_measure()
+	# The saved depth goes stale when an instrument's model changes size.
+	if state == "submerged" and not replay:
+		receiver.global_position.y = _submerged_height()
 	receiver.refresh_hail_collisions()
 	_update_effects()
 
