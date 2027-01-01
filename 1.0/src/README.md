@@ -1674,9 +1674,9 @@ again replaces its earlier sound. A note with no note-off rings out. Mallet bars
 drums and water have no dampers and always ring out, as do hand-dropped hail.
 Turn the option off for the previous full ring-out of every strike.
 
-The MIDI parser currently stores one pedal-adjusted duration per note, not
-separate key-held and pedal-held durations. An instrument that needs the
-independent key-release timing would require additional note data.
+The MIDI parser stores both the key-held duration and the pedal-adjusted
+sounding duration when their release events are present. The piano's dampers
+use the pedal-adjusted duration; its physical key motion is unchanged.
 
 Quiet-tail detection starts only after all this cloud's pending hail has
 collided or expired. It sums conservative peak bounds from the remaining PCM

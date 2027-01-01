@@ -218,6 +218,9 @@ func _run() -> void:
 	DirAccess.remove_absolute(midi_path)
 	check(parsed.size() == 3 and is_equal_approx(parsed[0].get("duration", -1.0), 0.25) and is_equal_approx(parsed[1].get("duration", -1.0), 1.5) and not parsed[2].has("duration"),
 		"note length follows the key release and sustain pedal; an unreleased note has none: " + str(parsed))
+	check(parsed.size() == 3 and is_equal_approx(parsed[0].get("key_duration", -1.0), 0.25)
+		and is_equal_approx(parsed[1].get("key_duration", -1.0), 0.25) and not parsed[2].has("key_duration"),
+		"key duration ends on note-off independently of the sustain pedal: " + str(parsed))
 	var sounding := func(key: int) -> int:
 		return piano.voices.filter(func(voice): return voice.playing and voice.get_meta("key", -1) == key).size()
 	for respect in [true, false]:

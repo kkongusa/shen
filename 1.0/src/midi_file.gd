@@ -115,6 +115,7 @@ func load_file(path: String) -> Dictionary:
 			if down.is_empty():
 				continue
 			var note: Dictionary = down.pop_front()
+			note.key_duration = seconds - note.time
 			if pedals.get(event.channel, false):
 				if not sustained.has(event.channel):
 					sustained[event.channel] = []
