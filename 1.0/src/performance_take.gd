@@ -4,6 +4,7 @@ const Instruments = preload("res://instruments.gd")
 const Hail = preload("res://hail_system.gd")
 const Settings = preload("res://settings_file.gd")
 const Bonfire = preload("res://bonfire.gd")
+const Windmill = preload("res://windmill.gd")
 const Swarm = preload("res://swarm.gd")
 const Torches = preload("res://torches.gd")
 
@@ -30,12 +31,17 @@ var torches_anchor: Array = []
 var torches_time := 0.0
 var replay_rain_clouds: Array = []
 var last_fireworks_running := false
+var last_windmill_enabled := false
 
 
 func capture(time: float, scene: Node) -> void:
 	if not frames.is_empty() and time <= float(frames.back().time):
 		return
 	var frame := {"time": time, "hail": [], "flashes": {}, "pianos": {}}
+	var windmill: Dictionary = scene.windmill.settings_snapshot()
+	if frames.is_empty() or windmill.enabled or last_windmill_enabled:
+		frame.windmill = windmill
+	last_windmill_enabled = windmill.enabled
 	var fire: Dictionary = scene.bonfire.settings_snapshot()
 	var configuration := fire.duplicate(true)
 	configuration.erase("clock")
@@ -121,6 +127,12 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 			if not data[0].has("bonfire"):
 				return "Missing initial bonfire performance state."
 			var error := Bonfire.validate(frame.bonfire)
+			if not error.is_empty():
+				return error
+		if frame.has("windmill"):
+			if not data[0].has("windmill"):
+				return "Missing initial windmill performance state."
+			var error := Windmill.validate(frame.windmill)
 			if not error.is_empty():
 				return error
 		if frame.has("swarm"):
@@ -283,6 +295,10 @@ func apply_at(time: float, scene: Node) -> String:
 				return error
 			bonfire_anchor = frame.bonfire
 			bonfire_time = frame.time
+		if frame.has("windmill"):
+			var error: String = scene.windmill.apply_settings(frame.windmill, true)
+			if not error.is_empty():
+				return error
 		if frame.has("swarm"):
 			var error: String = scene.swarm.apply_settings(frame.swarm, true)
 			if not error.is_empty():
@@ -319,6 +335,10 @@ func apply_at(time: float, scene: Node) -> String:
 	var a: Dictionary = frames[target]
 	var b: Dictionary = frames[mini(target + 1, frames.size() - 1)]
 	var weight := 0.0 if a == b else clampf((time - float(a.time)) / (float(b.time) - float(a.time)), 0.0, 1.0)
+	if a.has("windmill") and b.has("windmill") and a.windmill.enabled and b.windmill.enabled:
+		scene.windmill.state.pressure = lerpf(float(a.windmill.pressure), float(b.windmill.pressure), weight)
+		scene.windmill.state.angle = fposmod(lerp_angle(float(a.windmill.angle), float(b.windmill.angle), weight), TAU)
+		scene.windmill.render_frame()
 	var firework_state: Dictionary = a.get("fireworks", {"running": false})
 	if firework_state.running and b.has("fireworks") and b.fireworks.running:
 		firework_state = firework_state.duplicate()

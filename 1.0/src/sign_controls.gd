@@ -197,6 +197,7 @@ func _place(style: String) -> void:
 	app.island_object_controls.placing = false
 	app.bonfire_controls.placing = false
 	app.torch_controls.placing = false
+	app.windmill_controls.placing = false
 	app.cloud_controls._stop_moving()
 	text_field.release_focus()
 	dialog.hide()

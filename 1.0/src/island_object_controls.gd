@@ -211,6 +211,7 @@ func _start(create: bool, mode: String, duplicate: bool = false) -> void:
 	app.torch_controls.placing = false
 	app.bonfire_controls.placing = false
 	app.sign_controls.placing = false
+	app.windmill_controls.placing = false
 	app.cloud_controls._stop_moving()
 	creating = create
 	placement_mode = mode

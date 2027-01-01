@@ -1,4 +1,4 @@
-[gd_scene load_steps=39 format=3]
+[gd_scene load_steps=41 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -38,6 +38,8 @@
 [ext_resource type="Script" path="res://fireworks.gd" id="36"]
 [ext_resource type="Script" path="res://signs.gd" id="37"]
 [ext_resource type="Script" path="res://sign_controls.gd" id="38"]
+[ext_resource type="Script" path="res://windmill.gd" id="39"]
+[ext_resource type="Script" path="res://windmill_controls.gd" id="40"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -86,6 +88,10 @@ script = ExtResource("27")
 [node name="Bonfire" type="Node3D" parent="."]
 visible = false
 script = ExtResource("28")
+
+[node name="Windmill" type="Node3D" parent="."]
+visible = false
+script = ExtResource("39")
 
 [node name="Torches" type="Node3D" parent="."]
 script = ExtResource("32")
@@ -202,6 +208,11 @@ script = ExtResource("26")
 layout_mode = 2
 text = "Bonfire..."
 script = ExtResource("29")
+
+[node name="Windmill" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
+layout_mode = 2
+text = "Windmill..."
+script = ExtResource("40")
 
 [node name="Swarm" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
 layout_mode = 2

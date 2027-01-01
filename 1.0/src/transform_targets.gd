@@ -23,6 +23,8 @@ func objects() -> Array:
 			result.append({"kind": "torch", "id": torch.state.id, "node": torch, "label": torch.state.label})
 	if app.get_node("Bonfire").state.enabled:
 		result.append({"kind": "bonfire", "id": "bonfire", "node": app.get_node("Bonfire"), "label": "Bonfire"})
+	if app.get_node("Windmill").state.enabled:
+		result.append({"kind": "windmill", "id": "windmill", "node": app.get_node("Windmill"), "label": "Windmill"})
 	var signs = app.get_node("Signs")
 	for item in signs.records:
 		result.append({"kind": "sign", "id": item.id, "node": signs.nodes[item.id],
@@ -67,6 +69,8 @@ func error(target: Dictionary) -> String:
 		return message
 	if not valid(target):
 		return "The selected object was removed, replaced, hidden or disabled."
+	if target.kind == "windmill" and target.node.replaying:
+		return "Finish windmill replay before transforming it."
 	if target.kind in ["fireworks_raft", "fireworks_cannon"] and app.get_node("Swarm").show_controller.active:
 		return "Stop the swarm show before moving the raft or cannon."
 	if target.kind == "instrument" and target.node.emergence.is_active():
@@ -92,6 +96,10 @@ func anchored(target: Dictionary) -> bool:
 	return target.get("kind") in ["torch", "bonfire", "sign", "island_object", "fireworks_raft", "fireworks_cannon"]
 
 
+func heading_only(target: Dictionary) -> bool:
+	return anchored(target) or target.get("kind") == "windmill"
+
+
 func bounds(target: Dictionary) -> AABB:
 	var node: Node3D = target.node
 	if target.kind == "word_box":
@@ -108,7 +116,7 @@ func bounds(target: Dictionary) -> AABB:
 
 
 func pivot(target: Dictionary) -> Vector3:
-	return target.node.global_position if anchored(target) else target.node.to_global(bounds(target).get_center())
+	return target.node.global_position if anchored(target) or target.kind == "windmill" else target.node.to_global(bounds(target).get_center())
 
 
 func snapshot(target: Dictionary) -> Dictionary:
@@ -173,6 +181,16 @@ func apply(target: Dictionary, pose: Transform3D, restored: Dictionary = {}) -> 
 			return message
 		"island_object":
 			return app.get_node("IslandObjects").apply_pose(target.id, pose, restored.get("scenery", {}))
+		"windmill":
+			if not pose.basis.orthonormalized().y.is_equal_approx(Vector3.UP):
+				return "The windmill stays upright; only heading rotation is supported."
+			var data: Dictionary = node.settings_snapshot()
+			var parent := node.get_parent()
+			var local: Vector3 = parent.to_local(pose.origin) if parent is Node3D else pose.origin
+			data.position = [local.x, local.y, local.z]
+			var orientation: Basis = parent.global_basis.inverse() * pose.basis if parent is Node3D else pose.basis
+			data.heading = fposmod(rad_to_deg(orientation.get_euler().y), 360.0)
+			return node.apply_settings(data)
 		"cloud":
 			var clouds = app.get_node("Clouds")
 			var index: int = clouds.find_cloud_index(target.id)

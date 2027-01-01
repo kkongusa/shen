@@ -47,6 +47,8 @@ enum Mode { MIDI, AUDIO }
 @onready var weather = $Weather
 @onready var bonfire = $Bonfire
 @onready var bonfire_controls = $Controls/Panel/Layout/SettingsButtons/Bonfire
+@onready var windmill = $Windmill
+@onready var windmill_controls = $Controls/Panel/Layout/SettingsButtons/Windmill
 @onready var torches = $Torches
 @onready var torch_controls = $Controls/Panel/Layout/SettingsButtons/Torches
 @onready var signs = $Signs
@@ -399,6 +401,7 @@ func _toggle_preview_pause() -> void:
 	$Hail.set_paused(preview_paused)
 	weather.set_paused(preview_paused)
 	bonfire.set_paused(preview_paused)
+	windmill.set_paused(preview_paused)
 	torches.set_paused(preview_paused)
 	swarm.set_paused(preview_paused)
 	play_button.disabled = preview_paused

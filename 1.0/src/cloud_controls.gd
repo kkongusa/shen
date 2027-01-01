@@ -1666,6 +1666,7 @@ func _start_moving() -> void:
 	if app.transform_tool != null:
 		app.transform_tool.close_tool()
 	app.island_object_controls.placing = false
+	app.windmill_controls.placing = false
 	app.auto_flight.stop("Flight stopped: moving clouds.")
 	dialog.hide()
 	moving = true

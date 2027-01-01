@@ -67,6 +67,7 @@ func _ready() -> void:
 	_button(app.torch_controls.surface.get_parent().get_parent(), "Move / rotate...", func():
 		open_object("torch", app.torch_controls.selected))
 	_button(app.bonfire_controls.place_button.get_parent(), "Move / rotate...", func(): open_object("bonfire", "bonfire"))
+	_button(app.windmill_controls.place_button.get_parent(), "Move / rotate...", func(): open_object("windmill", "windmill"))
 	_button(app.sign_controls.place_button.get_parent(), "Move / rotate...", func(): open_object("sign", app.sign_controls.selected))
 
 
@@ -213,9 +214,10 @@ func open_tool(target: Dictionary = {}) -> void:
 	app.cloud_controls._stop_moving()
 	app.torch_controls.placing = false
 	app.bonfire_controls.placing = false
+	app.windmill_controls.placing = false
 	app.island_object_controls.placing = false
 	app.sign_controls.placing = false
-	for editor in [app.cloud_controls, app.xylophone_controls, app.torch_controls, app.bonfire_controls, app.island_object_controls, app.swarm_controls, app.sign_controls]:
+	for editor in [app.cloud_controls, app.xylophone_controls, app.torch_controls, app.bonfire_controls, app.windmill_controls, app.island_object_controls, app.swarm_controls, app.sign_controls]:
 		var focus: Control = editor.dialog.gui_get_focus_owner()
 		if focus != null:
 			focus.release_focus()
@@ -278,13 +280,14 @@ func _refresh_fields() -> void:
 	var exists: bool = targets.valid(selected)
 	var editable: bool = exists and targets.error(selected).is_empty()
 	var grounded: bool = exists and targets.anchored(selected)
+	var heading_only: bool = exists and targets.heading_only(selected)
 	heading.editable = frame.selected == 3
 	plane.disabled = grounded or mode.selected == 1
 	if grounded:
 		plane.select(0)
 	for axis in 3:
 		positions[axis].editable = editable and not (grounded and axis == 1)
-		rotations[axis].editable = editable and not (grounded and axis != 1)
+		rotations[axis].editable = editable and not (heading_only and axis != 1)
 		if exists:
 			if not positions[axis].get_line_edit().has_focus():
 				positions[axis].set_value_no_signal(selected.node.global_position[axis])
@@ -477,7 +480,7 @@ func rotate_by(axis: Vector3, radians: float, snapping: bool = false) -> bool:
 		return false
 	gesture.angle = angle
 	gesture.expected = targets.snapshot(gesture.target)
-	_report("Rotated %+.3f degrees about object %s." % [rad_to_deg(applied), "base" if targets.anchored(selected) else "center"])
+	_report("Rotated %+.3f degrees about object %s." % [rad_to_deg(applied), "base" if targets.anchored(selected) or selected.kind == "windmill" else "center"])
 	_refresh_fields()
 	return true
 
@@ -581,8 +584,8 @@ func _key_step(key: int, distance: float, degrees: float) -> void:
 		translate_by(gesture.basis * direction * distance)
 	else:
 		var axis := 1 if key in [KEY_LEFT, KEY_RIGHT] else (0 if key in [KEY_UP, KEY_DOWN] else 2)
-		if targets.anchored(selected) and axis != 1:
-			_report("Surface-mounted objects support heading rotation only.")
+		if targets.heading_only(selected) and axis != 1:
+			_report("This object supports heading rotation only.")
 			return
 		var sign := 1.0 if key in [KEY_LEFT, KEY_UP, KEY_PAGEUP] else -1.0
 		if gesture.has("rotation_axis") and gesture.rotation_axis != axis:
@@ -733,7 +736,7 @@ func _process(delta: float) -> void:
 	if not active:
 		return
 	var error: String = targets.global_error()
-	if not error.is_empty() or app.auto_flight.active or app.cloud_controls.moving or app.torch_controls.placing or app.bonfire_controls.placing or app.sign_controls.placing:
+	if not error.is_empty() or app.auto_flight.active or app.cloud_controls.moving or app.torch_controls.placing or app.bonfire_controls.placing or app.windmill_controls.placing or app.sign_controls.placing:
 		close_tool()
 		if not error.is_empty():
 			_report(error)
@@ -809,7 +812,8 @@ func _draw_overlay() -> void:
 	var scale := _handle_scale()
 	var axes := movement_basis()
 	for index in 3:
-		if targets.anchored(selected) and ((mode.selected == 0 and index == 1) or (mode.selected == 1 and index != 1)):
+		if (mode.selected == 0 and targets.anchored(selected) and index == 1) \
+				or (mode.selected == 1 and targets.heading_only(selected) and index != 1):
 			continue
 		var axis: Vector3 = axes[index]
 		if mode.selected == 0:

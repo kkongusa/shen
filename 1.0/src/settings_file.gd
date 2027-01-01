@@ -9,6 +9,7 @@ const Clouds = preload("res://clouds.gd")
 const Instruments = preload("res://instruments.gd")
 const Weather = preload("res://weather.gd")
 const Bonfire = preload("res://bonfire.gd")
+const Windmill = preload("res://windmill.gd")
 const Torches = preload("res://torches.gd")
 const Signs = preload("res://signs.gd")
 const Swarm = preload("res://swarm.gd")
@@ -93,6 +94,7 @@ func _snapshot(app: Node) -> Dictionary:
 		"mood": app.weather.base_mood.duplicate(true) if app.weather.enabled else app.mood.settings_snapshot(),
 		"weather": app.weather.settings_snapshot(),
 		"bonfire": app.bonfire.settings_snapshot(),
+		"windmill": app.windmill.settings_snapshot(),
 		"torches": app.torches.settings_snapshot(),
 		"signs": app.signs.settings_snapshot(),
 		"swarm": app.swarm.settings_snapshot(),
@@ -155,6 +157,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 		var bonfire_error := Bonfire.validate(data.bonfire)
 		if not bonfire_error.is_empty():
 			return bonfire_error
+	if data.has("windmill"):
+		var windmill_error := Windmill.validate(data.windmill)
+		if not windmill_error.is_empty():
+			return windmill_error
 	if data.has("swarm"):
 		var swarm_error := Swarm.validate(data.swarm)
 		if not swarm_error.is_empty():
@@ -537,6 +543,9 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	var bonfire_error: String = app.bonfire.apply_settings(data.get("bonfire", Bonfire.DEFAULTS))
 	if not bonfire_error.is_empty():
 		return bonfire_error
+	var windmill_error: String = app.windmill.apply_settings(data.get("windmill", Windmill.DEFAULTS))
+	if not windmill_error.is_empty():
+		return windmill_error
 	var swarm_error: String = app.swarm.apply_settings(data.get("swarm", Swarm.DEFAULTS))
 	if not swarm_error.is_empty():
 		return swarm_error

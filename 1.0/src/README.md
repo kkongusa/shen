@@ -488,7 +488,7 @@ Both offline takes and real-time recordings include live cloud edits.
 ### Moving and rotating scene objects
 
 Open **Move / rotate...** from the main controls, or beside the placement controls
-in **Clouds**, **Instruments**, **Torches**, **Bonfire** or **Scenery**. Select an enabled,
+in **Clouds**, **Instruments**, **Torches**, **Bonfire**, **Windmill** or **Scenery**. Select an enabled,
 visible object in the dropdown or by clicking its geometry. A gold bounding
 outline and colored handles identify the selected object. Opening the tool stops
 automatic flight and exits the older click-placement modes.
@@ -506,6 +506,8 @@ automatic flight and exits the older click-placement modes.
   Left/right arrow keys adjust heading, up/down adjust pitch, and Page Up/Down
   adjust roll. Instruments and clouds rotate around their geometry center.
   Surface-mounted fires rotate around their anchored base and support heading only.
+  The windmill also rotates around its base and supports heading only, but can
+  be moved vertically as well as horizontally.
   Scenery also turns around its base, preserving its original model tilt and scale.
 - **Tap an arrow** for one **Nudge m** or **Nudge degrees** increment (defaults
   0.1 m and 1 degree). In Move mode, Page Up/Down adjusts height. Holding a key
@@ -2166,6 +2168,23 @@ profile module; choreography does not need replacing. Animated birds/bats and
 arbitrary imported skeletal models need an additional animation adapter and are
 not included yet. All current geometry, lettering and glow effects are generated
 in source; there are no new downloaded assets or asset-license dependencies.
+
+### Windmill and bellows prototype
+
+The windmill is initially off. Show the island, open **Windmill...**, choose
+**Place / move on beach...**, and left-click dry, fairly level ground. Esc
+cancels. Use the panel to adjust position and heading, or remove the prototype.
+The main **Save as default** and scene JSON retain its state.
+
+The existing weather wind turns the sails and drives a crank and bellows.
+Reservoir pressure rises while the pump supplies air, and falls through a small
+leak. For a simple test, let pressure build, set **Weather wind multiplier** to
+zero, then open the **Test air valve** and watch the pressure gauge drain.
+The multiplier represents local wind exposure; it does not change the weather
+itself. Pressure and motion pause with the preview and are captured in
+performance takes. This is a simplified visual and airflow model: the test
+valve is not yet connected to an instrument and produces no sound. Wind
+direction does not yet affect the sails.
 
 ### Beach bonfire
 
