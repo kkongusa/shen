@@ -1,4 +1,4 @@
-[gd_scene load_steps=37 format=3]
+[gd_scene load_steps=39 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -36,6 +36,8 @@
 [ext_resource type="Script" path="res://island_objects.gd" id="34"]
 [ext_resource type="Script" path="res://island_object_controls.gd" id="35"]
 [ext_resource type="Script" path="res://fireworks.gd" id="36"]
+[ext_resource type="Script" path="res://signs.gd" id="37"]
+[ext_resource type="Script" path="res://sign_controls.gd" id="38"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -87,6 +89,9 @@ script = ExtResource("28")
 
 [node name="Torches" type="Node3D" parent="."]
 script = ExtResource("32")
+
+[node name="Signs" type="Node3D" parent="."]
+script = ExtResource("37")
 
 [node name="AutoFlight" type="Node" parent="."]
 script = ExtResource("10")
@@ -207,6 +212,11 @@ script = ExtResource("31")
 layout_mode = 2
 text = "Torches..."
 script = ExtResource("33")
+
+[node name="Signs" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
+layout_mode = 2
+text = "Signs..."
+script = ExtResource("38")
 
 [node name="Scenery" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
 layout_mode = 2

@@ -165,6 +165,7 @@ func _place() -> void:
 	if app.transform_tool != null:
 		app.transform_tool.close_tool()
 	app.island_object_controls.placing = false
+	app.sign_controls.placing = false
 	dialog.hide()
 	placing = true
 	app.status.text = "Bonfire: left-click dry beach ground to place or move. Esc cancels; right mouse still flies."

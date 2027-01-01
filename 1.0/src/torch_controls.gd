@@ -244,6 +244,7 @@ func _start(create: bool, mode: String, duplicate: bool = false) -> void:
 	if app.transform_tool != null:
 		app.transform_tool.close_tool()
 	app.island_object_controls.placing = false
+	app.sign_controls.placing = false
 	creating = create
 	placement_mode = mode
 	placing = true

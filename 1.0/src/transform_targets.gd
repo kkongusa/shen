@@ -23,6 +23,10 @@ func objects() -> Array:
 			result.append({"kind": "torch", "id": torch.state.id, "node": torch, "label": torch.state.label})
 	if app.get_node("Bonfire").state.enabled:
 		result.append({"kind": "bonfire", "id": "bonfire", "node": app.get_node("Bonfire"), "label": "Bonfire"})
+	var signs = app.get_node("Signs")
+	for item in signs.records:
+		result.append({"kind": "sign", "id": item.id, "node": signs.nodes[item.id],
+			"label": "%s (%s)" % [signs.STYLES[item.style], item.id]})
 	var scenery = app.get_node("IslandObjects")
 	for object in scenery.objects:
 		if object.is_visible_in_tree():
@@ -85,7 +89,7 @@ func error(target: Dictionary) -> String:
 
 
 func anchored(target: Dictionary) -> bool:
-	return target.get("kind") in ["torch", "bonfire", "island_object", "fireworks_raft", "fireworks_cannon"]
+	return target.get("kind") in ["torch", "bonfire", "sign", "island_object", "fireworks_raft", "fireworks_cannon"]
 
 
 func bounds(target: Dictionary) -> AABB:
@@ -159,6 +163,8 @@ func apply(target: Dictionary, pose: Transform3D, restored: Dictionary = {}) -> 
 	match target.kind:
 		"fireworks_raft", "fireworks_cannon":
 			return app.get_node("Fireworks").apply_pose(target.kind.trim_prefix("fireworks_"), target.id, pose)
+		"sign":
+			return app.get_node("Signs").apply_pose(target.id, pose, not restored.is_empty())
 		"word_box":
 			var size: Vector2 = restored.get("box", node.box_size())
 			var angles := pose.basis.orthonormalized().get_euler() * 180.0 / PI

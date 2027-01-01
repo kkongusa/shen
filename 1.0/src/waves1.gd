@@ -49,6 +49,8 @@ enum Mode { MIDI, AUDIO }
 @onready var bonfire_controls = $Controls/Panel/Layout/SettingsButtons/Bonfire
 @onready var torches = $Torches
 @onready var torch_controls = $Controls/Panel/Layout/SettingsButtons/Torches
+@onready var signs = $Signs
+@onready var sign_controls = $Controls/Panel/Layout/SettingsButtons/Signs
 @onready var island_objects = $IslandObjects
 @onready var island_object_controls = $Controls/Panel/Layout/SettingsButtons/Scenery
 @onready var swarm = $Swarm

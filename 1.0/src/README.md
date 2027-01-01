@@ -2263,6 +2263,26 @@ pause or offline replay/rendering. Optional crackle follows the bonfire's audio
 pause and recording behavior. The bamboo appearance reuses the bonfire's **ambientCG
 Wood066 (CC0)** texture; basket geometry and bamboo joints are procedural.
 
+### Beach signs
+
+**Signs...** adds up to eight customer signs, for example for a birthday video:
+
+- **Framed board**: a gold-trimmed board showing a photo, with an optional caption.
+- **Post sign**: a wooden plank sign on a post showing a message, a picture, or both.
+
+Choose **Add framed board...** or **Add post sign...**, then left-click dry, fairly
+level beach ground. The sign initially faces the camera. Type the message (up to
+200 characters) and use **Choose photo...** for a PNG, JPEG or WebP picture. **Turn
+photo 90°** fixes sideways phone photos. **Move on beach...**, **Face camera** and
+**Move / rotate...** adjust the placement; **Sign scale** and **Photo / text
+brightness** adjust its appearance, which is useful for night scenes.
+
+Pictures are copied (at most 1024 pixels on the long side) into `user://signs/`,
+and saved settings refer to those copies. Exported settings do not contain the
+pictures, so another computer needs the photos chosen again. The copies are not
+deleted when a sign is removed; delete that folder's files to discard customer
+photos. Signs are saved with the scene and appear in offline renders.
+
 ### Procedural island
 
 An island appears in front of the starting camera. Use **Show island** to hide or

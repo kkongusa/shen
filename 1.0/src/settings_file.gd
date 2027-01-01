@@ -10,6 +10,7 @@ const Instruments = preload("res://instruments.gd")
 const Weather = preload("res://weather.gd")
 const Bonfire = preload("res://bonfire.gd")
 const Torches = preload("res://torches.gd")
+const Signs = preload("res://signs.gd")
 const Swarm = preload("res://swarm.gd")
 const Hail = preload("res://hail_system.gd")
 const IslandObjects = preload("res://island_objects.gd")
@@ -93,6 +94,7 @@ func _snapshot(app: Node) -> Dictionary:
 		"weather": app.weather.settings_snapshot(),
 		"bonfire": app.bonfire.settings_snapshot(),
 		"torches": app.torches.settings_snapshot(),
+		"signs": app.signs.settings_snapshot(),
 		"swarm": app.swarm.settings_snapshot(),
 		"island": app.island_controls.settings_snapshot(),
 		"island_objects": app.island_objects.settings_snapshot(),
@@ -157,6 +159,10 @@ func _validate(data: Dictionary, app: Node) -> String:
 		var swarm_error := Swarm.validate(data.swarm)
 		if not swarm_error.is_empty():
 			return swarm_error
+	if data.has("signs"):
+		var sign_error := Signs.validate(data.signs)
+		if not sign_error.is_empty():
+			return sign_error
 	if data.has("torches"):
 		var torch_error := Torches.validate(data.torches)
 		if not torch_error.is_empty():
@@ -534,6 +540,9 @@ func _apply(app: Node, data: Dictionary, midi: Dictionary, audio: Dictionary) ->
 	var swarm_error: String = app.swarm.apply_settings(data.get("swarm", Swarm.DEFAULTS))
 	if not swarm_error.is_empty():
 		return swarm_error
+	var sign_error: String = app.signs.apply_settings(data.get("signs", []))
+	if not sign_error.is_empty():
+		return sign_error
 	var torch_error: String = app.torches.apply_settings(data.get("torches", []))
 	if not torch_error.is_empty():
 		return torch_error

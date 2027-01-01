@@ -601,6 +601,7 @@ func install_default_buttons() -> void:
 		"bonfire": app.bonfire_controls.dialog,
 		"swarm": app.swarm_controls.dialog,
 		"torches": app.torch_controls.dialog,
+		"signs": app.sign_controls.dialog,
 		"island_objects": app.island_object_controls.dialog,
 	}
 	for scope in windows:

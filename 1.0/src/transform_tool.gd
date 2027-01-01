@@ -67,6 +67,7 @@ func _ready() -> void:
 	_button(app.torch_controls.surface.get_parent().get_parent(), "Move / rotate...", func():
 		open_object("torch", app.torch_controls.selected))
 	_button(app.bonfire_controls.place_button.get_parent(), "Move / rotate...", func(): open_object("bonfire", "bonfire"))
+	_button(app.sign_controls.place_button.get_parent(), "Move / rotate...", func(): open_object("sign", app.sign_controls.selected))
 
 
 func _button(parent: Node, title: String, action: Callable) -> Button:
@@ -213,7 +214,8 @@ func open_tool(target: Dictionary = {}) -> void:
 	app.torch_controls.placing = false
 	app.bonfire_controls.placing = false
 	app.island_object_controls.placing = false
-	for editor in [app.cloud_controls, app.xylophone_controls, app.torch_controls, app.bonfire_controls, app.island_object_controls, app.swarm_controls]:
+	app.sign_controls.placing = false
+	for editor in [app.cloud_controls, app.xylophone_controls, app.torch_controls, app.bonfire_controls, app.island_object_controls, app.swarm_controls, app.sign_controls]:
 		var focus: Control = editor.dialog.gui_get_focus_owner()
 		if focus != null:
 			focus.release_focus()
@@ -731,7 +733,7 @@ func _process(delta: float) -> void:
 	if not active:
 		return
 	var error: String = targets.global_error()
-	if not error.is_empty() or app.auto_flight.active or app.cloud_controls.moving or app.torch_controls.placing or app.bonfire_controls.placing:
+	if not error.is_empty() or app.auto_flight.active or app.cloud_controls.moving or app.torch_controls.placing or app.bonfire_controls.placing or app.sign_controls.placing:
 		close_tool()
 		if not error.is_empty():
 			_report(error)

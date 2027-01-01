@@ -22,7 +22,7 @@ const DEFAULTS := {
 	"stars_utc": "2026-01-01T00:00:00Z", "stars_animate": false,
 	"stars_brightness": 1.0, "stars_threshold": 0.0, "stars_twinkle": 0.5,
 }
-const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "island_objects", "flight", "ripples", "instruments", "clouds", "bonfire", "swarm", "torches"]
+const MENU_SCOPES := ["scene", "main", "ocean", "mood", "island", "island_objects", "flight", "ripples", "instruments", "clouds", "bonfire", "swarm", "torches", "signs"]
 const RANGES := {
 	"ui_scale": [0.6, 1.4, 0.1], "ambient_volume": [0.0, 1.0, 0.01],
 	"music_volume": [0.0, 1.0, 0.01],
@@ -94,7 +94,7 @@ func validate_menus(menus: Dictionary) -> String:
 	for scope in menus:
 		if scope not in MENU_SCOPES:
 			return "Unknown saved menu: " + str(scope)
-		if scope in ["clouds", "instruments", "torches"]:
+		if scope in ["clouds", "instruments", "torches", "signs"]:
 			if not menus[scope] is Array:
 				return "Invalid saved %s defaults." % scope
 		elif not menus[scope] is Dictionary:
@@ -124,7 +124,7 @@ func load_preferences(path: String) -> Dictionary:
 	var menus: Variant = config.get_value("general", "menus", {})
 	if not menus is Dictionary:
 		return {"error": "Invalid saved menu defaults."}
-	for scope in ["scene", "swarm", "torches", "island_objects"]:
+	for scope in ["scene", "swarm", "torches", "signs", "island_objects"]:
 		if menus.get(scope) is String:
 			var parser := JSON.new()
 			if parser.parse(menus[scope]) != OK:
@@ -144,7 +144,7 @@ func save_preferences(path: String, values: Dictionary, menus: Dictionary = {}) 
 	config.set_value("general", "version", 2)
 	var stored_menus := menus.duplicate()
 	# Native ConfigFile formatting rounds transforms and interrupted-flight anchors.
-	for scope in ["scene", "swarm", "torches", "island_objects"]:
+	for scope in ["scene", "swarm", "torches", "signs", "island_objects"]:
 		if stored_menus.has(scope):
 			stored_menus[scope] = JSON.stringify(stored_menus[scope], "", true, true)
 	config.set_value("general", "menus", stored_menus)
