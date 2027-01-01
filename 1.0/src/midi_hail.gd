@@ -489,6 +489,10 @@ func _play(events: Array[Dictionary], score_duration: float, looping: bool, cust
 		return "Resume the preview before playing MIDI."
 	if events.is_empty():
 		return "Choose a MIDI file with notes in the launch map's range, or include percussion."
+	if physics.appearance.get("comet", false):
+		for event in events:
+			if not _valid_comet_duration(event):
+				return "MIDI comet note lengths must be between 0 and %.0f seconds." % HailSystem.MAX_COMET_DURATION
 	gravity = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 	var direction: Vector3 = ProjectSettings.get_setting("physics/3d/default_gravity_vector", Vector3.DOWN)
 	if gravity <= 0 or not direction.is_equal_approx(Vector3.DOWN) or not is_equal_approx(Engine.time_scale, 1.0):
@@ -629,7 +633,7 @@ func _physics_process(delta: float) -> void:
 			if not _ringing_finished():
 				return
 			ring_end = clock
-			physics.clear_emitter(self)
+			physics.clear_emitter(self, false)
 		if clock + 0.000001 >= ring_end + silence_after:
 			if performance_loop:
 				cycle_start = ring_end + silence_after
@@ -675,6 +679,13 @@ func _finish() -> void:
 	finished.emit()
 
 
+func _valid_comet_duration(event: Dictionary) -> bool:
+	if not event.has("key_duration"):
+		return true
+	var value: Variant = event.key_duration
+	return (value is float or value is int) and is_finite(float(value)) and value >= 0.0 and value <= HailSystem.MAX_COMET_DURATION
+
+
 func _launch_due() -> void:
 	while next_note < performance_notes.size():
 		var scheduled: Dictionary = performance_notes[next_note]
@@ -697,9 +708,15 @@ func _launch_due() -> void:
 			return
 		var event: Dictionary = performance_notes[next_note].duplicate()
 		event.time = when
+		if physics.appearance.get("comet", false) and not _valid_comet_duration(event):
+			stop("MIDI stopped: comet note lengths must be between 0 and %.0f seconds." % HailSystem.MAX_COMET_DURATION)
+			return
 		# Short custom lead-ins start at the correct point on the same falling trajectory.
 		var elapsed := clampi(floori((clock + flight_time - when) / step + 0.000001), 0, flight_steps) if performance_custom_silence else 0
 		var stone: RigidBody3D = physics.launch(int(event.note), trajectory_plan, elapsed, int(event.velocity), self)
+		if physics.appearance.get("comet", false):
+			var path_data: Dictionary = trajectory_plan.paths[int(event.note)]
+			physics.start_comet(stone, float(event.get("key_duration", -1.0)), path_data.position - path_data.target)
 		if canopy_lane:
 			stone.set_meta("target_instrument", target_id)
 		pending[stone.get_meta("launch_id")] = event

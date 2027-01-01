@@ -12,6 +12,8 @@ const HIT_LINGER := 0.15
 const MAX_FLIGHT := 6.0
 const MAX_SIDEWAYS_SPEED := 20.0
 const TAIL_FADE_SECONDS := 0.05
+const COMET_METERS_PER_SECOND := 2.0
+const MAX_COMET_DURATION := 86400.0
 const APPEARANCE_DEFAULTS := {
 	"color": PreferencesFile.DEFAULTS.hail_color,
 	"brightness": PreferencesFile.DEFAULTS.hail_brightness,
@@ -29,6 +31,10 @@ var ice_mesh: SphereMesh
 var ice_material: StandardMaterial3D
 var ice_shape: SphereShape3D
 var ice_physics: PhysicsMaterial
+var comet_mesh: CylinderMesh
+var comet_material: StandardMaterial3D
+var comets: Dictionary = {}
+var replay_comets: Dictionary = {}
 var preview_paused := false
 var replaying := false
 # Each stone stops colliding after its first hit, so it cannot bounce back onto a key.
@@ -41,12 +47,17 @@ var appearance: Dictionary = APPEARANCE_DEFAULTS.duplicate(true)
 
 
 static func appearance_from_preferences(values: Dictionary) -> Dictionary:
-	return {"color": values.hail_color.duplicate(), "brightness": values.hail_brightness, "size": values.hail_size}
+	var result := {"color": values.hail_color.duplicate(), "brightness": values.hail_brightness, "size": values.hail_size}
+	if values.get("hail_comet", false):
+		result.comet = true
+	return result
 
 
 static func validate_appearance(data: Variant) -> String:
 	if not data is Dictionary or not PreferencesFile.valid_color(data.get("color")):
 		return "Invalid hail appearance color."
+	if not data.get("comet", false) is bool:
+		return "Invalid MIDI comet appearance."
 	for key in ["brightness", "size"]:
 		var value: Variant = data.get(key)
 		var bounds: Array = PreferencesFile.RANGES["hail_" + key]
@@ -62,11 +73,17 @@ func apply_appearance(data: Dictionary) -> String:
 	if not error.is_empty():
 		return error
 	appearance = data.duplicate(true)
+	if not appearance.get("comet", false):
+		_clear_comets()
 	_update_appearance()
 	return ""
 
 
 func _update_appearance() -> void:
+	if comet_material != null:
+		var color := Color(appearance.color[0], appearance.color[1], appearance.color[2])
+		comet_material.albedo_color = Color(color.r, color.g, color.b, 0.7)
+		comet_material.emission = color
 	if ice_material == null:
 		return
 	var color := Color(appearance.color[0], appearance.color[1], appearance.color[2])
@@ -76,6 +93,80 @@ func _update_appearance() -> void:
 	ice_material.emission_energy_multiplier = appearance.brightness
 	ice_mesh.radius = RADIUS * appearance.size
 	ice_mesh.height = RADIUS * appearance.size * 2.0
+
+
+func _new_comet_mesh() -> MeshInstance3D:
+	if comet_mesh == null:
+		comet_mesh = CylinderMesh.new()
+		comet_mesh.top_radius = 0.0
+		comet_mesh.bottom_radius = 1.0
+		comet_mesh.height = 1.0
+		comet_mesh.radial_segments = 12
+		comet_material = StandardMaterial3D.new()
+		comet_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		comet_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		comet_material.emission_enabled = true
+		comet_material.emission_energy_multiplier = 1.0
+		_update_appearance()
+	var visual := MeshInstance3D.new()
+	visual.mesh = comet_mesh
+	visual.material_override = comet_material
+	add_child(visual)
+	return visual
+
+
+func _position_comet(visual: MeshInstance3D, position: Vector3, direction: Vector3, length: float) -> void:
+	var basis := Basis(Quaternion(Vector3.UP, direction))
+	basis = basis * Basis.from_scale(Vector3(RADIUS * float(appearance.size), length, RADIUS * float(appearance.size)))
+	visual.global_transform = Transform3D(basis, position + direction * length * 0.5)
+
+
+func start_comet(stone: RigidBody3D, duration: float, direction: Vector3) -> void:
+	if not appearance.get("comet", false) or duration <= 0.0:
+		return
+	var id: String = stone.get_meta("launch_id")
+	var visual := _new_comet_mesh()
+	var unit := direction.normalized() if direction.length_squared() > 0.000001 else Vector3.UP
+	comets[id] = {"visual": visual, "stone": stone, "emitter": owner_of(stone),
+		"position": stone.global_position, "direction": unit, "remaining": duration, "hit": false}
+	_position_comet(visual, stone.global_position, unit, duration * COMET_METERS_PER_SECOND)
+
+
+func _clear_comets(emitter: Node = null) -> void:
+	for id in comets.keys():
+		if emitter == null or comets[id].emitter == emitter:
+			comets[id].visual.queue_free()
+			comets.erase(id)
+	if emitter == null:
+		for visual in replay_comets.values():
+			visual.queue_free()
+		replay_comets.clear()
+
+
+func comet_snapshot() -> Array:
+	var result := []
+	for id in comets:
+		var comet: Dictionary = comets[id]
+		var position: Vector3 = comet.position
+		var direction: Vector3 = comet.direction
+		result.append([id, position.x, position.y, position.z, direction.x, direction.y, direction.z,
+			float(comet.remaining) * COMET_METERS_PER_SECOND])
+	return result
+
+
+func replay_comet_snapshot(items: Array) -> void:
+	var keep := {}
+	for item in items:
+		var id: String = item[0]
+		keep[id] = true
+		if not replay_comets.has(id):
+			replay_comets[id] = _new_comet_mesh()
+		_position_comet(replay_comets[id], Vector3(item[1], item[2], item[3]),
+			Vector3(item[4], item[5], item[6]), float(item[7]))
+	for id in replay_comets.keys():
+		if not keep.has(id):
+			replay_comets[id].queue_free()
+			replay_comets.erase(id)
 
 
 static func owner_of(node: Node) -> Node:
@@ -238,6 +329,10 @@ func spawn(location: Vector3, velocity: Vector3 = Vector3.ZERO, midi_velocity: i
 func release(stone: RigidBody3D) -> void:
 	if not bodies.has(stone):
 		return
+	var id: String = stone.get_meta("launch_id")
+	if comets.has(id) and not comets[id].hit:
+		comets[id].visual.queue_free()
+		comets.erase(id)
 	bodies.erase(stone)
 	stone.freeze = true
 	stone.collision_layer = 0
@@ -283,6 +378,11 @@ func _contact(body: Node, stone: RigidBody3D) -> void:
 		return
 	stone.set_meta("sounded", true)
 	stone.set_meta("hit_age", stone.get_meta("age"))
+	var id: String = stone.get_meta("launch_id")
+	if comets.has(id):
+		comets[id].hit = true
+		comets[id].position = stone.global_position
+		comets[id].stone = null
 	var velocity: int = stone.get_meta("midi_velocity", clampi(roundi(speed / 12.0 * 127.0), 1, 127))
 	var note: int = receiver.receive_hail(body, stone, speed, velocity)
 	var emitter := owner_of(stone)
@@ -306,6 +406,23 @@ func _resolve_deferred_impact(emitter: Node, launch_id: String, note: int, veloc
 func _physics_process(delta: float) -> void:
 	if preview_paused:
 		return
+	for id in comets.keys():
+		var comet: Dictionary = comets[id]
+		if not is_instance_valid(comet.emitter):
+			comet.visual.queue_free()
+			comets.erase(id)
+			continue
+		if comet.emitter.paused:
+			continue
+		if comet.hit:
+			comet.remaining = maxf(0.0, float(comet.remaining) - delta)
+			if comet.remaining <= 0.0:
+				comet.visual.queue_free()
+				comets.erase(id)
+				continue
+		else:
+			comet.position = comet.stone.global_position
+		_position_comet(comet.visual, comet.position, comet.direction, float(comet.remaining) * COMET_METERS_PER_SECOND)
 	for receiver in receivers():
 		receiver.update_fades(delta)
 	for index in range(bodies.size() - 1, -1, -1):
@@ -358,7 +475,9 @@ func begin_replay() -> void:
 	set_physics_process(false)
 
 
-func clear_emitter(emitter: Node) -> void:
+func clear_emitter(emitter: Node, clear_tails: bool = true) -> void:
+	if clear_tails:
+		_clear_comets(emitter)
 	for index in range(bodies.size() - 1, -1, -1):
 		var stone := bodies[index]
 		if owner_of(stone) == emitter:
@@ -401,6 +520,7 @@ func fade_emitter(emitter: Node) -> void:
 
 func clear() -> void:
 	clouds.stop_all()
+	_clear_comets()
 	for stone in bodies.duplicate():
 		release(stone)
 	for receiver in receivers():

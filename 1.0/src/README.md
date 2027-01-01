@@ -197,6 +197,13 @@ application restarts.
   appearance; scene JSON and takes also store it. Controls lock during recording,
   capture, export and replay. Older scenes keep the current preference; older
   takes without these settings replay with the original hail appearance.
+  **Show MIDI note-length comet tails** is off by default. When enabled, MIDI
+  hail trails a tapered visual tail at 2 metres per second of key-held duration
+  (excluding sustain-pedal extension). At physical impact the tail stays at the
+  contact point and retracts over that duration. Notes without a positive
+  key-held duration have no tail. Tails do not change collisions, piano key
+  behavior or sound, and are included in performance takes and offline replay.
+  Enabling tails affects newly launched hail; disabling them clears existing tails.
 
 **Save as default** validates paths, saves atomically and updates the current
 controls. Closing discards unsaved edits except live rain, hail appearance and splash-volume

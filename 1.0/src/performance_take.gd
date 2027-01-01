@@ -77,6 +77,9 @@ func capture(time: float, scene: Node) -> void:
 	for stone in scene.get_node("Hail").bodies:
 		var position: Vector3 = stone.global_position
 		frame.hail.append([stone.get_meta("launch_id"), position.x, position.y, position.z])
+	var comets: Array = scene.get_node("Hail").comet_snapshot()
+	if not comets.is_empty():
+		frame.comets = comets
 	for receiver in scene.get_node("Instruments").objects:
 		if receiver.instrument_type == "piano":
 			var poses := []
@@ -178,6 +181,22 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 			for axis in range(1, 4):
 				if not _number(stone[axis], -1000000.0, 1000000.0):
 					return "Invalid performance hail position."
+		if not frame.get("comets", []) is Array:
+			return "Invalid performance comet list."
+		var comet_ids := {}
+		for comet in frame.get("comets", []):
+			if not comet is Array or comet.size() != 8 or not comet[0] is String or comet[0].is_empty() or comet[0].length() > 64 or comet_ids.has(comet[0]):
+				return "Invalid or duplicate performance comet identity."
+			comet_ids[comet[0]] = true
+			for axis in range(1, 4):
+				if not _number(comet[axis], -1000000.0, 1000000.0):
+					return "Invalid performance comet position."
+			for axis in range(4, 7):
+				if not _number(comet[axis], -1.0, 1.0):
+					return "Invalid performance comet direction."
+			if not is_equal_approx(Vector3(comet[4], comet[5], comet[6]).length(), 1.0) \
+					or not _number(comet[7], 0.0, Hail.MAX_COMET_DURATION * Hail.COMET_METERS_PER_SECOND) or float(comet[7]) <= 0.0:
+				return "Invalid performance comet direction or length."
 		if not frame.get("flashes") is Dictionary:
 			return "Invalid performance impact visuals."
 		for id in frame.flashes:
@@ -353,6 +372,17 @@ func apply_at(time: float, scene: Node) -> String:
 			stones[id].global_position = position
 		else:
 			stones[id].global_position = position.lerp(destination, weight)
+	var next_comets := {}
+	for item in b.get("comets", []):
+		next_comets[item[0]] = item
+	var replay_comets := []
+	for item in a.get("comets", []):
+		var next: Array = next_comets.get(item[0], item)
+		var position := Vector3(item[1], item[2], item[3]).lerp(Vector3(next[1], next[2], next[3]), weight)
+		var direction := Vector3(item[4], item[5], item[6])
+		var length := lerpf(float(item[7]), float(next[7]), weight)
+		replay_comets.append([item[0], position.x, position.y, position.z, direction.x, direction.y, direction.z, length])
+	hail.replay_comet_snapshot(replay_comets)
 	for receiver in scene.get_node("Instruments").objects:
 		if receiver.instrument_type == "piano":
 			var before := {}

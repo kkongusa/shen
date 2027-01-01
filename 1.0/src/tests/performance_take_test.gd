@@ -31,7 +31,7 @@ func _run() -> void:
 	water.get_node("WaterSprayEmitter").visible = false
 	var manager = scene.get_node("Instruments")
 	var hail = scene.get_node("Hail")
-	var appearance := {"color": [0.2, 0.8, 1.0], "brightness": 2.0, "size": 3.0}
+	var appearance := {"color": [0.2, 0.8, 1.0], "brightness": 2.0, "size": 3.0, "comet": true}
 	check(hail.apply_appearance(appearance).is_empty(), "configure visible hail before the actual MIDI performance")
 	var actual_hits: Array = []
 	hail.collided.connect(func(body, receiver, note):
@@ -47,9 +47,40 @@ func _run() -> void:
 	mallet.quiet_hold_seconds = 0.2
 	var index: int = clouds.create_cloud()
 	var score = clouds.emitters[index]
+	var no_comets := appearance.duplicate()
+	no_comets.erase("comet")
+	check(hail.apply_appearance(no_comets).is_empty(), "comet visuals can be disabled")
+	var probe: RigidBody3D = hail.spawn(Vector3(0, 40, 0), Vector3.ZERO, 100, score)
+	hail.start_comet(probe, 1.0, Vector3.UP)
+	check(hail.comets.is_empty(), "comets are absent when disabled")
+	check(hail.apply_appearance(appearance).is_empty(), "enable comets")
+	hail.start_comet(probe, 0.0, Vector3.UP)
+	hail.start_comet(probe, -1.0, Vector3.UP)
+	check(hail.comets.is_empty(), "zero or missing key duration has no visual tail")
+	hail.start_comet(probe, 0.5, Vector3.UP)
+	var other: RigidBody3D = hail.spawn(Vector3(1, 40, 0), Vector3.ZERO, 100, score)
+	hail.start_comet(other, 1.0, Vector3.UP)
+	check(hail.comets.size() == 2 and is_equal_approx(hail.comets[other.get_meta("launch_id")].visual.global_basis.y.length(), 2.0)
+		and is_equal_approx(hail.comets[probe.get_meta("launch_id")].visual.global_basis.y.length(), 1.0), "overlapping notes have independent proportional visual tails")
+	hail.release(probe)
+	check(hail.comets.size() == 1, "an expired hailstone removes its unstruck tail")
+	var reused: RigidBody3D = hail.spawn(Vector3(2, 40, 0), Vector3.ZERO, 100, score)
+	hail.start_comet(reused, 0.25, Vector3.UP)
+	check(reused == probe and hail.comets.size() == 2, "reusing a hailstone gives it a new comet identity")
+	var hit_id: String = other.get_meta("launch_id")
+	hail.comets[hit_id].hit = true
+	hail.comets[hit_id].stone = null
+	hail.clear_emitter(score, false)
+	check(hail.comets.size() == 1 and hail.comets.has(hit_id) and hail.bodies.is_empty(), "custom-silence cleanup preserves an impacted tail while removing remaining hail")
+	score.stop()
+	check(hail.comets.is_empty() and hail.bodies.is_empty(), "stopping clears this emitter's comet visuals and hail")
 	check(score.set_target(mallet.instrument_id).is_empty() and score.place_above_target().is_empty(), "calibrate live cloud")
-	score.source_notes = [{"time": 0.2, "note": 60, "velocity": 120, "channel": 0}]
-	score.duration = 0.3
+	score.source_notes = [{"time": 0.2, "note": 60, "velocity": 120, "channel": 0, "key_duration": 86401.0}]
+	score.duration = 1.0
+	score._filter_notes()
+	check(score.play().contains("comet note lengths"), "unsupported comet lengths fail before launching")
+	score.source_notes = [{"time": 0.2, "note": 60, "velocity": 120, "channel": 0, "key_duration": 1.5, "duration": 2.0}]
+	score.duration = 2.2
 	score._filter_notes()
 	scene.cloud_controls._select(index)
 	var target: Vector3 = mallet.bars[39].global_position
@@ -70,6 +101,12 @@ func _run() -> void:
 		quit(1)
 		return
 	var stone: RigidBody3D = hail.bodies[0]
+	check(hail.comets.size() == 1 and is_equal_approx(hail.comet_snapshot()[0][7], 3.0), "the tail length reflects key duration, not pedal-adjusted duration")
+	score.set_paused(true)
+	var paused_tail: Array = hail.comet_snapshot().duplicate(true)
+	await ticks(3)
+	check(hail.comet_snapshot() == paused_tail, "pausing the MIDI cloud freezes the airborne comet")
+	score.set_paused(false)
 	var original_position := stone.global_position
 	var original_velocity := stone.linear_velocity
 	var steps: int = scene.ripples.simulation.steps
@@ -100,6 +137,17 @@ func _run() -> void:
 	drum.global_position = Vector3(50, 6, 0)
 	var drop_error: String = drum.drop()
 	check(drop_error.is_empty(), "manually play a drum during capture: " + drop_error)
+	deadline = Time.get_ticks_msec() + 5000
+	while not actual_hits.any(func(hit): return hit.receiver == mallet.instrument_id) and Time.get_ticks_msec() < deadline:
+		await ticks(1)
+	await ticks(12)
+	check(hail.comets.size() == 1 and hail.comets.values()[0].hit
+		and float(hail.comet_snapshot()[0][7]) < 3.0, "the tail stays at the actual impact and retracts after the hailstone is recycled")
+	score.set_paused(true)
+	paused_tail = hail.comet_snapshot().duplicate(true)
+	await ticks(3)
+	check(hail.comet_snapshot() == paused_tail, "pausing also freezes a retracting tail")
+	score.set_paused(false)
 	await ticks(70)
 	check(mallet.next_voice > 0 and drum.next_voice > 0, "both live receivers produce impact audio while capturing")
 	mallet.global_position.x += 2.0
@@ -120,6 +168,7 @@ func _run() -> void:
 		quit(1)
 		return
 	check(take.data.performance[0].hail.size() == 1, "take begins with the already-airborne stone")
+	check(take.data.performance[0].get("comets", []).size() == 1, "the take captures an airborne comet")
 	check(is_equal_approx(take.data.settings.playback.hail_water_volume, 0.32), "take records the global splash volume")
 	check(take.data.settings.hail_appearance == appearance, "take captures the exact hail color, brightness and visual size")
 	check(take.data.version == 4 and take.data.impact_events.size() == actual_hits.size() and actual_hits.size() >= 3, "current takes record every actual contact, including drum and water impacts")
@@ -133,7 +182,13 @@ func _run() -> void:
 	var moved_time := -1.0
 	var added_time := -1.0
 	var removed_time := -1.0
+	var tail_time := -1.0
+	var tail_end := -1.0
 	for frame in take.data.performance:
+		if not frame.get("comets", []).is_empty() and frame.hail.is_empty():
+			tail_time = float(frame.time)
+		if tail_time >= 0.0 and frame.get("comets", []).is_empty():
+			tail_end = float(frame.time)
 		if frame.flashes.has(mallet.instrument_id):
 			flash_time = float(frame.time)
 		if frame.has("instruments"):
@@ -147,6 +202,7 @@ func _run() -> void:
 			if not has_drum and added_time >= 0:
 				removed_time = float(frame.time)
 	check(flash_time >= 0 and moved_time >= 0 and added_time >= 0 and removed_time > added_time, "take records actual impact flashes, movement, creation and deletion")
+	check(tail_time >= 0.0 and tail_end > tail_time, "the take records the post-impact tail until it disappears")
 	var audio := FileAccess.get_file_as_bytes(take.audio_path)
 	var peak := 0.0
 	for offset in range(44, audio.size(), 4):
@@ -171,6 +227,12 @@ func _run() -> void:
 	var replay_hail = replay.get_node("Hail")
 	check(replay_hail.appearance == appearance and replay_hail.ice_material.emission_enabled
 		and is_equal_approx(replay_hail.ice_mesh.radius, replay_hail.RADIUS * 3.0), "offline hail uses the captured emissive material and visual size")
+	check(replay_hail.replay_comets.size() == 1, "offline replay restores the recorded comet")
+	if tail_time >= 0.0 and tail_end > tail_time:
+		check(replay_take.apply_at(tail_time, replay).is_empty() and replay_hail.replay_comets.size() == 1, "seek to the retracting tail")
+		check(replay_take.apply_at(tail_end, replay).is_empty() and replay_hail.replay_comets.is_empty(), "seek past the end of the tail")
+		check(replay_take.apply_at(0.0, replay).is_empty() and replay_hail.replay_comets.size() == 1, "backward seeks restore the comet")
+		check(replay_take.apply_at(0.0, replay).is_empty() and replay_hail.replay_comets.size() == 1, "repeated seeks do not duplicate the comet")
 	var before: Vector3 = replay.get_node("Hail").bodies[0].global_position
 	await ticks(3)
 	check(replay.get_node("Hail").bodies[0].global_position == before, "offline hail never advances with wall-clock physics")
@@ -206,6 +268,16 @@ func _run() -> void:
 	invalid.performance[0].hail[0][1] = "bad"
 	_write(invalid_path, invalid)
 	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "malformed performance positions fail explicitly")
+	invalid = take.data.duplicate(true)
+	invalid.performance[0].comets[0][7] = -1.0
+	_write(invalid_path, invalid)
+	check(not preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "malformed comet lengths fail explicitly")
+	invalid = take.data.duplicate(true)
+	for frame in invalid.performance:
+		frame.erase("comets")
+	invalid.settings.hail_appearance.erase("comet")
+	_write(invalid_path, invalid)
+	check(preload("res://take_file.gd").new().load_take(invalid_path, scene).is_empty(), "older takes without comet samples remain compatible")
 	invalid = take.data.duplicate(true)
 	invalid.impact_events[0].note = 999
 	_write(invalid_path, invalid)

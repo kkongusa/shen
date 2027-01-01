@@ -172,6 +172,8 @@ func _ready() -> void:
 		var bounds: Array = PreferencesFile.RANGES["hail_" + key]
 		_number(hail, "hail_" + key, "Glow brightness (0 = no glow)" if key == "brightness" else "Visual size multiplier", bounds[0], bounds[1], bounds[2])
 		fields["hail_" + key].value_changed.connect(_hail_changed)
+	_check(hail, "hail_comet", "Show MIDI note-length comet tails")
+	fields.hail_comet.toggled.connect(_hail_changed)
 	hail_color.color_changed.connect(_hail_changed)
 	_note(hail, "Brightness adds self-illumination for night scenes; 0 keeps natural lighting.\nSize is visual only: collisions, note timing and splash sounds are unchanged.\nControls lock during recording, capture, export and replay.")
 	message = Label.new()
@@ -345,6 +347,7 @@ func _update_hail_controls() -> void:
 	fields.hail_color.disabled = locked
 	fields.hail_brightness.editable = not locked
 	fields.hail_size.editable = not locked
+	fields.hail_comet.disabled = locked
 	hail_status.visible = locked
 	hail_status.text = "Hail appearance is locked during recording, capture, export or replay." if locked else ""
 
@@ -362,6 +365,7 @@ func _fill_hail(keep_focus: bool = false) -> void:
 			field.color = Color(data.color[0], data.color[1], data.color[2])
 		else:
 			field.set_value_no_signal(data[key])
+	fields.hail_comet.set_pressed_no_signal(data.get("comet", false))
 	filling = false
 
 
@@ -373,10 +377,13 @@ func _hail_changed(_value: Variant) -> void:
 		message.text = "Hail appearance is locked during recording, capture, export or replay."
 		return
 	var color: Color = fields.hail_color.color
-	var error: String = app.get_node("Hail").apply_appearance({
+	var appearance := {
 		"color": [color.r, color.g, color.b],
 		"brightness": fields.hail_brightness.value, "size": fields.hail_size.value,
-	})
+	}
+	if fields.hail_comet.button_pressed:
+		appearance.comet = true
+	var error: String = app.get_node("Hail").apply_appearance(appearance)
 	if not error.is_empty():
 		message.text = error
 		_fill_hail()
@@ -700,6 +707,7 @@ func save_menu(scope: String, button: Button) -> void:
 				data.hail_water_volume = app.get_node("WaterReceiver").volume
 				for key in ["color", "brightness", "size"]:
 					data["hail_" + key] = snapshot.hail_appearance[key]
+				data.hail_comet = snapshot.hail_appearance.get("comet", false)
 				data.record_mode = app.record_mode.selected
 				data.resolution = app.resolution_choice.selected
 				data.frame_rate = app.fps_choice.selected

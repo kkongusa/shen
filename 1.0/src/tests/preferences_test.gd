@@ -84,6 +84,20 @@ func hail_appearance(scene: Node) -> void:
 			check(color.g > 0.1 and color.g > color.r * 2.0 and color.g > color.b * 2.0, "hail renders its selected glow color without external lighting")
 	print("Night hail visible pixels (unlit / glowing / enlarged): ", areas)
 	check(areas[0] == 0 and areas[1] > 100 and areas[2] > areas[1] * 4, "glow makes hail visible in darkness and size visibly enlarges it")
+	surface.visible = false
+	var comet: MeshInstance3D = hail._new_comet_mesh()
+	comet.reparent(viewport, false)
+	hail._position_comet(comet, Vector3(0, -0.4, 0), Vector3.UP, 0.8)
+	for frame in 3:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var comet_image := viewport.get_texture().get_image()
+	var comet_pixels := 0
+	for y in 128:
+		for x in 128:
+			if comet_image.get_pixel(x, y).get_luminance() > 0.03:
+				comet_pixels += 1
+	check(comet_pixels > 100, "the comet tail actually renders in darkness")
 	viewport.queue_free()
 	await process_frame
 	for operation in ["capture", "export", "record", "replay"]:
@@ -93,7 +107,7 @@ func hail_appearance(scene: Node) -> void:
 			"record": scene.recorder.state = scene.recorder.State.RECORDING
 			"replay": hail.replaying = true
 		ui._process(0.0)
-		check(ui.fields.hail_color.disabled and not ui.fields.hail_brightness.editable and not ui.fields.hail_size.editable, "hail appearance controls lock during " + operation)
+		check(ui.fields.hail_color.disabled and ui.fields.hail_comet.disabled and not ui.fields.hail_brightness.editable and not ui.fields.hail_size.editable, "hail appearance controls lock during " + operation)
 		ui.fields.hail_brightness.value = 4.0
 		check(hail.appearance.brightness == 2.0 and ui.fields.hail_brightness.value == 2.0 and ui.message.text.contains("locked"), "locked hail changes are refused and the control is restored")
 		match operation:
@@ -102,7 +116,7 @@ func hail_appearance(scene: Node) -> void:
 			"record": scene.recorder.state = scene.recorder.State.IDLE
 			"replay": hail.replaying = false
 		ui._process(0.0)
-	check(not ui.fields.hail_color.disabled and ui.fields.hail_brightness.editable and ui.fields.hail_size.editable, "hail controls unlock after capture operations")
+	check(not ui.fields.hail_color.disabled and not ui.fields.hail_comet.disabled and ui.fields.hail_brightness.editable and ui.fields.hail_size.editable, "hail controls unlock after capture operations")
 
 
 func _run() -> void:

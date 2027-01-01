@@ -7,7 +7,7 @@ const DEFAULTS := {
 	"midi_directory": "", "audio_directory": "", "output_directory": "",
 	"scene_file": "", "load_scene_on_start": false,
 	"ui_scale": 1.0, "ambient_volume": 0.1, "music_volume": 1.0, "hail_water_volume": 0.7,
-	"hail_color": [0.8, 0.93, 1.0], "hail_brightness": 0.0, "hail_size": 1.0,
+	"hail_color": [0.8, 0.93, 1.0], "hail_brightness": 0.0, "hail_size": 1.0, "hail_comet": false,
 	"cloud_footprint_percent": 120.0,
 	"auto_adjust_instrument_clouds": true,
 	"record_mode": 0, "resolution": 2, "frame_rate": 2,
