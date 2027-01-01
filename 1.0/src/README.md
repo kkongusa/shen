@@ -2582,7 +2582,8 @@ Older settings files still import; version 1 files without island settings hide 
 and older island settings use the original shape and appearance defaults.
 
 Camera: hold right mouse button to look, W/A/S/D to move, Q/E up/down,
-Shift to speed up, mouse wheel to change speed. **Ctrl+U** hides or shows the
+Shift to speed up, mouse wheel over the scene to change speed, or set
+**Manual speed** in **Flight settings...**. **Ctrl+U** hides or shows the
 prototype panel; **Ctrl+H** opens the native **Ocean...** settings dialog.
 **Ctrl+F** toggles fullscreen.
 

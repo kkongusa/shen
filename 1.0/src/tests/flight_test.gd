@@ -24,9 +24,17 @@ func _run() -> void:
 	scene.flight_controls.get_node("Actions/Options").pressed.emit()
 	await process_frame
 	check(is_equal_approx(scene.flight_controls.camera_fov.value, camera.fov), "opening flight settings shows the current camera field of view")
+	check(is_equal_approx(scene.flight_controls.camera_speed.value, camera._velocity), "opening flight settings shows the current manual camera speed")
 	check(scene.flight_controls.camera_info.get_global_rect().end.y <= scene.flight_controls.options.get_ok_button().get_global_rect().position.y, "camera settings and diagnostics fit above the dialog close button")
 	scene.flight_controls.camera_fov.value = 67.0
 	check(is_equal_approx(camera.fov, 67.0), "camera field of view changes immediately from flight settings")
+	scene.flight_controls.camera_speed.value = 0.7
+	check(is_equal_approx(camera._velocity, 0.7), "manual camera speed changes immediately from flight settings")
+	scene.flight_controls.camera_speed_reset.pressed.emit()
+	check(is_equal_approx(camera._velocity, camera.default_velocity), "reset restores default manual camera speed")
+	camera._velocity = 0.4
+	await process_frame
+	check(is_equal_approx(scene.flight_controls.camera_speed.value, 0.4), "manual camera speed control reflects mouse-wheel speed changes")
 	camera.fov = 72.0
 	await process_frame
 	check(is_equal_approx(scene.flight_controls.camera_fov.value, 72.0) and scene.flight_controls.camera_info.text.contains("FPS:"), "camera controls refresh after an external field-of-view change and show diagnostics")

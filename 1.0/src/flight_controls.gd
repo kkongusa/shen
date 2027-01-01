@@ -18,6 +18,8 @@ const LABELS := ["Cinematic sequence", "Coastal flyby", "Low beach pass", "Islan
 @onready var clearance: SpinBox = $Options/Layout/Clearance/Value
 @onready var smooth_dome: CheckBox = $Options/Layout/SmoothDome
 @onready var camera_fov: SpinBox = $Options/Layout/CameraFov/Value
+@onready var camera_speed: SpinBox = $Options/Layout/CameraSpeed/Value
+@onready var camera_speed_reset: Button = $Options/Layout/CameraSpeed/Reset
 @onready var camera_info: Label = $Options/Layout/CameraInfo
 @onready var status: Label = $"../Status"
 
@@ -48,6 +50,8 @@ func _ready() -> void:
 	$Actions/Options.pressed.connect(func(): MenuWindow.open(options))
 	options.about_to_popup.connect(_refresh_camera)
 	camera_fov.value_changed.connect(func(value): app.ocean.get_node("Camera").fov = value)
+	camera_speed.value_changed.connect(func(value): app.ocean.get_node("Camera")._velocity = value)
+	camera_speed_reset.pressed.connect(_reset_camera_speed)
 	_build_ensemble_options()
 	_build_epic_options()
 	preset.item_selected.connect(func(_index): _update_preset())
@@ -59,13 +63,23 @@ func _process(_delta: float) -> void:
 		var camera: Camera3D = app.ocean.get_node("Camera")
 		if not camera_fov.get_line_edit().has_focus():
 			camera_fov.set_value_no_signal(camera.fov)
+		if not camera_speed.get_line_edit().has_focus():
+			camera_speed.set_value_no_signal(camera._velocity)
 		var position := camera.global_position
 		camera_info.text = "Camera: %.2f, %.2f, %.2f  |  FPS: %d" % [position.x, position.y, position.z, Engine.get_frames_per_second()]
 
 
 func _refresh_camera() -> void:
-	camera_fov.set_value_no_signal(app.ocean.get_node("Camera").fov)
+	var camera: Camera3D = app.ocean.get_node("Camera")
+	camera_fov.set_value_no_signal(camera.fov)
+	camera_speed.set_value_no_signal(camera._velocity)
 	_update_preset()
+
+
+func _reset_camera_speed() -> void:
+	var camera: Camera3D = app.ocean.get_node("Camera")
+	camera._velocity = camera.default_velocity
+	camera_speed.set_value_no_signal(camera.default_velocity)
 
 
 func _start() -> void:
