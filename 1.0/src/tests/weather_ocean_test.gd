@@ -129,6 +129,12 @@ func _run() -> void:
 	check(changes <= 4 and changes > 0, "preset transitions also limit spectrum changes to two per second")
 	var saved: Dictionary = settings._snapshot(scene)
 	check(settings._validate(saved, scene).is_empty(), "shared wave response is valid scene state")
+	var prefix := ProjectSettings.globalize_path("user://weather-ocean-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	var scene_path := prefix + "-scene.json"
+	var saved_wind: Array = [water.parameters[0].wind_speed, water.parameters[0].wind_direction]
+	check(settings.export_settings(scene, scene_path).is_empty(), "write shared weather and wave response to scene JSON")
+	check(weather.disable().is_empty() and settings.import_settings(scene, scene_path).is_empty(), "reload shared weather from the actual scene file")
+	check(weather.controls_ocean_wind() and [water.parameters[0].wind_speed, water.parameters[0].wind_direction] == saved_wind, "scene JSON restores the exact wave-response state")
 	var malformed: Dictionary = saved.duplicate(true)
 	malformed.weather.ocean_base_wind.pop_back()
 	malformed.weather.ocean_start_wind.pop_back()
@@ -148,6 +154,40 @@ func _run() -> void:
 	check(water.parameters[0].swell == 1.2 and weather.controls_ocean_wind(), "advanced ocean settings remain usable under shared wind")
 	check(weather.set_ocean_wind_enabled(false).is_empty(), "switch to legacy wind mode")
 	check(water.parameters[0].wind_speed == original.cascades[0].wind_speed, "switching wind ownership restores the legacy value")
+	check(weather.set_ocean_wind_enabled(true).is_empty() and weather.set_wind(12.0, 90.0).is_empty(), "enable live shared wind for take verification")
+	var mill = scene.windmill
+	check(mill.set_parameter("enabled", true).is_empty() and mill.set_parameter("sails_locked", true).is_empty(), "enable a locked reservoir for take verification")
+	mill.state.pressure = 0.5
+	weather.fixed_step = false
+	weather.set_process(true)
+	water.set_process(true)
+	var take_path := prefix + "-take.json"
+	var capture = scene.take_capture
+	check(capture.start(take_path, scene).is_empty(), "capture actual shared wind and reservoir playback")
+	await ticks(45)
+	var first_frame: Dictionary = capture.performance.frames.back().duplicate(true)
+	var first_wind: Array = [water.parameters[0].wind_speed, water.parameters[0].wind_direction]
+	check(weather.set_wind(8.0, 180.0).is_empty() and mill.set_parameter("sails_locked", false).is_empty(), "record a wind edit and sail unlock")
+	await ticks(45)
+	var second_frame: Dictionary = capture.performance.frames.back().duplicate(true)
+	var second_wind: Array = [water.parameters[0].wind_speed, water.parameters[0].wind_direction]
+	capture.stop()
+	var take = preload("res://take_file.gd").new()
+	var take_error: String = take.load_take(take_path, scene)
+	check(take_error.is_empty(), "load the written weather and reservoir take: " + take_error)
+	if take_error.is_empty():
+		check(take.apply_at(first_frame.time, scene).is_empty(), "seek to the first recorded wind state")
+		check([water.parameters[0].wind_speed, water.parameters[0].wind_direction] == first_wind, "take replay matches the first live ocean spectrum settings")
+		check(mill.state.sails_locked and is_equal_approx(mill.state.pressure, first_frame.windmill.pressure), "take replay restores the recorded locked reservoir pressure")
+		check(take.apply_at(second_frame.time, scene).is_empty(), "seek past the wind edit and unlock")
+		check([water.parameters[0].wind_speed, water.parameters[0].wind_direction] == second_wind, "take replay matches the second live ocean spectrum settings")
+		check(not mill.state.sails_locked and is_equal_approx(mill.state.pressure, second_frame.windmill.pressure), "take replay restores the recorded unlocked reservoir pressure")
+		check(take.apply_at(first_frame.time, scene).is_empty() and [water.parameters[0].wind_speed, water.parameters[0].wind_direction] == first_wind and mill.state.sails_locked, "backward seeking reproduces ocean wind and sail-lock state")
+		for path in [take_path, take.audio_path]:
+			if FileAccess.file_exists(path):
+				check(DirAccess.remove_absolute(path) == OK, "remove verification take files")
+	if FileAccess.file_exists(scene_path):
+		check(DirAccess.remove_absolute(scene_path) == OK, "remove verification scene JSON")
 	scene.queue_free()
 	await process_frame
 	print("Shared weather ocean wind: ", "PASS" if failures == 0 else "FAIL")
