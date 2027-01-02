@@ -588,7 +588,12 @@ func update_controls() -> void:
 
 func _update_air_supply() -> void:
 	sax_pressure.value = instrument.pressure
-	pressure_value.text = "%d%% (shared)" % roundi(instrument.pressure * 100.0) if app.windmill.state.enabled else "No windmill - place one in Windmill..."
+	if not app.windmill.state.enabled:
+		pressure_value.text = "No windmill - place one in Windmill..."
+	elif not app.windmill.outlet_open(instrument.instrument_id):
+		pressure_value.text = "Manifold outlet closed - open it in Windmill..."
+	else:
+		pressure_value.text = "%d%% (shared)" % roundi(instrument.pressure * 100.0)
 
 
 func _unhandled_input(event: InputEvent) -> void:

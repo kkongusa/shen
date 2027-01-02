@@ -15,6 +15,8 @@ var message: Label
 var placing := false
 var refreshing := false
 var sail_lock: CheckBox
+var outlet_rows: VBoxContainer
+var outlet_buttons := {}
 
 
 func _ready() -> void:
@@ -22,9 +24,13 @@ func _ready() -> void:
 	dialog.title = "Windmill and bellows"
 	dialog.ok_button_text = "Close"
 	add_child(dialog)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(560, 500)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dialog.add_child(scroll)
 	var layout := VBoxContainer.new()
-	layout.custom_minimum_size = Vector2(510, 0)
-	dialog.add_child(layout)
+	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(layout)
 	var buttons := HBoxContainer.new()
 	layout.add_child(buttons)
 	place_button = Button.new()
@@ -36,7 +42,7 @@ func _ready() -> void:
 	buttons.add_child(remove_button)
 	remove_button.pressed.connect(func(): _report(mill.set_parameter("enabled", false)))
 	var note := Label.new()
-	note.text = "All enabled saxophones share this reservoir through leather air hoses.\nLock the sails to stop pumping while instruments consume stored air."
+	note.text = "Reservoir -> manifold -> instrument hoses. Each outlet has a shutoff valve.\nLock the sails to stop pumping while instruments consume stored air."
 	layout.add_child(note)
 	sail_lock = CheckBox.new()
 	sail_lock.text = "Master lever: lock sails (stop pumping)"
@@ -83,11 +89,17 @@ func _ready() -> void:
 	_row(layout, "Reservoir pressure").add_child(pressure)
 	reading = Label.new()
 	layout.add_child(reading)
+	var outlet_label := Label.new()
+	outlet_label.text = "Manifold outlets (checked = open)"
+	layout.add_child(outlet_label)
+	outlet_rows = VBoxContainer.new()
+	layout.add_child(outlet_rows)
 	message = Label.new()
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(message)
 	pressed.connect(func(): placing = false; _refresh(); MenuWindow.open(dialog))
 	mill.changed.connect(_refresh)
+	app.get_node("Instruments").changed.connect(_refresh)
 	call_deferred("_refresh")
 
 
@@ -131,7 +143,34 @@ func _refresh() -> void:
 	pressure.value = float(mill.state.pressure) * 100.0
 	var speed: float = mill.rotor_speed(mill.wind_strength()) if mill.state.enabled else 0.0
 	reading.text = "Pressure: %.1f%%    Wind: %.2f    Sails: %.2f rad/s\nPump: %.1f%%/s    Instrument demand: %.1f%%/s" % [pressure.value, mill.wind_strength(), speed, speed / mill.ROTATION_RATE * mill.PUMP_RATE * 100.0, mill.air_demand() * 100.0]
+	_refresh_outlets(locked)
 	refreshing = false
+
+
+func _refresh_outlets(locked: bool) -> void:
+	var present := {}
+	for receiver in app.get_node("Instruments").objects:
+		if receiver.instrument_type != "saxophone":
+			continue
+		var id: String = receiver.instrument_id
+		present[id] = true
+		if not outlet_buttons.has(id):
+			var button := CheckBox.new()
+			button.tooltip_text = "Closed outlets stop sound and air consumption; hail can still move the instrument key."
+			outlet_rows.add_child(button)
+			button.toggled.connect(func(value):
+				if not refreshing:
+					_report(mill.set_outlet_open(id, value))
+			)
+			outlet_buttons[id] = button
+		var button: CheckBox = outlet_buttons[id]
+		button.text = receiver.instrument_label + ("" if receiver.enabled else " (instrument off)")
+		button.disabled = locked or not mill.state.enabled
+		button.set_pressed_no_signal(not mill.state.closed_outlets.has(id))
+	for id in outlet_buttons.keys():
+		if not present.has(id):
+			outlet_buttons[id].queue_free()
+			outlet_buttons.erase(id)
 
 
 func _report(error: String) -> void:

@@ -30,6 +30,10 @@ func _run() -> void:
 	var controls = scene.windmill_controls
 	mill.set_process(false)
 	check(not mill.visible and mill.rotor == null and mill.state == Windmill.DEFAULTS, "the windmill is disabled and allocates no geometry by default")
+	for invalid in [["water"], ["sax", "sax"], [42], "sax"]:
+		var candidate: Dictionary = Windmill.DEFAULTS.duplicate(true)
+		candidate.closed_outlets = invalid
+		check(not Windmill.validate(candidate).is_empty(), "invalid or duplicate outlet identities are rejected")
 	var island = scene.get_node("Island")
 	var water = scene.ocean.get_node("Water")
 	var beach := Vector3.ZERO
@@ -184,6 +188,13 @@ func _run() -> void:
 	check(is_equal_approx(mill.state.pressure, expected), "two saxophones deplete one reservoir by their combined demand")
 	mill.render_frame()
 	check(mill.hoses.size() == 2 and consumers[0].pressure == consumers[1].pressure, "both consumers have hoses and receive the same pressure")
+	check(mill.manifold != null and mill.outlets.size() == 2, "the manifold has an outlet for each saxophone")
+	controls.outlet_buttons[consumers[0].instrument_id].button_pressed = false
+	check(consumers[0].pressure == 0.0 and consumers[1].pressure > 0.0 and is_equal_approx(mill.air_demand(), 0.12), "closing one UI outlet isolates only its instrument and demand")
+	check(is_equal_approx(mill.outlets[consumers[0].instrument_id].get_node("ValveHandle").rotation.y, PI / 2.0), "the physical outlet handle shows the closed state")
+	controls.outlet_buttons[consumers[0].instrument_id].button_pressed = true
+	check(is_equal_approx(mill.air_demand(), 0.24), "opening the outlet restores shared demand")
+	check(not mill.set_outlet_open("missing", false).is_empty(), "unknown outlets are rejected")
 	if not args.is_empty():
 		var target: Vector3 = mill.global_position + Vector3(5, 3, 1)
 		camera.global_position = target + Vector3(12, 8, 22)
@@ -192,15 +203,19 @@ func _run() -> void:
 			await process_frame
 		await RenderingServer.frame_post_draw
 		check(root.get_texture().get_image().save_png(args[0]) == OK, "save connected saxophones and locked windmill for visual inspection")
+	check(mill.set_outlet_open(consumers[0].instrument_id, false).is_empty(), "close an outlet before disabling its instrument")
 	consumers[0].set_enabled(false)
+	mill.render_frame()
+	check(mill.state.closed_outlets.has(consumers[0].instrument_id) and mill.outlets.has(consumers[0].instrument_id) and not mill.hoses.has(consumers[0].instrument_id), "disabled instruments retain their closed outlet but lose their hose")
 	check(is_equal_approx(mill.air_demand(), 0.12), "disabled instruments stop consuming air")
 	scene._toggle_preview_pause()
 	check(mill.air_demand() == 0.0, "global pause stops instrument demand")
+	check(not mill.set_outlet_open(consumers[0].instrument_id, true).is_empty() and not mill.outlet_open(consumers[0].instrument_id), "preview pause rejects outlet edits without changing valve state")
 	scene._toggle_preview_pause()
 	for sax in consumers:
 		check(manager.remove_instrument(sax.instrument_id).is_empty(), "remove shared-reservoir consumer")
 	mill.render_frame()
-	check(mill.hoses.is_empty() and mill.air_demand() == 0.0, "removing consumers cleans up hoses and demand")
+	check(mill.hoses.is_empty() and mill.outlets.is_empty() and mill.state.closed_outlets.is_empty() and mill.air_demand() == 0.0, "removing consumers cleans up hoses, manifold outlets, valve settings and demand")
 	controls.sail_lock.button_pressed = false
 	var filled: float = mill.state.pressure
 	controls.fields.wind_multiplier.value = 0.0
@@ -260,7 +275,8 @@ func _run() -> void:
 	check(performance.apply_at(0.0, scene).is_empty() and mill.visible and is_equal_approx(mill.state.pressure, 0.2) and mill.state.sails_locked, "backward seeking restores the original windmill and locked lever")
 	var legacy: Dictionary = saved.duplicate(true)
 	legacy.windmill.erase("sails_locked")
-	check(settings._apply(scene, legacy, {}, {}).is_empty() and not mill.state.sails_locked, "older windmill settings default to unlocked sails")
+	legacy.windmill.erase("closed_outlets")
+	check(settings._apply(scene, legacy, {}, {}).is_empty() and not mill.state.sails_locked and mill.state.closed_outlets.is_empty(), "older windmill settings default to unlocked sails and open outlets")
 	legacy.erase("windmill")
 	check(settings._apply(scene, legacy, {}, {}).is_empty() and not mill.visible and not mill.replaying, "older scene settings disable the prototype and exit replay")
 	scene.queue_free()

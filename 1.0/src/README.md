@@ -658,9 +658,11 @@ Esc cancels without adding an instrument; right mouse still flies while choosing
 the spot. Water or unsuitable ground is rejected so you can try another spot.
 Use **View selected** to frame it, then **Drop hail** to strike its
 key. Place a windmill through **Windmill...** to supply it with air. All enabled
-saxophones automatically connect to that windmill's reservoir through visible
-leather hoses. The instrument panel shows the shared pressure rather than a
-temporary pressure slider. An absent windmill or empty reservoir is silent;
+saxophones automatically connect through the windmill's visible manifold and
+leather hoses. In **Windmill...**, use **Manifold outlets (checked = open)** to
+shut off individual instruments. The instrument panel shows the shared pressure
+or a closed-outlet message rather than a temporary pressure slider. An absent
+windmill, empty reservoir or closed outlet is silent;
 hail still moves the key. Manual hail holds the key for 0.8 seconds.
 
 Cloud MIDI can target and calibrate to the saxophone like other instruments,
@@ -673,14 +675,17 @@ synthesized reed-like tone, not a recorded or physically modeled saxophone.
 
 Held notes draw air from the shared reservoir, including the short release
 envelope. Loudness follows reservoir pressure; recharging can resume a still-held
-note. Cloud pause stops that cloud's air demand, and preview pause freezes both
+note. Closing an outlet stops that instrument's sound and air consumption without
+releasing its key; reopening can resume a still-held note. Cloud pause stops that cloud's air demand, and preview pause freezes both
 the instrument and windmill. Disabling or removing a saxophone stops its demand
 and removes its hose. Hoses follow instrument and windmill movement, but are
-visual connections, not terrain-colliding pipes.
+visual connections, not terrain-colliding pipes. Disabled saxophones retain their
+outlet settings; removing an instrument removes its outlet.
 
-Scene settings save the reservoir and sail lock. Older saxophone settings still
+Scene settings save the reservoir, sail lock and outlet valves. Older settings
+without outlet valves default to all outlets open. Older saxophone settings still
 load, but their temporary pressure value is no longer used. Performance takes
-record key movement, reservoir pressure, sail-lock state and live audio for
+record key movement, reservoir pressure, sail-lock state, outlet valves and live audio for
 replay, without consuming air again.
 
 ### Upright piano
@@ -2262,9 +2267,20 @@ weather wind continues. Unlock the lever to resume pumping. The panel reports
 sail speed, pump rate, instrument demand and reservoir pressure. Several
 saxophones share the same supply, so simultaneous notes drain it faster.
 
+Air flows from the reservoir into a distribution manifold on wooden stands,
+then through a separate leather hose to each enabled saxophone. Use
+**Manifold outlets (checked = open)** to isolate one instrument without changing
+the others. Each visible wooden valve handle aligns with its outlet when open
+and turns across it when closed. To test isolation, add two saxophones, charge
+the reservoir, lock the sails, close one outlet, and drop hail on each instrument.
+Only the open outlet supplies sound and consumes air. The manifold uses the same
+shared reservoir pressure; separate hose pressures are not simulated.
+
 The multiplier represents local wind exposure; it does not change the weather
 itself. Pressure and motion pause with the preview and are captured in
-performance takes. Older windmill settings default to unlocked sails. This is
+performance takes, including outlet changes and backward seeking. Outlet editing
+is locked during preview pause and offline replay/rendering. Older windmill
+settings default to unlocked sails and open outlets. This is
 a simplified visual and airflow model, not a physical pressure/acoustic
 simulation; the test valve itself produces no sound. Wind direction does not
 yet affect the sails.

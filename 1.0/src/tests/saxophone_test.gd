@@ -120,6 +120,9 @@ func _run() -> void:
 	mill.render_frame()
 	check(mill.hoses.has(sax.instrument_id), "the saxophone is visibly connected to the shared reservoir")
 	var hose: Node3D = mill.hoses[sax.instrument_id]
+	var first_segment: MeshInstance3D = hose.get_child(0)
+	var start: Vector3 = first_segment.to_global(Vector3(0, -0.5, 0))
+	check(start.distance_to(mill.outlets[sax.instrument_id].to_global(Vector3(0, 0, 0.35))) < 0.001, "the instrument hose starts at its manifold outlet")
 	var last_segment: MeshInstance3D = hose.get_child(15)
 	var end: Vector3 = last_segment.to_global(Vector3(0, 0.5, 0))
 	check(end.distance_to(sax.to_global(Vector3(-0.9, 6.0, 0))) < 0.001, "the hose reaches the saxophone mouthpiece")
@@ -143,6 +146,12 @@ func _run() -> void:
 	for frame in audio.get_buffer(audio.get_frames_available()):
 		peak = maxf(peak, frame.length())
 	check(peak > 0.0001, "the synthesized saxophone produces actual audio")
+	check(mill.set_outlet_open(sax.instrument_id, false).is_empty(), "close the outlet during a real held note")
+	await ticks(3)
+	check(sax.key_pressed and sax.voices[0].stream_paused and sax.air_demand() == 0.0, "closing the outlet silences the tone and air use without releasing the key")
+	check(mill.set_outlet_open(sax.instrument_id, true).is_empty(), "reopen the outlet during the held note")
+	await ticks(3)
+	check(sax.key_pressed and not sax.voices[0].stream_paused and sax.air_demand() > 0.0, "reopening the outlet resumes a still-held note")
 	var filled: float = mill.state.pressure
 	mill.advance(0.25, mill.wind_strength())
 	check(mill.state.pressure < filled - 0.02, "a real held note draws air from the locked reservoir")
@@ -212,6 +221,7 @@ func _run() -> void:
 	check(sax.key_pressed and sax.remaining > 0.7 and sax.remaining <= sax.MANUAL_HOLD, "missing note-offs use the bounded manual hold")
 	score.stop()
 	var settings = preload("res://settings_file.gd").new()
+	check(mill.set_outlet_open(sax.instrument_id, false).is_empty(), "close the outlet before saving")
 	var saved: Dictionary = settings._snapshot(scene)
 	check(settings._validate(saved, scene).is_empty(), "saxophone and shared reservoir are valid scene settings")
 	var bad: Dictionary = saved.duplicate(true)
@@ -226,7 +236,8 @@ func _run() -> void:
 			item.pressure = 0.35
 	check(settings._apply(scene, legacy, {}, {}).is_empty(), "older saxophone settings still load")
 	sax = manager.get_instrument(sax.instrument_id)
-	check(is_equal_approx(sax.pressure, mill.state.pressure) and mill.state.sails_locked, "old temporary pressure is ignored and the shared reservoir and lock round-trip")
+	check(sax.pressure == 0.0 and mill.state.closed_outlets.has(sax.instrument_id) and mill.state.sails_locked, "scene settings restore the closed manifold valve and sail lock while ignoring old temporary pressure")
+	check(mill.set_outlet_open(sax.instrument_id, true).is_empty(), "open the restored outlet before capture")
 	hail.clear()
 	var prefix := ProjectSettings.globalize_path("user://sax-test-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var path := prefix + ".json"
@@ -236,7 +247,11 @@ func _run() -> void:
 	check(capture.start(path, scene).is_empty(), "start a saxophone performance take")
 	check(sax.drop(manual).is_empty(), "play the saxophone during capture")
 	await wait_contacts(6)
-	await ticks(75)
+	await ticks(5)
+	check(mill.set_outlet_open(sax.instrument_id, false).is_empty(), "record closing the outlet")
+	await ticks(10)
+	check(mill.set_outlet_open(sax.instrument_id, true).is_empty(), "record reopening the outlet")
+	await ticks(60)
 	capture.stop()
 	mill.set_process(false)
 	var take = preload("res://take_file.gd").new()
@@ -246,7 +261,14 @@ func _run() -> void:
 		check(mill.state.pressure < before_capture - 0.05 and take.data.performance[0].windmill.sails_locked, "the take captures the locked reservoir while live playing drains it")
 		var pressed_time := -1.0
 		var released_time := -1.0
+		var closed_time := -1.0
+		var reopened_time := -1.0
 		for frame in take.data.performance:
+			if frame.has("windmill"):
+				if frame.windmill.get("closed_outlets", []).has(sax.instrument_id):
+					closed_time = float(frame.time)
+				elif closed_time >= 0.0 and reopened_time < 0.0:
+					reopened_time = float(frame.time)
 			if frame.get("saxophones", {}).get(sax.instrument_id, false):
 				pressed_time = float(frame.time)
 			elif pressed_time >= 0.0 and released_time < 0.0:
@@ -260,6 +282,11 @@ func _run() -> void:
 			check(take.apply_at(pressed_time, scene).is_empty() and sax.key_pressed and not sax.voices[0].playing, "replay restores the pressed key without retriggering audio")
 			check(take.apply_at(released_time, scene).is_empty() and not sax.key_pressed, "replay restores key release")
 			check(take.apply_at(pressed_time, scene).is_empty() and sax.key_pressed, "backward seeking restores the saxophone key")
+		check(closed_time >= 0.0 and reopened_time > closed_time, "the take records outlet closing and reopening")
+		if closed_time >= 0.0 and reopened_time > closed_time:
+			check(take.apply_at(closed_time, scene).is_empty() and not mill.outlet_open(sax.instrument_id), "take replay restores the closed valve")
+			check(take.apply_at(reopened_time, scene).is_empty() and mill.outlet_open(sax.instrument_id), "take replay restores the reopened valve")
+			check(take.apply_at(closed_time, scene).is_empty() and not mill.outlet_open(sax.instrument_id), "backward seeking restores manifold isolation")
 		for file in [path, take.audio_path]:
 			if FileAccess.file_exists(file):
 				check(DirAccess.remove_absolute(file) == OK, "clean up saxophone take output")

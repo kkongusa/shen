@@ -3,10 +3,12 @@ extends Node3D
 signal changed
 
 const Bonfire = preload("res://bonfire.gd")
+const Instruments = preload("res://instruments.gd")
 const DEFAULTS := {
 	"enabled": false, "position": [0.0, 0.0, 0.0], "heading": 0.0,
 	"wind_multiplier": 1.0, "air_release": 0.0, "pressure": 0.0, "angle": 0.0,
 	"sails_locked": false,
+	"closed_outlets": [],
 }
 const PUMP_RATE := 0.18
 const LEAK_RATE := 0.012
@@ -29,6 +31,9 @@ var iron: StandardMaterial3D
 var gauge_material: StandardMaterial3D
 var brake_lever: Node3D
 var hoses := {}
+var manifold: Node3D
+var manifold_rail: MeshInstance3D
+var outlets := {}
 
 
 func _ready() -> void:
@@ -40,6 +45,14 @@ static func validate(data: Variant) -> String:
 		return "Invalid windmill settings."
 	if not data.get("sails_locked", false) is bool:
 		return "Invalid windmill sail lock."
+	var closed: Variant = data.get("closed_outlets", [])
+	if not closed is Array or closed.size() > Instruments.MAX_INSTRUMENTS:
+		return "Invalid manifold outlet valves."
+	var ids := {}
+	for id in closed:
+		if not Instruments.valid_id(id) or ids.has(id):
+			return "Invalid or duplicate manifold outlet identity."
+		ids[id] = true
 	if not data.get("position") is Array or data.position.size() != 3:
 		return "Invalid windmill position."
 	for coordinate in data.position:
@@ -130,6 +143,27 @@ func air_demand() -> float:
 	return demand
 
 
+func outlet_open(id: String) -> bool:
+	return state.enabled and not state.closed_outlets.has(id)
+
+
+func set_outlet_open(id: String, value: bool) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	var receiver = get_parent().get_node("Instruments").get_instrument(id)
+	if receiver == null or receiver.instrument_type != "saxophone":
+		return "The selected manifold outlet has no saxophone."
+	if value:
+		state.closed_outlets.erase(id)
+	elif not state.closed_outlets.has(id):
+		state.closed_outlets.append(id)
+	receiver.refresh_pause()
+	render_frame()
+	changed.emit()
+	return ""
+
+
 func advance(delta: float, wind: float) -> void:
 	var speed := rotor_speed(wind)
 	state.angle = fposmod(float(state.angle) + speed * delta, TAU)
@@ -152,6 +186,7 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 		return error
 	state = data.duplicate(true)
 	state.sails_locked = data.get("sails_locked", false)
+	state.closed_outlets = data.get("closed_outlets", []).duplicate()
 	replaying = replay
 	render_frame()
 	changed.emit()
@@ -252,6 +287,17 @@ func _build() -> void:
 	add_child(brake_lever)
 	_box(brake_lever, "LeverArm", Vector3(0.10, 0.8, 0.10), Vector3(0, 0.4, 0), iron)
 	_box(brake_lever, "WoodenGrip", Vector3(0.4, 0.12, 0.15), Vector3(0, 0.8, 0), wood)
+	manifold = Node3D.new()
+	manifold.name = "AirManifold"
+	manifold.position = Vector3(4.5, 1.05, 2.0)
+	add_child(manifold)
+	manifold_rail = _box(manifold, "DistributionRail", Vector3(2.0, 0.22, 0.22), Vector3.ZERO, iron)
+	for x in [-0.5, 0.5]:
+		_box(manifold, "WoodenStand", Vector3(0.15, 1.0, 0.15), Vector3(x, -0.5, 0), wood)
+	var inlet_start := Vector3(4.5, 1.6, 0.75)
+	var inlet_end := manifold.position
+	var inlet := _cylinder(self, "ManifoldInlet", 0.12, inlet_start.distance_to(inlet_end), (inlet_start + inlet_end) * 0.5, iron)
+	inlet.basis = Basis(Quaternion(Vector3.UP, (inlet_end - inlet_start).normalized()))
 
 
 func render_frame() -> void:
@@ -284,11 +330,32 @@ func render_frame() -> void:
 
 func _render_hoses() -> void:
 	var instruments = get_parent().get_node("Instruments")
-	var connected := {}
+	var saxophones: Array[Node3D] = []
 	for receiver in instruments.objects:
-		if receiver.instrument_type != "saxophone" or not receiver.enabled or not state.enabled:
-			continue
+		if receiver.instrument_type == "saxophone":
+			saxophones.append(receiver)
+	manifold_rail.scale.x = maxf(1.0, saxophones.size() * 0.25)
+	var present := {}
+	var connected := {}
+	for slot in saxophones.size():
+		var receiver: Node3D = saxophones[slot]
 		var id: String = receiver.instrument_id
+		present[id] = true
+		if not state.enabled:
+			continue
+		if not outlets.has(id):
+			var outlet := Node3D.new()
+			outlet.name = "InstrumentOutlet"
+			manifold.add_child(outlet)
+			var tube := _cylinder(outlet, "OutletTube", 0.09, 0.35, Vector3(0, 0, 0.175), iron)
+			tube.rotation.x = PI / 2.0
+			_box(outlet, "ValveHandle", Vector3(0.12, 0.1, 0.4), Vector3(0, 0.2, 0.175), wood)
+			outlets[id] = outlet
+		var outlet: Node3D = outlets[id]
+		outlet.position = Vector3((slot - (saxophones.size() - 1) * 0.5) * 0.5, 0, 0)
+		outlet.get_node("ValveHandle").rotation.y = 0.0 if outlet_open(id) else PI / 2.0
+		if not receiver.enabled:
+			continue
 		connected[id] = true
 		if not hoses.has(id):
 			var hose := Node3D.new()
@@ -300,7 +367,7 @@ func _render_hoses() -> void:
 			hoses[id] = hose
 		var hose: Node3D = hoses[id]
 		hose.show()
-		var start := to_global(Vector3(4.5, 1.6, 0.75))
+		var start := outlet.to_global(Vector3(0, 0, 0.35))
 		var end: Vector3 = receiver.to_global(Vector3(-0.9, 6.0, 0))
 		for index in hose.get_child_count():
 			var from := start.lerp(end, float(index) / 16.0) + Vector3.UP * sin(PI * float(index) / 16.0)
@@ -316,3 +383,11 @@ func _render_hoses() -> void:
 		if not connected.has(id):
 			hoses[id].queue_free()
 			hoses.erase(id)
+	for id in outlets.keys():
+		if not present.has(id):
+			outlets[id].queue_free()
+			outlets.erase(id)
+	if not replaying:
+		for id in state.closed_outlets.duplicate():
+			if not present.has(id):
+				state.closed_outlets.erase(id)

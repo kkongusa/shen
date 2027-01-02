@@ -10,7 +10,7 @@ const AIR_USE_RATE := 0.12
 @onready var reservoir = $"../Windmill"
 var pressure: float:
 	get:
-		return float(reservoir.state.pressure) if reservoir.state.enabled else 0.0
+		return float(reservoir.state.pressure) if reservoir.outlet_open(instrument_id) else 0.0
 var key: AnimatableBody3D
 var key_visual: MeshInstance3D
 var key_pressed := false
@@ -39,7 +39,7 @@ func set_enabled(value: bool) -> String:
 
 
 func air_demand() -> float:
-	if not enabled or not note_active or paused or hail_system.replaying:
+	if not enabled or not note_active or paused or hail_system.replaying or not reservoir.outlet_open(instrument_id):
 		return 0.0
 	var emitter: Node = note_emitter.get_ref() if note_emitter != null else null
 	if had_emitter and (not is_instance_valid(emitter) or emitter.paused):
