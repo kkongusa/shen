@@ -926,7 +926,30 @@ This is manual performance control, not the deferred high-level animation DSL.
 
 #### Weather presets and song cues
 
-The performance panel offers four art-directed looks, without a full
+The **Weather...** panel provides direct controls for wind speed (0-50 m/s),
+wind travel heading, cloud coverage, snowfall, fog density, and sky/horizon/cloud
+colors. Apply a preset first to enable weather. Wind heading uses world
+coordinates: 0 degrees travels toward -Z, 90 toward +X; it is not the
+meteorological "wind from" direction. A heading selected at zero speed is
+retained when wind resumes.
+
+Direct edits apply immediately to the existing shared weather state. They do
+not cancel transitions of unrelated properties, and a new preset transitions
+to its own values. **Snowfall (%)** sets precipitation independently of the
+preset; **Snow strength multiplier (%)** scales it, matching the existing
+Performance snow control. Snow remains decorative, separate from MIDI hail.
+The dedicated panel defaults to a 10-second transition; the existing
+Performance preset controls remain available and use the same weather object.
+
+This is the first stage of shared-weather control. Wind already affects drifting
+sky clouds, decorative snow and the windmill through its existing weather
+connection. Ocean FFT wind settings remain independent until a later stage;
+the existing ocean and music-driven wave behavior is unchanged. The new shared
+wind API uses m/s, with 10 m/s per legacy weather-vector unit as an artistic
+calibration, preserving existing preset motion and saved scenes rather than
+claiming a measured physical simulation.
+
+The panels offer four art-directed looks, without a full
 meteorological simulation:
 
 - **Clear Day:** blue sky, sparse drifting clouds, high warm sunlight and gentler
@@ -972,8 +995,9 @@ replaces volumetric fog while weather is active to keep GPU cost bounded.
 
 Weather is off at startup unless restored from imported scene settings or a
 main-header **Save as default** snapshot.
-**Export settings / Import settings** preserve the active look, transition,
-snow amount and seed; older settings without weather remain supported.
+**Export settings / Import settings** preserve the active look, direct edits,
+transition, snow amount and seed; older settings without weather remain supported.
+Recorded weather tracks retain these edits and wind drift during replay.
 Mood's **Save as default** saves the pre-weather mood, not the active weather cue.
 
 ##### Composing the sun for a beach or hut view

@@ -166,7 +166,7 @@ func _ready() -> void:
 	_toggle(layout, "ring_out", "Full sample ring-out (global)", func(value): hail.full_ring_out = value)
 	row = _row(layout, "Weather")
 	weather_choice = OptionButton.new()
-	for title in ["Clear Day", "Winter Snow", "Sunrise", "Moonlit Night"]:
+	for title in app.get_node("Weather").PRESET_NAMES:
 		weather_choice.add_item(title)
 	weather_choice.tooltip_text = "Preset for the next Apply. Active weather is shown in the status below."
 	row.add_child(weather_choice)

@@ -45,6 +45,7 @@ enum Mode { MIDI, AUDIO }
 @onready var cloud_controls = $Controls/Panel/Layout/SettingsButtons/Clouds
 @onready var instruments = $Instruments
 @onready var weather = $Weather
+@onready var weather_controls = $Controls/Panel/Layout/SettingsButtons/Weather
 @onready var bonfire = $Bonfire
 @onready var bonfire_controls = $Controls/Panel/Layout/SettingsButtons/Bonfire
 @onready var windmill = $Windmill

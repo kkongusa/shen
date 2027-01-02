@@ -1,4 +1,4 @@
-[gd_scene load_steps=41 format=3]
+[gd_scene load_steps=42 format=3]
 
 [ext_resource type="PackedScene" path="res://ocean_demo.tscn" id="1"]
 [ext_resource type="Script" path="res://waves1.gd" id="2"]
@@ -40,6 +40,7 @@
 [ext_resource type="Script" path="res://sign_controls.gd" id="38"]
 [ext_resource type="Script" path="res://windmill.gd" id="39"]
 [ext_resource type="Script" path="res://windmill_controls.gd" id="40"]
+[ext_resource type="Script" path="res://weather_controls.gd" id="41"]
 
 [node name="Waves1" type="Node"]
 script = ExtResource("2")
@@ -203,6 +204,11 @@ script = ExtResource("18")
 layout_mode = 2
 text = "Performance..."
 script = ExtResource("26")
+
+[node name="Weather" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
+layout_mode = 2
+text = "Weather..."
+script = ExtResource("41")
 
 [node name="Bonfire" type="Button" parent="Controls/Panel/Layout/SettingsButtons"]
 layout_mode = 2

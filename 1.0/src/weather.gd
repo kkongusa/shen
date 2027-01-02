@@ -8,6 +8,8 @@ const FLAKES := 6144
 const Moon = preload("res://moon.gd")
 const StarSky = preload("res://star_sky.gd")
 const PRESETS := ["clear_day", "winter_snow", "sunrise", "moonlit_night"]
+const PRESET_NAMES := ["Clear Day", "Winter Snow", "Sunrise", "Moonlit Night"]
+const WIND_METRES_PER_UNIT := 10.0
 const COLORS := ["sky_top", "sky_horizon", "cloud_color", "sun_color", "fog_color", "water_color", "foam_color"]
 const RANGES := {
 	"elevation": [-15.0, 85.0], "azimuth": [-360.0, 360.0], "sun_energy": [0.0, 3.0],
@@ -35,6 +37,7 @@ var seed_value := 7341
 var clock := 0.0
 var fixed_step := false
 var wind_offset := Vector2.ZERO
+var calm_wind_heading := 0.0
 var elapsed := 0.0
 var duration := 0.0
 var snow_strength := 1.0
@@ -192,7 +195,59 @@ func reset() -> void:
 	sun_appearance = SUN_APPEARANCE_DEFAULTS.duplicate()
 	moon.state = Moon.DEFAULTS.duplicate(true)
 	transition_held = false
+	calm_wind_heading = 0.0
 	changed.emit()
+
+
+func wind_velocity_mps() -> Vector2:
+	var wind: Array = current_look().wind if enabled else [0.3, 0.1]
+	return Vector2(wind[0], wind[1]) * WIND_METRES_PER_UNIT
+
+
+func wind_heading_degrees() -> float:
+	var velocity := wind_velocity_mps()
+	return calm_wind_heading if velocity.is_zero_approx() else fposmod(rad_to_deg(atan2(velocity.x, -velocity.y)), 360.0)
+
+
+func set_wind(speed: float, heading: float) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not enabled:
+		return "Enable weather by applying a preset before adjusting wind."
+	if not _number(speed, 0.0, 50.0) or not _number(heading, 0.0, 360.0):
+		return "Wind speed must be between 0 and 50 m/s and heading between 0 and 360 degrees."
+	_advance(Time.get_ticks_usec())
+	var angle := deg_to_rad(heading)
+	var velocity := Vector2(sin(angle), -cos(angle)) * speed / WIND_METRES_PER_UNIT
+	from.wind = [velocity.x, velocity.y]
+	target.wind = from.wind.duplicate()
+	calm_wind_heading = fposmod(heading, 360.0)
+	_apply()
+	changed.emit()
+	return ""
+
+
+func set_look_parameter(key: String, value: Variant) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	if not enabled:
+		return "Enable weather by applying a preset before adjusting its appearance."
+	if key in COLORS:
+		if not _vector(value, 3, 0.0, 1.0):
+			return "Weather colors must contain three values between 0 and 1."
+	elif key in ["coverage", "snow", "fog_density"]:
+		if not _number(value, RANGES[key][0], RANGES[key][1]):
+			return "Invalid weather " + key
+	else:
+		return "Unknown or read-only weather appearance parameter: " + key
+	_advance(Time.get_ticks_usec())
+	from[key] = value.duplicate() if value is Array else value
+	target[key] = value.duplicate() if value is Array else value
+	_apply()
+	changed.emit()
+	return ""
 
 
 func set_star_settings(value: Dictionary) -> String:
@@ -645,6 +700,7 @@ func settings_snapshot() -> Dictionary:
 		"enabled": enabled, "preset": preset, "seed": seed_value,
 		"clock": clock, "elapsed": elapsed, "duration": duration,
 		"wind_offset": [wind_offset.x, wind_offset.y],
+		"calm_wind_heading": calm_wind_heading,
 		"snow_strength": snow_strength, "from": from.duplicate(true), "target": target.duplicate(true),
 		"base_sun_rotation": [base_rotation.x, base_rotation.y, base_rotation.z],
 		"sun_position": sun_position.duplicate(), "transition_held": transition_held,
@@ -665,6 +721,8 @@ static func validate_settings(data: Variant) -> String:
 		return "Invalid weather timing, seed or base sun."
 	if not _vector(data.get("wind_offset"), 2, -1000000000.0, 1000000000.0):
 		return "Invalid weather wind offset."
+	if not _number(data.get("calm_wind_heading", 0.0), 0.0, 360.0):
+		return "Invalid calm-weather wind heading."
 	if data.has("transition_held") and not data.transition_held is bool:
 		return "Invalid weather hold state."
 	if data.has("sun_position"):
@@ -753,6 +811,7 @@ func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.
 	from = data.from.duplicate(true)
 	target = data.target.duplicate(true)
 	wind_offset = Vector2(data.wind_offset[0], data.wind_offset[1])
+	calm_wind_heading = data.get("calm_wind_heading", 0.0)
 	if enabled:
 		if transition_held:
 			var wind: Array = current_look().wind
