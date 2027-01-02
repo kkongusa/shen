@@ -2,6 +2,7 @@ extends SceneTree
 
 var failures := 0
 var contacts := 0
+var contact_notes: Array[int] = []
 
 
 func check(condition: bool, message: String) -> void:
@@ -25,6 +26,16 @@ func wait_contacts(count: int) -> void:
 	while contacts < count and Time.get_ticks_msec() < deadline:
 		await ticks(1)
 	check(contacts >= count, "the hailstone physically reaches the saxophone")
+
+
+func spectral_power(samples: PackedVector2Array, frequency: float) -> float:
+	var real := 0.0
+	var imaginary := 0.0
+	for index in samples.size():
+		var phase := TAU * frequency * index / AudioServer.get_mix_rate()
+		real += samples[index].x * cos(phase)
+		imaginary += samples[index].x * sin(phase)
+	return real * real + imaginary * imaginary
 
 
 func _run() -> void:
@@ -112,8 +123,9 @@ func _run() -> void:
 	var hail = scene.get_node("Hail")
 	var manual: Array[int] = []
 	hail.collided.connect(func(_stone, receiver, note):
-		if receiver == sax and note == 60:
+		if receiver == sax:
 			contacts += 1
+			contact_notes.append(note)
 	)
 	controls.select_instance(sax.instrument_id)
 	check(controls.pressure_row.visible and controls.sax_pressure is ProgressBar and not controls.drop_button.disabled, "instrument controls show read-only reservoir supply and manual hail")
@@ -132,7 +144,10 @@ func _run() -> void:
 	check(end.distance_to(sax.to_global(Vector3(-0.9, 6.0, 0))) < 0.001, "the hose follows saxophone movement")
 	sax.move_receiver(sax.global_position - Vector3(3, 0, 0))
 	mill.render_frame()
-	check(sax.launch_points().size() == 1 and sax.launch_points().has(60), "only concert C4 is mapped")
+	check(sax.launch_points().size() == 13 and sax.launch_points().has(60) and sax.launch_points().has(72), "all chromatic concert C4-C5 levers are mapped")
+	var profile: Dictionary = sax.cloud_fit_profile(Transform3D(sax.global_basis.orthonormalized(), sax.hail_placement(0.0)))
+	check(not profile.has("error") and profile.targets.size() == 13 and profile.bounds.size.x >= 19.0, "cloud fitting includes the complete lever rack and all note surfaces")
+	check(controls.notes.item_count == 13 and not controls.notes.disabled and controls.chord_button.disabled, "manual controls offer all 13 notes without a chord action")
 	check(not sax.key_pressed and not sax.voices[0].playing, "no sound or key action occurs before impact")
 	var audio := AudioEffectCapture.new()
 	audio.buffer_length = 4.0
@@ -141,6 +156,7 @@ func _run() -> void:
 	check(sax.drop(manual).is_empty(), "drop a real hailstone onto the saxophone key")
 	await wait_contacts(1)
 	check(sax.key_pressed and sax.voices[0].playing and sax.remaining > 0.0, "physical contact opens the key and starts a sustained tone")
+	check(sax.voices[0].global_position.distance_to(sax.to_global(Vector3(1.4, 3.5, 0))) < 0.001, "sound comes from the saxophone bell rather than the remote lever")
 	await ticks(10)
 	var peak := 0.0
 	for frame in audio.get_buffer(audio.get_frames_available()):
@@ -179,14 +195,14 @@ func _run() -> void:
 	hail.clear()
 	var cloud_index: int = scene.get_node("Clouds").create_cloud()
 	var score = scene.get_node("Clouds").emitters[cloud_index]
-	check(score.set_target(sax.instrument_id).is_empty() and score.place_above_target().is_empty(), "a cloud calibrates to the saxophone's one-note launch map")
+	check(score.set_target(sax.instrument_id).is_empty() and score.place_above_target().is_empty(), "a cloud calibrates to the saxophone's full launch map")
 	score.source_notes = [
 		{"time": 0.2, "note": 60, "velocity": 100, "channel": 0, "key_duration": 1.0, "duration": 2.0},
-		{"time": 0.3, "note": 62, "velocity": 100, "channel": 0, "key_duration": 1.0},
+		{"time": 0.3, "note": 74, "velocity": 100, "channel": 0, "key_duration": 1.0},
 	]
 	score.duration = 2.5
 	score._filter_notes()
-	check(score.notes.size() == 1 and score.skipped_range == 1, "MIDI notes outside C4 are skipped")
+	check(score.notes.size() == 1 and score.skipped_range == 1, "MIDI notes outside C4-C5 are skipped")
 	check(score.play().is_empty(), "start MIDI-directed saxophone hail")
 	await wait_contacts(3)
 	check(sax.key_pressed and sax.remaining > 0.9 and sax.remaining <= 1.0, "MIDI impact uses key-held duration, not pedal-extended duration")
@@ -220,6 +236,52 @@ func _run() -> void:
 	await wait_contacts(5)
 	check(sax.key_pressed and sax.remaining > 0.7 and sax.remaining <= sax.MANUAL_HOLD, "missing note-offs use the bounded manual hold")
 	score.stop()
+	score.source_notes = [
+		{"time": 0.2, "note": 60, "velocity": 100, "channel": 0, "key_duration": 1.0},
+		{"time": 0.45, "note": 64, "velocity": 100, "channel": 0, "key_duration": 0.6},
+		{"time": 0.7, "note": 72, "velocity": 100, "channel": 0, "key_duration": 0.3},
+		{"time": 0.8, "note": 59, "velocity": 100, "channel": 0, "key_duration": 0.3},
+		{"time": 0.9, "note": 73, "velocity": 100, "channel": 0, "key_duration": 0.3},
+	]
+	score.duration = 1.5
+	score._filter_notes()
+	check(score.notes.size() == 3 and score.skipped_range == 2, "MIDI accepts low, middle and high notes but skips both range boundaries")
+	var next_contact := contacts + 1
+	check(score.play().is_empty(), "play a chromatic-range MIDI melody")
+	await wait_contacts(next_contact)
+	check(sax.active_note == 60 and sax.key_pressed, "MIDI C4 strikes its own lever")
+	await wait_contacts(next_contact + 1)
+	check(sax.active_note == 64 and sax.remaining > 0.5 and sax.remaining <= 0.6 and sax.levers[0].rotation.x == 0.0, "a later MIDI E4 takes over and releases the earlier lever")
+	await wait_contacts(next_contact + 2)
+	check(sax.active_note == 72 and sax.remaining > 0.2 and sax.remaining <= 0.3 and sax.voices.size() == 1, "MIDI C5 takes over with its own duration and only one voice")
+	score.stop()
+	var below_range: Array[int] = [-1]
+	var above_range: Array[int] = [13]
+	var chord: Array[int] = [0, 4]
+	var low_lever: Array[int] = [0]
+	var high_lever: Array[int] = [12]
+	check(not sax.drop(below_range).is_empty() and not sax.drop(above_range).is_empty() and not sax.drop(chord).is_empty(), "manual hail rejects invalid levers and chords")
+	for note in range(60, 73):
+		hail.clear()
+		audio.clear_buffer()
+		var index := note - 60
+		controls.notes.select(index)
+		controls.notes.item_selected.emit(index)
+		next_contact = contacts + 1
+		controls.drop_button.pressed.emit()
+		await wait_contacts(next_contact)
+		check(contact_notes.back() == note and sax.active_note == note and sax.key_pressed, "selected test hail physically strikes note %d" % note)
+		check(is_equal_approx(sax.levers[index].rotation.x, 0.25) and sax.voices.size() == 1, "the selected hinged lever and single voice are active")
+		await ticks(10)
+		check(is_equal_approx(sax.air_demand(), sax.AIR_USE_RATE), "playing note %d uses one voice worth of air" % note)
+		var samples := audio.get_buffer(audio.get_frames_available())
+		if note == 60 or note == 72:
+			var frequency := 261.625565 if note == 60 else 523.251131
+			var other_frequency := 523.251131 if note == 60 else 261.625565
+			check(not samples.is_empty() and spectral_power(samples, frequency) > spectral_power(samples, other_frequency) * 3.0, "actual audio has the correct octave for note %d" % note)
+	hail.clear()
+	sax.set_note_labels_visible(false)
+	check(sax.note_labels.all(func(label): return not label.visible), "saxophone note labels can be hidden")
 	var settings = preload("res://settings_file.gd").new()
 	check(mill.set_outlet_open(sax.instrument_id, false).is_empty(), "close the outlet before saving")
 	var saved: Dictionary = settings._snapshot(scene)
@@ -229,25 +291,38 @@ func _run() -> void:
 		if item.id == sax.instrument_id:
 			item.pressure = INF
 	check(not settings._validate(bad, scene).is_empty(), "invalid saved pressure is rejected")
+	bad = saved.duplicate(true)
+	for item in bad.instruments:
+		if item.id == sax.instrument_id:
+			item.manual_note = 73
+	check(not settings._validate(bad, scene).is_empty(), "saved manual notes outside the saxophone range are rejected")
 	var legacy: Dictionary = saved.duplicate(true)
 	for item in legacy.instruments:
 		if item.id == sax.instrument_id:
 			check(not item.has("pressure"), "new settings do not store a temporary saxophone supply")
 			item.pressure = 0.35
+			item.erase("manual_note")
+			item.erase("note_labels")
 	check(settings._apply(scene, legacy, {}, {}).is_empty(), "older saxophone settings still load")
 	sax = manager.get_instrument(sax.instrument_id)
+	check(sax.manual_note == 60 and sax.note_labels_visible, "older saxophone settings default to C4 and visible labels")
 	check(sax.pressure == 0.0 and mill.state.closed_outlets.has(sax.instrument_id) and mill.state.sails_locked, "scene settings restore the closed manifold valve and sail lock while ignoring old temporary pressure")
+	check(settings._apply(scene, saved, {}, {}).is_empty() and sax.manual_note == 72 and not sax.note_labels_visible, "scene settings restore selected C5 and hidden labels")
 	check(mill.set_outlet_open(sax.instrument_id, true).is_empty(), "open the restored outlet before capture")
 	hail.clear()
 	var prefix := ProjectSettings.globalize_path("user://sax-test-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var path := prefix + ".json"
 	var capture = scene.take_capture
+	sax.drop_height = 0.5
 	mill.set_process(true)
 	var before_capture: float = mill.state.pressure
 	check(capture.start(path, scene).is_empty(), "start a saxophone performance take")
-	check(sax.drop(manual).is_empty(), "play the saxophone during capture")
-	await wait_contacts(6)
+	next_contact = contacts + 1
+	check(sax.drop(low_lever).is_empty(), "play C4 during capture")
+	await wait_contacts(next_contact)
 	await ticks(5)
+	check(sax.drop(high_lever).is_empty(), "play C5 during capture")
+	await wait_contacts(next_contact + 1)
 	check(mill.set_outlet_open(sax.instrument_id, false).is_empty(), "record closing the outlet")
 	await ticks(10)
 	check(mill.set_outlet_open(sax.instrument_id, true).is_empty(), "record reopening the outlet")
@@ -263,7 +338,15 @@ func _run() -> void:
 		var released_time := -1.0
 		var closed_time := -1.0
 		var reopened_time := -1.0
+		var low_time := -1.0
+		var high_time := -1.0
 		for frame in take.data.performance:
+			var note: Variant = frame.get("saxophones", {}).get(sax.instrument_id, false)
+			if note is float or note is int:
+				if int(note) == 60:
+					low_time = float(frame.time)
+				elif int(note) == 72:
+					high_time = float(frame.time)
 			if frame.has("windmill"):
 				if frame.windmill.get("closed_outlets", []).has(sax.instrument_id):
 					closed_time = float(frame.time)
@@ -275,9 +358,25 @@ func _run() -> void:
 				released_time = float(frame.time)
 		check(pressed_time >= 0.0 and released_time > pressed_time, "the take records the pressed and released key")
 		check(take.data.impact_events.any(func(event): return event.type == "saxophone" and event.note == 60), "the take records the actual saxophone impact")
+		check(take.data.impact_events.any(func(event): return event.type == "saxophone" and event.note == 72), "the take records the upper-octave saxophone impact")
 		var malformed: Array = take.data.performance.duplicate(true)
 		malformed[0].saxophones = {sax.instrument_id: 1}
 		check(not preload("res://performance_take.gd").validate(malformed, take.data.duration, scene, take.data.settings).is_empty(), "take validation rejects invalid saxophone key state")
+		malformed[0].saxophones = {sax.instrument_id: 73}
+		check(not preload("res://performance_take.gd").validate(malformed, take.data.duration, scene, take.data.settings).is_empty(), "take validation rejects out-of-range saxophone notes")
+		check(low_time >= 0.0 and high_time > low_time, "the take preserves the selected pitch across note changes")
+		if low_time >= 0.0 and high_time > low_time:
+			check(take.apply_at(low_time, scene).is_empty() and sax.key_pressed and sax.active_note == 60, "replay restores the C4 lever")
+			check(take.apply_at(high_time, scene).is_empty() and sax.key_pressed and sax.active_note == 72 and sax.levers[0].rotation.x == 0.0 and not sax.voices[0].playing, "replay restores only the C5 lever without retriggering sound")
+			check(take.apply_at(low_time, scene).is_empty() and sax.key_pressed and sax.active_note == 60, "backward seeking restores the earlier pitch")
+			var old_frames: Array = take.data.performance.duplicate(true)
+			for frame in old_frames:
+				if frame.get("saxophones", {}).has(sax.instrument_id):
+					frame.saxophones[sax.instrument_id] = true
+			var performance = preload("res://performance_take.gd").new()
+			check(preload("res://performance_take.gd").validate(old_frames, take.data.duration, scene, take.data.settings).is_empty(), "older boolean saxophone takes remain valid")
+			performance.frames = old_frames
+			check(performance.apply_at(high_time, scene).is_empty() and sax.key_pressed and sax.active_note == 60, "older boolean key poses replay as concert C4")
 		if pressed_time >= 0.0 and released_time > pressed_time:
 			check(take.apply_at(pressed_time, scene).is_empty() and sax.key_pressed and not sax.voices[0].playing, "replay restores the pressed key without retriggering audio")
 			check(take.apply_at(released_time, scene).is_empty() and not sax.key_pressed, "replay restores key release")
@@ -293,5 +392,5 @@ func _run() -> void:
 	AudioServer.remove_bus_effect(AudioServer.get_bus_index(sax.audio_bus), 1)
 	scene.queue_free()
 	await process_frame
-	print("One-note saxophone: ", "PASS" if failures == 0 else "FAIL")
+	print("Chromatic saxophone: ", "PASS" if failures == 0 else "FAIL")
 	quit(0 if failures == 0 else 1)

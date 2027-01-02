@@ -650,14 +650,17 @@ The recorded kit hits are derived from Lars Muldjord's MuldjordKit,
 assembled by FreePats, under CC BY 4.0; see
 [sample provenance and modifications](../../assets/muldjord-kit/README.md).
 
-### One-note saxophone prototype
+### Chromatic saxophone prototype
 
-In **Instruments...**, select **Saxophone (one note)** and choose **Add
+In **Instruments...**, select **Saxophone (C4-C5)** and choose **Add
 instrument**, then left-click dry, fairly level island ground to place it.
 Esc cancels without adding an instrument; right mouse still flies while choosing
 the spot. Water or unsuitable ground is rejected so you can try another spot.
-Use **View selected** to frame it, then **Drop hail** to strike its
-key. Place a windmill through **Windmill...** to supply it with air. All enabled
+Use **View selected** to frame it, select a note from the C4-C5 picker, then
+**Drop hail** to strike its lever. There are 13 chromatic concert-pitch notes
+(MIDI 60-72), each with a hinged lever on a wooden rack and a brass linkage to
+the saxophone. **Show note labels** toggles the labels. Place a windmill through
+**Windmill...** to supply it with air. All enabled
 saxophones automatically connect through the windmill's visible manifold and
 leather hoses. In **Windmill...**, use **Manifold outlets (checked = open)** to
 shut off individual instruments. The instrument panel shows the shared pressure
@@ -665,28 +668,38 @@ or a closed-outlet message rather than a temporary pressure slider. An absent
 windmill, empty reservoir or closed outlet is silent;
 hail still moves the key. Manual hail holds the key for 0.8 seconds.
 
-Cloud MIDI can target and calibrate to the saxophone like other instruments,
-but this prototype only accepts concert C4 (MIDI 60); other notes are skipped.
-The key acts only after actual hail contact and stays down for the MIDI
+Cloud MIDI can target and calibrate to all 13 levers like other instruments;
+notes outside concert C4-C5 are skipped. Recalibrate clouds that still have a
+saved one-note launch map to target the new levers.
+The lever acts only after actual hail contact and stays down for the MIDI
 key-held duration, excluding sustain-pedal extension. A missing note-off uses
 the 0.8-second manual hold; a zero-length note produces no sustained tone.
-Repeated strikes retrigger the single voice. The timbre is an original,
-synthesized reed-like tone, not a recorded or physically modeled saxophone.
+The instrument is monophonic: the latest impact releases the earlier lever and
+takes over the single voice with its own pitch and held duration. An older note
+does not resume when the new note ends. Manual chord drops are rejected.
+The timbre uses the original synthesized reed-like tone, pitch-shifted across
+the octave; it is not a recorded or physically modeled saxophone. These are
+separate note levers, not authentic combination-based saxophone fingering.
 
 Held notes draw air from the shared reservoir, including the short release
 envelope. Loudness follows reservoir pressure; recharging can resume a still-held
 note. Closing an outlet stops that instrument's sound and air consumption without
-releasing its key; reopening can resume a still-held note. Cloud pause stops that cloud's air demand, and preview pause freezes both
+releasing its key; reopening can resume a still-held note. Each note uses the same
+single-voice air demand, rather than drawing air for every lever. Cloud pause
+stops that cloud's air demand, and preview pause freezes both
 the instrument and windmill. Disabling or removing a saxophone stops its demand
 and removes its hose. Hoses follow instrument and windmill movement, but are
 visual connections, not terrain-colliding pipes. Disabled saxophones retain their
 outlet settings; removing an instrument removes its outlet.
 
-Scene settings save the reservoir, sail lock and outlet valves. Older settings
+Scene settings save the selected test note, note-label visibility, reservoir,
+sail lock and outlet valves. Older saxophone settings default to C4 and visible
+labels. Older settings
 without outlet valves default to all outlets open. Older saxophone settings still
 load, but their temporary pressure value is no longer used. Performance takes
-record key movement, reservoir pressure, sail-lock state, outlet valves and live audio for
-replay, without consuming air again.
+record the selected note and lever movement, reservoir pressure, sail-lock state,
+outlet valves and live audio for replay, without consuming air again. Backward
+seeking restores the earlier lever; older boolean-only key poses replay as C4.
 
 ### Upright piano
 

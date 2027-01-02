@@ -684,7 +684,7 @@ func _drop() -> void:
 	_commit_focus()
 	var selected := receiver()
 	var notes: Array[int] = []
-	if selected.instrument_type in ["mallet", "piano"]:
+	if selected.instrument_type in ["mallet", "piano", "saxophone"]:
 		notes.append(selected.manual_note - selected.FIRST_NOTE)
 	_report(selected.drop(notes))
 

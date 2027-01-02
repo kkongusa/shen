@@ -12,7 +12,7 @@ const Emergence = preload("res://instrument_emergence.gd")
 const Glow = preload("res://instrument_glow.gd")
 const PreferencesFile = preload("res://preferences_file.gd")
 const TYPES := {"mallet": Mallet, "drum": Drum, "piano": Piano, "drum_kit": DrumKit, "saxophone": Saxophone}
-const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad", "piano": "Upright piano", "drum_kit": "Acoustic drum kit", "saxophone": "Saxophone (one note)"}
+const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad", "piano": "Upright piano", "drum_kit": "Acoustic drum kit", "saxophone": "Saxophone (C4-C5)"}
 const MAX_INSTRUMENTS := 16
 
 var objects: Array[Node3D] = []
@@ -113,7 +113,7 @@ func settings_snapshot() -> Array:
 			"emergence": receiver.emergence.settings_snapshot(),
 			"glow": receiver.glow.settings.duplicate(true),
 		}
-		if receiver.instrument_type in ["mallet", "piano"]:
+		if receiver.instrument_type in ["mallet", "piano", "saxophone"]:
 			data.note_labels = receiver.note_labels_visible
 			data.manual_note = receiver.manual_note
 			if receiver.instrument_type == "mallet":
@@ -168,8 +168,14 @@ static func validate_settings(data: Variant) -> String:
 				return "Invalid manual instrument note."
 		elif item.type == "drum" and (not _vector(item.get("size"), 0.1, 80.0) or not _vector(item.get("offset"), -1000000.0, 1000000.0)):
 			return "Invalid drum dimensions."
-		elif item.type == "saxophone" and item.has("pressure") and not _number(item.pressure, 0.0, 1.0):
-			return "Invalid saxophone air pressure."
+		elif item.type == "saxophone":
+			if item.has("pressure") and not _number(item.pressure, 0.0, 1.0):
+				return "Invalid saxophone air pressure."
+			if not item.get("note_labels", true) is bool:
+				return "Invalid saxophone note labels."
+			var note: Variant = item.get("manual_note", Saxophone.FIRST_NOTE)
+			if not _number(note, Saxophone.FIRST_NOTE, Saxophone.LAST_NOTE) or float(note) != floorf(float(note)):
+				return "Invalid manual saxophone note."
 	return ""
 
 
@@ -245,6 +251,9 @@ func apply_settings(data: Array) -> String:
 			receiver.pad_bounds = AABB(Vector3(item.offset[0], item.offset[1], item.offset[2]), Vector3(item.size[0], item.size[1], item.size[2]))
 			if receiver.body != null:
 				receiver._rebuild()
+		elif item.type == "saxophone":
+			receiver.set_note_labels_visible(item.get("note_labels", true))
+			receiver.manual_note = int(item.get("manual_note", Saxophone.FIRST_NOTE))
 		error = receiver.set_enabled(item.enabled)
 		if not error.is_empty():
 			changed.emit()

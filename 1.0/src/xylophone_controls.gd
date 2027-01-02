@@ -189,10 +189,10 @@ func _ready() -> void:
 	_fill_notes()
 	octaves.item_selected.connect(func(_index):
 		_fill_notes()
-		if instrument != null and instrument.instrument_type in ["mallet", "piano"]:
-			instrument.manual_note = notes.get_selected_id() + Mallet.FIRST_NOTE
+		if instrument != null and instrument.instrument_type in ["mallet", "piano", "saxophone"]:
+			instrument.manual_note = notes.get_selected_id() + instrument.FIRST_NOTE
 	)
-	notes.item_selected.connect(func(_index): instrument.manual_note = notes.get_selected_id() + Mallet.FIRST_NOTE)
+	notes.item_selected.connect(func(_index): instrument.manual_note = notes.get_selected_id() + instrument.FIRST_NOTE)
 	drop_button = _button(actions, "Drop hail", func():
 		var indices: Array[int] = []
 		if instrument == null or instrument.instrument_type != "drum_kit":
@@ -414,8 +414,11 @@ func _rename() -> void:
 func _fill_notes() -> void:
 	notes.clear()
 	var octave := octaves.get_selected_id()
-	for note in range(maxi(Mallet.FIRST_NOTE, (octave + 1) * 12), mini(Mallet.LAST_NOTE + 1, (octave + 2) * 12)):
-		notes.add_item(Mallet.note_name(note), note - Mallet.FIRST_NOTE)
+	var saxophone: bool = instrument != null and instrument.instrument_type == "saxophone"
+	var first: int = instrument.FIRST_NOTE if saxophone else Mallet.FIRST_NOTE
+	var last: int = instrument.LAST_NOTE if saxophone else Mallet.LAST_NOTE
+	for note in range(first if saxophone else maxi(first, (octave + 1) * 12), last + 1 if saxophone else mini(last + 1, (octave + 2) * 12)):
+		notes.add_item(Mallet.note_name(note), note - first)
 
 
 func _button(parent: Node, title: String, action: Callable) -> Button:
@@ -520,7 +523,7 @@ func update_controls() -> void:
 	var mallet: bool = exists and instrument.instrument_type == "mallet"
 	var piano: bool = exists and instrument.instrument_type == "piano"
 	var saxophone: bool = exists and instrument.instrument_type == "saxophone"
-	var pitched := mallet or piano
+	var pitched := mallet or piano or saxophone
 	var available: bool = exists and instrument.enabled
 	var moving: bool = exists and instrument.emergence.is_active()
 	var playable: bool = available and instrument.emergence.is_playable()
@@ -547,20 +550,20 @@ func update_controls() -> void:
 			sound.select(instrument.sound_bank)
 		octaves.select(instrument.manual_note / 12 - 1)
 		_fill_notes()
-		notes.select(notes.get_item_index(instrument.manual_note - Mallet.FIRST_NOTE))
-	sound_info.text = "CC0 mallet samples: Versilian Studios / Sam Gossner." if mallet else ("CC0 upright piano samples: FreePats." if piano else ("Original synthesized reed tone (one concert C4)." if saxophone else ("Drum kit recordings: Lars Muldjord / FreePats (CC BY 4.0)." if exists and instrument.instrument_type == "drum_kit" else "Original synthesized drum sound.")))
+		notes.select(notes.get_item_index(instrument.manual_note - instrument.FIRST_NOTE))
+	sound_info.text = "CC0 mallet samples: Versilian Studios / Sam Gossner." if mallet else ("CC0 upright piano samples: FreePats." if piano else ("Original synthesized reed tone: concert C4-C5, one note at a time.\nEach note has a hail lever; the latest impact takes over." if saxophone else ("Drum kit recordings: Lars Muldjord / FreePats (CC BY 4.0)." if exists and instrument.instrument_type == "drum_kit" else "Original synthesized drum sound.")))
 	pressure_row.visible = saxophone
 	if saxophone:
 		_update_air_supply()
-	octaves.disabled = not available or not pitched
-	notes.disabled = octaves.disabled
+	octaves.visible = not saxophone
+	octaves.disabled = not available or not pitched or saxophone
+	notes.disabled = not available or not pitched
 	for button in [view_button, drop_button, place_button]:
 		button.disabled = not available or app.preview_paused
 	drop_button.disabled = not playable or app.preview_paused
 	place_button.disabled = not available or moving or app.preview_paused
-	for button in [octave_button, chord_button]:
-		button.disabled = not available or not pitched or app.preview_paused
-	chord_button.disabled = not playable or not pitched or app.preview_paused
+	octave_button.disabled = not available or not (mallet or piano) or app.preview_paused
+	chord_button.disabled = not playable or not (mallet or piano) or app.preview_paused
 	for key in emergence_inputs:
 		emergence_inputs[key].editable = exists and (not moving or key == "droplet_amount") and not app.get_node("OfflineExport").active
 		if exists:
