@@ -701,6 +701,26 @@ record the selected note and lever movement, reservoir pressure, sail-lock state
 outlet valves and live audio for replay, without consuming air again. Backward
 seeking restores the earlier lever; older boolean-only key poses replay as C4.
 
+#### Saxophone model boundary
+
+The existing prototype remains the only model in this stage; its appearance,
+note range, sound and saved scene/take format are unchanged. `saxophone.gd` owns
+the musical state, audio, note duration, air demand and replay-facing key state.
+Its child `saxophone_model.gd` owns the meshes, materials, collision surfaces,
+hinged levers, linkages, labels and camera framing.
+
+Each note has a model-owned `StrikePoint` marker and collision surface. Collisions
+identify the shared saxophone controller, not a separate instrument type.
+The model's `AirInlet` and `SoundOrigin` markers supply the hose attachment and
+audio position; `ViewTarget` supplies camera framing. Cloud fitting continues to
+use the model's actual mesh bounds and note targets. The model uses the existing
+instrument origin for placement.
+
+This establishes the geometry/interaction boundary for future blocky, stylized
+and detailed models, without adding a model picker or changing live geometry.
+Future model selection must preserve instrument identity and safely recalibrate
+dependent clouds; it is not implemented by this extraction.
+
 ### Upright piano
 
 Choose **Upright piano** and **Add instrument** in **Instruments...**. The note

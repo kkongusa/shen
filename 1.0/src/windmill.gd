@@ -368,7 +368,7 @@ func _render_hoses() -> void:
 		var hose: Node3D = hoses[id]
 		hose.show()
 		var start := outlet.to_global(Vector3(0, 0, 0.35))
-		var end: Vector3 = receiver.to_global(Vector3(-0.9, 6.0, 0))
+		var end: Vector3 = receiver.air_inlet_position()
 		for index in hose.get_child_count():
 			var from := start.lerp(end, float(index) / 16.0) + Vector3.UP * sin(PI * float(index) / 16.0)
 			var to := start.lerp(end, float(index + 1) / 16.0) + Vector3.UP * sin(PI * float(index + 1) / 16.0)

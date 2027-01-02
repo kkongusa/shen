@@ -1,9 +1,9 @@
 extends "res://impact_receiver.gd"
 
-const FIRST_NOTE := 60
-const LAST_NOTE := 72
-const NOTE_COUNT := LAST_NOTE - FIRST_NOTE + 1
-const Mallet = preload("res://xylophone.gd")
+const Model = preload("res://saxophone_model.gd")
+const FIRST_NOTE := Model.FIRST_NOTE
+const LAST_NOTE := Model.LAST_NOTE
+const NOTE_COUNT := Model.NOTE_COUNT
 const BASE_TONE_HZ := 20.0 * 44100.0 / 3371.0
 const MANUAL_HOLD := 0.8
 const ATTACK := 0.04
@@ -14,11 +14,7 @@ const AIR_USE_RATE := 0.12
 var pressure: float:
 	get:
 		return float(reservoir.state.pressure) if reservoir.outlet_open(instrument_id) else 0.0
-var keys: Array[AnimatableBody3D] = []
-var levers: Array[Node3D] = []
-var linkages: Array[MeshInstance3D] = []
-var linkage_ends: Array[Vector3] = []
-var note_labels: Array[Label3D] = []
+var model: Model
 var note_labels_visible := true
 var manual_note := FIRST_NOTE
 var active_note := FIRST_NOTE
@@ -37,12 +33,10 @@ func set_enabled(value: bool) -> String:
 		if emergence != null:
 			emergence.cancel("Instrument disabled.")
 		_stop_note()
-	elif keys.is_empty():
+	elif model == null:
 		_build()
 	enabled = value
 	visible = value
-	for key in keys:
-		key.collision_layer = HailSystem.RECEIVER_LAYER if value else 0
 	refresh_hail_collisions()
 	return ""
 
@@ -56,97 +50,13 @@ func air_demand() -> float:
 	return AIR_USE_RATE * envelope
 
 
-func _material(color: Color, metallic: float) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.metallic = metallic
-	material.roughness = 0.28 if metallic > 0 else 0.8
-	return material
-
-
-func _tube(parent: Node3D, from: Vector3, to: Vector3, bottom: float, top: float, material: Material) -> MeshInstance3D:
-	var visual := MeshInstance3D.new()
-	var mesh := CylinderMesh.new()
-	mesh.bottom_radius = bottom
-	mesh.top_radius = top
-	mesh.height = from.distance_to(to)
-	mesh.radial_segments = 24
-	visual.mesh = mesh
-	visual.material_override = material
-	parent.add_child(visual)
-	visual.position = (from + to) * 0.5
-	visual.basis = Basis(Quaternion(Vector3.UP, (to - from).normalized()))
-	return visual
-
-
 func _build() -> void:
 	build_audio("ShenSaxophone", 1)
 	tone = _reed_tone()
-	var brass := _material(Color(0.69, 0.42, 0.11), 0.8)
-	var dark := _material(Color(0.14, 0.09, 0.045), 0.3)
-	var ivory := _material(Color(0.9, 0.85, 0.68), 0.0)
-	_tube(self, Vector3(0, 1.25, 0), Vector3(0, 5.65, 0), 0.55, 0.28, brass)
-	_tube(self, Vector3(0, 1.25, 0), Vector3(0.25, 0.6, 0), 0.55, 0.52, brass)
-	_tube(self, Vector3(0.25, 0.6, 0), Vector3(1.05, 0.6, 0), 0.52, 0.48, brass)
-	_tube(self, Vector3(1.05, 0.6, 0), Vector3(1.4, 1.25, 0), 0.48, 0.45, brass)
-	_tube(self, Vector3(1.4, 1.25, 0), Vector3(1.4, 2.7, 0), 0.45, 0.7, brass)
-	_tube(self, Vector3(1.4, 2.7, 0), Vector3(1.4, 3.5, 0), 0.7, 1.1, brass)
-	_tube(self, Vector3(1.4, 3.5, 0), Vector3(1.4, 3.52, 0), 0.85, 0.85, dark)
-	_tube(self, Vector3(0, 5.65, 0), Vector3(-0.45, 6.0, 0), 0.28, 0.19, brass)
-	_tube(self, Vector3(-0.45, 6.0, 0), Vector3(-0.9, 6.0, 0), 0.19, 0.14, dark)
-	var wood := _material(Color(0.38, 0.20, 0.08), 0.0)
-	var rail := MeshInstance3D.new()
-	var rail_mesh := BoxMesh.new()
-	rail_mesh.size = Vector3(20, 0.25, 0.25)
-	rail.mesh = rail_mesh
-	rail.material_override = wood
-	rail.position = Vector3(0, 6.2, 1.45)
-	add_child(rail)
-	for x in [-9.5, 9.5]:
-		_tube(self, Vector3(x, 0.0, 1.45), Vector3(x, 6.2, 1.45), 0.12, 0.12, wood)
-	for index in NOTE_COUNT:
-		var note := FIRST_NOTE + index
-		var pad := Vector3(0.05, 1.8 + index * 0.28, 0.52)
-		_tube(self, pad - Vector3(0, 0, 0.12), pad, 0.14, 0.14, ivory)
-		var key := AnimatableBody3D.new()
-		key.name = "NoteLever%d" % note
-		key.sync_to_physics = false
-		key.collision_layer = 0
-		key.collision_mask = HailSystem.HAIL_LAYER
-		key.set_meta("hail_receiver", self)
-		key.set_meta("note", note)
-		key.position = Vector3((index - (NOTE_COUNT - 1) * 0.5) * 1.5, 6.35, 2.0)
-		add_child(key)
-		var collision := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = Vector3(1.2, 0.2, 1.2)
-		collision.shape = shape
-		key.add_child(collision)
-		var lever := Node3D.new()
-		lever.name = "HingedLever"
-		lever.position.z = -0.6
-		key.add_child(lever)
-		var visual := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-		mesh.size = shape.size
-		visual.mesh = mesh
-		visual.material_override = wood if Mallet.note_name(note).contains("#") else ivory
-		visual.position.z = 0.6
-		lever.add_child(visual)
-		_tube(self, key.position + Vector3(-0.5, 0, -0.6), key.position + Vector3(0.5, 0, -0.6), 0.045, 0.045, brass)
-		var label := Label3D.new()
-		label.text = Mallet.note_name(note)
-		label.font_size = 40
-		label.pixel_size = 0.006
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.position = Vector3(0, 0.25, 0.65)
-		label.visible = note_labels_visible
-		key.add_child(label)
-		note_labels.append(label)
-		keys.append(key)
-		levers.append(lever)
-		linkage_ends.append(pad)
-		linkages.append(_tube(self, key.position + Vector3(0, 0, 0.5), pad, 0.035, 0.035, brass))
+	model = Model.new()
+	model.name = "SaxophoneModel"
+	add_child(model)
+	model.build(self, note_labels_visible)
 
 
 static func _reed_tone() -> AudioStreamWAV:
@@ -169,17 +79,24 @@ static func _reed_tone() -> AudioStreamWAV:
 
 
 func launch_points() -> Dictionary:
-	var points := {}
-	for index in keys.size():
-		points[FIRST_NOTE + index] = keys[index].to_global(Vector3(0, 0.1 + HailSystem.RADIUS - 0.01, 0))
-	return points
+	return {} if model == null else model.launch_points()
 
 
 func playable_surfaces() -> Dictionary:
-	var surfaces := {}
-	for index in keys.size():
-		surfaces[FIRST_NOTE + index] = keys[index]
-	return surfaces
+	return {} if model == null else model.playable_surfaces()
+
+
+func air_inlet_position() -> Vector3:
+	return model.air_inlet.global_position
+
+
+func sound_origin_position() -> Vector3:
+	return model.sound_origin.global_position
+
+
+func refresh_hail_collisions() -> void:
+	if model != null:
+		model.set_hail_enabled(enabled and (emergence == null or emergence.accepts_hail()))
 
 
 func hail_placement(clearance: float) -> Vector3:
@@ -194,21 +111,14 @@ func drop(indices: Array[int] = []) -> String:
 	if indices.size() > 1:
 		return "The saxophone plays one note at a time. Choose one lever."
 	var index := manual_note - FIRST_NOTE if indices.is_empty() else indices[0]
-	if index < 0 or index >= keys.size():
+	if index < 0 or index >= NOTE_COUNT:
 		return "Invalid saxophone note lever."
 	var locations: Array[Vector3] = [launch_points()[FIRST_NOTE + index] + Vector3.UP * drop_height]
 	return hail_system.drop(locations)
 
 
 func focus_camera(_index: int = -1, _source_cloud: Node3D = null) -> void:
-	var target := to_global(Vector3(0.4, 3.4, 0))
-	var viewport_size := camera.get_viewport().get_visible_rect().size
-	var aspect := viewport_size.x / viewport_size.y
-	var half_fov := deg_to_rad(camera.fov) * 0.5
-	var horizontal_fov := half_fov if camera.keep_aspect == Camera3D.KEEP_WIDTH else atan(tan(half_fov) * aspect)
-	var distance := maxf(18.0, 11.0 / tan(horizontal_fov))
-	camera.global_position = target + global_basis * Vector3(0, 0.25, 1).normalized() * distance
-	camera.look_at(target, Vector3.UP)
+	model.focus_camera(camera)
 
 
 func receive_hail(body: Node, stone: RigidBody3D, speed: float, velocity: int) -> int:
@@ -231,7 +141,7 @@ func receive_hail(body: Node, stone: RigidBody3D, speed: float, velocity: int) -
 		var voice := voices[0]
 		voice.stream = tone
 		voice.pitch_scale = 440.0 * pow(2.0, float(note - 69) / 12.0) / BASE_TONE_HZ
-		voice.position = Vector3(1.4, 3.5, 0)
+		voice.global_position = sound_origin_position()
 		base_gain = STRIKE_GAIN_DB + linear_to_db(strength)
 		var conducted: bool = midi and had_emitter and is_instance_valid(emitter.conductor_owner) and emitter.instrument == self
 		if conducted:
@@ -249,22 +159,16 @@ func receive_hail(body: Node, stone: RigidBody3D, speed: float, velocity: int) -
 
 func set_note_labels_visible(value: bool) -> void:
 	note_labels_visible = value
-	for label in note_labels:
-		label.visible = value
+	if model != null:
+		model.set_note_labels_visible(value)
 
 
 func set_key_visual(value: bool, note: int = FIRST_NOTE) -> void:
 	key_pressed = value
 	if value:
 		active_note = note
-	for index in levers.size():
-		var lever := levers[index]
-		lever.rotation.x = 0.25 if value and FIRST_NOTE + index == active_note else 0.0
-		var from := keys[index].position + lever.transform * Vector3(0, 0, 1.1)
-		var to := linkage_ends[index]
-		var mesh: CylinderMesh = linkages[index].mesh
-		linkages[index].position = (from + to) * 0.5
-		linkages[index].basis = Basis(Quaternion(Vector3.UP, (to - from).normalized())) * Basis.from_scale(Vector3(1, from.distance_to(to) / mesh.height, 1))
+	if model != null:
+		model.set_key_visual(value, active_note)
 
 
 func _physics_process(delta: float) -> void:

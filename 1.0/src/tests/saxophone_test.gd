@@ -251,7 +251,7 @@ func _run() -> void:
 	await wait_contacts(next_contact)
 	check(sax.active_note == 60 and sax.key_pressed, "MIDI C4 strikes its own lever")
 	await wait_contacts(next_contact + 1)
-	check(sax.active_note == 64 and sax.remaining > 0.5 and sax.remaining <= 0.6 and sax.levers[0].rotation.x == 0.0, "a later MIDI E4 takes over and releases the earlier lever")
+	check(sax.active_note == 64 and sax.remaining > 0.5 and sax.remaining <= 0.6 and sax.model.levers[0].rotation.x == 0.0, "a later MIDI E4 takes over and releases the earlier lever")
 	await wait_contacts(next_contact + 2)
 	check(sax.active_note == 72 and sax.remaining > 0.2 and sax.remaining <= 0.3 and sax.voices.size() == 1, "MIDI C5 takes over with its own duration and only one voice")
 	score.stop()
@@ -271,7 +271,7 @@ func _run() -> void:
 		controls.drop_button.pressed.emit()
 		await wait_contacts(next_contact)
 		check(contact_notes.back() == note and sax.active_note == note and sax.key_pressed, "selected test hail physically strikes note %d" % note)
-		check(is_equal_approx(sax.levers[index].rotation.x, 0.25) and sax.voices.size() == 1, "the selected hinged lever and single voice are active")
+		check(is_equal_approx(sax.model.levers[index].rotation.x, 0.25) and sax.voices.size() == 1, "the selected hinged lever and single voice are active")
 		await ticks(10)
 		check(is_equal_approx(sax.air_demand(), sax.AIR_USE_RATE), "playing note %d uses one voice worth of air" % note)
 		var samples := audio.get_buffer(audio.get_frames_available())
@@ -280,8 +280,35 @@ func _run() -> void:
 			var other_frequency := 523.251131 if note == 60 else 261.625565
 			check(not samples.is_empty() and spectral_power(samples, frequency) > spectral_power(samples, other_frequency) * 3.0, "actual audio has the correct octave for note %d" % note)
 	hail.clear()
+	var original_model: Transform3D = sax.model.transform
+	var original_strike: Vector3 = sax.model.strike_points[12].position
+	var original_inlet: Vector3 = sax.model.air_inlet.position
+	var original_sound: Vector3 = sax.model.sound_origin.position
+	sax.model.transform = Transform3D(Basis(Vector3.UP, 0.2), Vector3(0.8, 0.4, -0.6))
+	sax.model.strike_points[12].position += Vector3(0.15, 0, 0.1)
+	sax.model.air_inlet.position += Vector3(0.4, 0.1, 0)
+	sax.model.sound_origin.position += Vector3(0.3, 0.2, 0)
+	mill.render_frame()
+	last_segment = mill.hoses[sax.instrument_id].get_child(15)
+	end = last_segment.to_global(Vector3(0, 0.5, 0))
+	check(end.distance_to(sax.model.air_inlet.global_position) < 0.001, "the hose uses the model's relocated inlet rather than a fixed controller offset")
+	check(score.calibrate().is_empty() and score.launch_map[72].distance_to(sax.model.strike_points[12].global_position) < 0.001, "cloud calibration uses the model's transformed strike marker")
+	next_contact = contacts + 1
+	check(sax.drop(high_lever).is_empty(), "drop hail on the shifted model's C5 lever")
+	await wait_contacts(next_contact)
+	check(contact_notes.back() == 72 and sax.key_pressed and sax.model.levers[12].rotation.x > 0.0, "model-owned collisions still report the musical controller and animate the correct lever")
+	check(sax.voices[0].global_position.distance_to(sax.model.sound_origin.global_position) < 0.001, "sound uses the model's relocated bell anchor")
+	hail.clear()
+	sax.model.transform = original_model
+	sax.model.strike_points[12].position = original_strike
+	sax.model.air_inlet.position = original_inlet
+	sax.model.sound_origin.position = original_sound
+	mill.render_frame()
+	check(score.calibrate().is_empty(), "restore the original launch layout before persistence checks")
+	check(sax.set_enabled(false).is_empty() and sax.model.keys.all(func(key): return key.collision_layer == 0), "disabling the controller disables all model-owned collision surfaces")
+	check(sax.set_enabled(true).is_empty() and sax.model.keys.all(func(key): return key.collision_layer == hail.RECEIVER_LAYER), "reenabling restores the model's playable surfaces")
 	sax.set_note_labels_visible(false)
-	check(sax.note_labels.all(func(label): return not label.visible), "saxophone note labels can be hidden")
+	check(sax.model.note_labels.all(func(label): return not label.visible), "saxophone note labels can be hidden")
 	var settings = preload("res://settings_file.gd").new()
 	check(mill.set_outlet_open(sax.instrument_id, false).is_empty(), "close the outlet before saving")
 	var saved: Dictionary = settings._snapshot(scene)
@@ -367,7 +394,7 @@ func _run() -> void:
 		check(low_time >= 0.0 and high_time > low_time, "the take preserves the selected pitch across note changes")
 		if low_time >= 0.0 and high_time > low_time:
 			check(take.apply_at(low_time, scene).is_empty() and sax.key_pressed and sax.active_note == 60, "replay restores the C4 lever")
-			check(take.apply_at(high_time, scene).is_empty() and sax.key_pressed and sax.active_note == 72 and sax.levers[0].rotation.x == 0.0 and not sax.voices[0].playing, "replay restores only the C5 lever without retriggering sound")
+			check(take.apply_at(high_time, scene).is_empty() and sax.key_pressed and sax.active_note == 72 and sax.model.levers[0].rotation.x == 0.0 and not sax.voices[0].playing, "replay restores only the C5 lever without retriggering sound")
 			check(take.apply_at(low_time, scene).is_empty() and sax.key_pressed and sax.active_note == 60, "backward seeking restores the earlier pitch")
 			var old_frames: Array = take.data.performance.duplicate(true)
 			for frame in old_frames:
