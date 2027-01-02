@@ -50,6 +50,7 @@ func _ready() -> void:
 	layout.add_child(tabs)
 	var waves := _tab(tabs, "Waves")
 	_note(waves, "Cascades are overlapping wave layers. Edits are staged until Apply.\nSave as default stores staged values for the next launch without applying.\nWater and foam colors remain in the main mood controls.")
+	_note(waves, "When shared weather wind is enabled, Weather... controls wind speed and direction.\nCascade wind settings are retained for legacy mode; swell, fetch and other controls still apply.")
 	cascades = TabContainer.new()
 	cascades.custom_minimum_size.y = 380
 	cascades.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -215,12 +216,20 @@ func defaults_snapshot() -> Dictionary:
 
 
 func update_controls() -> void:
+	for fields in cascade_fields:
+		fields.wind_speed.editable = not app.weather.controls_ocean_wind()
+		fields.wind_direction.editable = not app.weather.controls_ocean_wind()
 	var busy: bool = app.take_capture.active or app.offline_export.active or app.recorder.state != app.recorder.State.IDLE
 	apply_button.disabled = busy
 	if busy:
 		message.text = BUSY_MESSAGE
 	elif message.text == BUSY_MESSAGE:
 		message.text = ""
+
+
+func _process(_delta: float) -> void:
+	if dialog.visible:
+		update_controls()
 
 
 func _apply() -> void:

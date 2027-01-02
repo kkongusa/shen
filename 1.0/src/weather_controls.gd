@@ -14,6 +14,7 @@ var actions := {}
 var reading: Label
 var message: Label
 var refreshing := false
+var ocean_wind: CheckBox
 
 
 func _ready() -> void:
@@ -49,8 +50,15 @@ func _ready() -> void:
 	_button(row, "hold", "Hold weather", func(): weather.cancel(); _refresh())
 	_button(row, "off", "Weather off", func(): _report(weather.disable()))
 	var note := Label.new()
-	note.text = "Apply a preset to enable weather. Direct edits are immediate;\napplying another preset transitions to its settings.\nOcean wind controls remain independent during this first stage."
+	note.text = "Apply a preset to enable weather. Direct edits are immediate;\napplying another preset transitions to its settings.\nShared wind drives the sails; waves respond gradually."
 	layout.add_child(note)
+	ocean_wind = CheckBox.new()
+	ocean_wind.text = "Use shared weather wind for ocean waves"
+	layout.add_child(ocean_wind)
+	ocean_wind.toggled.connect(func(value):
+		if not refreshing:
+			_report(weather.set_ocean_wind_enabled(value))
+	)
 	_number(layout, "wind_speed", "Wind speed (m/s)", 50.0, 0.1)
 	_number(layout, "wind_heading", "Wind travel heading (degrees)", 360.0, 1.0)
 	fields.wind_heading.tooltip_text = "0 = toward world -Z; 90 = +X. This is the direction wind travels, not where it comes from."
@@ -133,6 +141,8 @@ func _refresh() -> void:
 		button.disabled = locked
 	presets.disabled = locked
 	seconds.editable = not locked
+	ocean_wind.disabled = locked
+	ocean_wind.set_pressed_no_signal(weather.ocean_wind_enabled)
 	var look: Dictionary = weather.current_look()
 	var values := {
 		"wind_speed": weather.wind_velocity_mps().length(),

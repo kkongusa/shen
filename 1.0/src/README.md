@@ -941,13 +941,27 @@ Performance snow control. Snow remains decorative, separate from MIDI hail.
 The dedicated panel defaults to a 10-second transition; the existing
 Performance preset controls remain available and use the same weather object.
 
-This is the first stage of shared-weather control. Wind already affects drifting
-sky clouds, decorative snow and the windmill through its existing weather
-connection. Ocean FFT wind settings remain independent until a later stage;
-the existing ocean and music-driven wave behavior is unchanged. The new shared
-wind API uses m/s, with 10 m/s per legacy weather-vector unit as an artistic
-calibration, preserving existing preset motion and saved scenes rather than
-claiming a measured physical simulation.
+**Use shared weather wind for ocean waves** connects the same weather wind to
+the ocean FFT spectra as well as the windmill, drifting sky clouds and snow.
+It is on for new weather sessions. Wave wind speed and travel direction ease
+toward the shared wind with a two-second response time, updating spectrum
+parameters at most twice per second. Changes reuse the existing GPU pipelines,
+maps, spectrum seeds and wave phases; they do not rebuild the whole generator.
+Calm wind lets the generated wind sea subside gradually, not instantly flatten.
+Fetch, swell, spread, detail, wave scales and music modulation remain available;
+this is an artistic wind-sea response, not an independent physical swell model.
+
+While shared wind is active, the Ocean panel's cascade wind fields are disabled.
+Their underlying settings are retained in scene exports and defaults. Turning
+the shared-wind checkbox off, or turning weather off, restores those settings.
+Older scenes and takes without this checkbox's saved state keep independent
+ocean wind until explicitly opted in. Saved scenes and weather tracks include
+the wave-response anchor so replay and backward seeking reproduce it.
+
+The shared wind API uses m/s, with 10 m/s per legacy weather-vector unit as an
+artistic calibration, preserving existing preset motion rather than claiming a
+measured physical simulation. Ocean direction conversion accounts for the
+vendor FFT's transposed axes and phase convention.
 
 The panels offer four art-directed looks, without a full
 meteorological simulation:
@@ -973,8 +987,9 @@ lighting and snow amount while clouds/flakes continue moving; **Off** hides snow
 and restores the preceding mood, sunlight orientation and unscaled wave settings.
 Weather owns sky/colors/brightness while enabled, so conflicting mood controls
 are disabled. Existing advanced ocean controls and music-driven wave response
-still compose with the weather's amplitude factor; changing weather wind does
-not rebuild FFT wind spectra. Preview pause freezes the weather clock too.
+still compose with the weather's amplitude factor. Shared wind updates FFT
+spectra without reallocating their GPU resources. Preview pause freezes the
+weather clock and wave-wind response too.
 
 The first activation replaces the original panoramic sky with a procedural sky.
 Weather clouds are part of that sky, not extra MIDI-emitting cloud objects.

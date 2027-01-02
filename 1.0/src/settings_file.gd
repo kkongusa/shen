@@ -123,6 +123,9 @@ func ocean_snapshot(app: Node) -> Dictionary:
 		var values := {"tile_length": [parameter.tile_length.x, parameter.tile_length.y]}
 		for field in CASCADE_FIELDS:
 			values[field] = parameter.get(field)
+		if app.weather.controls_ocean_wind():
+			values.wind_speed = app.weather.ocean_base_wind[i][0]
+			values.wind_direction = app.weather.ocean_base_wind[i][1]
 		if app.music.playing:
 			values.displacement_scale = app.baselines[i].displacement
 			values.foam_amount = app.baselines[i].foam
@@ -151,6 +154,9 @@ func _validate(data: Dictionary, app: Node) -> String:
 	})
 	if data.has("weather"):
 		var weather_error := Weather.validate_settings(data.weather)
+		if not weather_error.is_empty():
+			return weather_error
+		weather_error = Weather.validate_ocean_cascades(data.weather, app.ocean.get_node("Water").parameters.size())
 		if not weather_error.is_empty():
 			return weather_error
 	if data.has("bonfire"):
@@ -473,6 +479,10 @@ func apply_ocean(app: Node, ocean: Dictionary) -> void:
 	for field in OCEAN_OPTICS_DEFAULTS:
 		water.set(field, ocean.get(field, OCEAN_OPTICS_DEFAULTS[field]))
 	app.baselines.clear()
+	if app.weather.controls_ocean_wind():
+		app.weather.ocean_base_wind = []
+		for values in ocean.cascades:
+			app.weather.ocean_base_wind.append([values.wind_speed, values.wind_direction])
 	for i in water.parameters.size():
 		var parameter = water.parameters[i]
 		var values: Dictionary = ocean.cascades[i]
@@ -480,6 +490,8 @@ func apply_ocean(app: Node, ocean: Dictionary) -> void:
 		if parameter.tile_length != length:
 			parameter.tile_length = length
 		for field in CASCADE_FIELDS:
+			if field in ["wind_speed", "wind_direction"] and app.weather.controls_ocean_wind():
+				continue
 			if parameter.get(field) != values[field]:
 				parameter.set(field, values[field])
 		app.baselines.append({"displacement": values.displacement_scale, "foam": values.foam_amount})

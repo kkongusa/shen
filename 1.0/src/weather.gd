@@ -10,6 +10,8 @@ const StarSky = preload("res://star_sky.gd")
 const PRESETS := ["clear_day", "winter_snow", "sunrise", "moonlit_night"]
 const PRESET_NAMES := ["Clear Day", "Winter Snow", "Sunrise", "Moonlit Night"]
 const WIND_METRES_PER_UNIT := 10.0
+const OCEAN_WIND_INTERVAL := 0.5
+const OCEAN_WIND_RESPONSE := 2.0
 const COLORS := ["sky_top", "sky_horizon", "cloud_color", "sun_color", "fog_color", "water_color", "foam_color"]
 const RANGES := {
 	"elevation": [-15.0, 85.0], "azimuth": [-360.0, 360.0], "sun_energy": [0.0, 3.0],
@@ -38,6 +40,11 @@ var clock := 0.0
 var fixed_step := false
 var wind_offset := Vector2.ZERO
 var calm_wind_heading := 0.0
+var ocean_wind_enabled := true
+var ocean_base_wind: Array = []
+var ocean_start_wind: Array = []
+var ocean_wind_age := 0.0
+var ocean_start_elapsed := 0.0
 var elapsed := 0.0
 var duration := 0.0
 var snow_strength := 1.0
@@ -149,6 +156,7 @@ func set_preset(name: String, seconds: float = 10.0) -> String:
 	enabled = true
 	elapsed = 0.0
 	duration = seconds
+	_begin_ocean_wind()
 	transition_held = false
 	operation_active = seconds > 0.0
 	_ensure_resources()
@@ -196,6 +204,7 @@ func reset() -> void:
 	moon.state = Moon.DEFAULTS.duplicate(true)
 	transition_held = false
 	calm_wind_heading = 0.0
+	ocean_wind_enabled = true
 	changed.emit()
 
 
@@ -218,6 +227,7 @@ func set_wind(speed: float, heading: float) -> String:
 	if not _number(speed, 0.0, 50.0) or not _number(heading, 0.0, 360.0):
 		return "Wind speed must be between 0 and 50 m/s and heading between 0 and 360 degrees."
 	_advance(Time.get_ticks_usec())
+	_begin_ocean_wind()
 	var angle := deg_to_rad(heading)
 	var velocity := Vector2(sin(angle), -cos(angle)) * speed / WIND_METRES_PER_UNIT
 	from.wind = [velocity.x, velocity.y]
@@ -226,6 +236,75 @@ func set_wind(speed: float, heading: float) -> String:
 	_apply()
 	changed.emit()
 	return ""
+
+
+func set_ocean_wind_enabled(value: bool) -> String:
+	var error := _guard()
+	if not error.is_empty():
+		return error
+	_advance(Time.get_ticks_usec())
+	if value != ocean_wind_enabled:
+		_release_ocean_wind()
+		ocean_wind_enabled = value
+		_begin_ocean_wind()
+		_apply()
+		changed.emit()
+	return ""
+
+
+func controls_ocean_wind() -> bool:
+	return enabled and ocean_wind_enabled
+
+
+func _begin_ocean_wind() -> void:
+	if not controls_ocean_wind():
+		return
+	ocean_start_wind = []
+	for cascade in water.parameters:
+		ocean_start_wind.append([cascade.wind_speed, cascade.wind_direction])
+	if ocean_base_wind.is_empty():
+		ocean_base_wind = ocean_start_wind.duplicate(true)
+	ocean_wind_age = 0.0
+	ocean_start_elapsed = elapsed
+
+
+func _release_ocean_wind() -> void:
+	for index in ocean_base_wind.size():
+		var cascade = water.parameters[index]
+		if cascade.wind_speed != ocean_base_wind[index][0]:
+			cascade.wind_speed = ocean_base_wind[index][0]
+		if cascade.wind_direction != ocean_base_wind[index][1]:
+			cascade.wind_direction = ocean_base_wind[index][1]
+	ocean_base_wind.clear()
+	ocean_start_wind.clear()
+	ocean_wind_age = 0.0
+	ocean_start_elapsed = 0.0
+
+
+static func ocean_spectrum_heading(travel_heading: float) -> float:
+	# The vendor's transposed IFFT has positive temporal phase: waves travel opposite its k vector.
+	return wrapf(travel_heading + 90.0, -180.0, 180.0)
+
+
+func _apply_ocean_wind() -> void:
+	if not controls_ocean_wind():
+		return
+	var sampled_age := floorf(ocean_wind_age / OCEAN_WIND_INTERVAL + 0.000001) * OCEAN_WIND_INTERVAL
+	var weight := 1.0 - exp(-sampled_age / OCEAN_WIND_RESPONSE)
+	var look := current_look(elapsed if transition_held else minf(duration, ocean_start_elapsed + sampled_age))
+	var velocity := Vector2(look.wind[0], look.wind[1])
+	var speed := velocity.length() * WIND_METRES_PER_UNIT
+	var heading := calm_wind_heading if velocity.is_zero_approx() else rad_to_deg(atan2(velocity.x, -velocity.y))
+	var direction := ocean_spectrum_heading(heading)
+	for index in water.parameters.size():
+		var cascade = water.parameters[index]
+		var start: Array = ocean_start_wind[index]
+		var effective_speed: float = start[0] if sampled_age == 0.0 else maxf(0.0001, snappedf(lerpf(float(start[0]), speed, weight), 0.01))
+		var effective_direction: float = start[1] if sampled_age == 0.0 else wrapf(snappedf(rad_to_deg(lerp_angle(deg_to_rad(start[1]), deg_to_rad(direction), weight)), 0.1), -180.0, 180.0)
+		if cascade.wind_speed != effective_speed:
+			cascade.wind_speed = effective_speed
+		if cascade.wind_direction != effective_direction:
+			cascade.wind_direction = effective_direction
 
 
 func set_look_parameter(key: String, value: Variant) -> String:
@@ -373,6 +452,7 @@ func preview_sunrise(progress: float, seconds: float = 30.0) -> String:
 	enabled = true
 	duration = seconds
 	elapsed = seconds * progress
+	_begin_ocean_wind()
 	transition_held = true
 	operation_active = false
 	_apply()
@@ -545,8 +625,8 @@ func _seed_flakes() -> void:
 		snow.multimesh.set_instance_custom_data(index, Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
 
 
-func current_look() -> Dictionary:
-	var weight := 1.0 if duration == 0.0 else clampf(elapsed / duration, 0.0, 1.0)
+func current_look(at_elapsed: float = -1.0) -> Dictionary:
+	var weight := 1.0 if duration == 0.0 else clampf((elapsed if at_elapsed < 0.0 else at_elapsed) / duration, 0.0, 1.0)
 	weight = weight * weight * (3.0 - 2.0 * weight)
 	var result := {}
 	for key in _look("clear_day"):
@@ -626,6 +706,7 @@ func _apply() -> void:
 	if water.foam_color != foam_color:
 		water.foam_color = foam_color
 	wave_scale = look.wave_scale
+	_apply_ocean_wind()
 	snow.visible = look.snow * snow_strength > 0.001
 	snow_material.set_shader_parameter("weather_time", clock)
 	snow_material.set_shader_parameter("amount", look.snow * snow_strength)
@@ -640,6 +721,7 @@ func _apply() -> void:
 
 
 func _restore_base() -> void:
+	_release_ocean_wind()
 	moon.light.hide()
 	if snow != null:
 		snow.hide()
@@ -665,6 +747,8 @@ func _advance_time(delta: float) -> void:
 	if not enabled or paused or replaying:
 		return
 	clock = fmod(clock + delta, 86400.0)
+	if controls_ocean_wind():
+		ocean_wind_age = minf(ocean_wind_age + delta, 86400.0)
 	if stars.animate:
 		stars.elapsed = minf(float(stars.elapsed) + delta, 1000000000.0)
 	moon.advance(delta)
@@ -701,6 +785,11 @@ func settings_snapshot() -> Dictionary:
 		"clock": clock, "elapsed": elapsed, "duration": duration,
 		"wind_offset": [wind_offset.x, wind_offset.y],
 		"calm_wind_heading": calm_wind_heading,
+		"ocean_wind_enabled": ocean_wind_enabled,
+		"ocean_base_wind": ocean_base_wind.duplicate(true),
+		"ocean_start_wind": ocean_start_wind.duplicate(true),
+		"ocean_wind_age": ocean_wind_age,
+		"ocean_start_elapsed": ocean_start_elapsed,
 		"snow_strength": snow_strength, "from": from.duplicate(true), "target": target.duplicate(true),
 		"base_sun_rotation": [base_rotation.x, base_rotation.y, base_rotation.z],
 		"sun_position": sun_position.duplicate(), "transition_held": transition_held,
@@ -723,6 +812,20 @@ static func validate_settings(data: Variant) -> String:
 		return "Invalid weather wind offset."
 	if not _number(data.get("calm_wind_heading", 0.0), 0.0, 360.0):
 		return "Invalid calm-weather wind heading."
+	if not data.get("ocean_wind_enabled", false) is bool:
+		return "Invalid shared ocean wind mode."
+	if data.get("ocean_wind_enabled", false) and data.enabled:
+		for key in ["ocean_base_wind", "ocean_start_wind"]:
+			var winds: Variant = data.get(key)
+			if not winds is Array or winds.is_empty() or winds.size() > 16:
+				return "Invalid weather " + key
+			for wind in winds:
+				if not wind is Array or wind.size() != 2 or not _number(wind[0], 0.0001, 1000000.0) or not _number(wind[1], -360.0, 360.0):
+					return "Invalid weather " + key
+		if data.ocean_base_wind.size() != data.ocean_start_wind.size() or not _number(data.get("ocean_wind_age"), 0.0, 86400.0):
+			return "Invalid shared ocean wind response state."
+		if not _number(data.get("ocean_start_elapsed"), 0.0, 3600.0):
+			return "Invalid shared ocean wind transition anchor."
 	if data.has("transition_held") and not data.transition_held is bool:
 		return "Invalid weather hold state."
 	if data.has("sun_position"):
@@ -778,7 +881,19 @@ static func validate_track(track: Variant, seconds: float) -> String:
 	return "Missing initial weather state." if float(track[0].time) != 0.0 else ""
 
 
+static func validate_ocean_cascades(data: Dictionary, count: int) -> String:
+	if data.enabled and data.get("ocean_wind_enabled", false):
+		for key in ["ocean_base_wind", "ocean_start_wind"]:
+			var winds: Variant = data.get(key)
+			if not winds is Array or winds.size() != count:
+				return "Shared weather wind does not match this ocean's cascade count."
+	return ""
+
+
 func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.0) -> String:
+	var cascade_error := validate_ocean_cascades(data, water.parameters.size())
+	if not cascade_error.is_empty():
+		return cascade_error
 	var incoming: Variant = data.get("stars", StarSky.DEFAULTS if replay else stars)
 	if incoming.enabled:
 		var error := prepare_star_resources()
@@ -786,6 +901,8 @@ func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.
 			return error
 	operation_active = false
 	var was_enabled := enabled
+	if controls_ocean_wind() and not (data.enabled and data.get("ocean_wind_enabled", false)):
+		_release_ocean_wind()
 	if data.enabled:
 		_capture_base()
 	replaying = replay
@@ -812,6 +929,11 @@ func restore_settings(data: Dictionary, replay: bool = false, offset: float = 0.
 	target = data.target.duplicate(true)
 	wind_offset = Vector2(data.wind_offset[0], data.wind_offset[1])
 	calm_wind_heading = data.get("calm_wind_heading", 0.0)
+	ocean_wind_enabled = data.get("ocean_wind_enabled", false)
+	ocean_base_wind = data.get("ocean_base_wind", []).duplicate(true) if controls_ocean_wind() else []
+	ocean_start_wind = data.get("ocean_start_wind", []).duplicate(true) if controls_ocean_wind() else []
+	ocean_wind_age = minf(float(data.get("ocean_wind_age", 0.0)) + (offset if controls_ocean_wind() else 0.0), 86400.0)
+	ocean_start_elapsed = data.get("ocean_start_elapsed", 0.0)
 	if enabled:
 		if transition_held:
 			var wind: Array = current_look().wind

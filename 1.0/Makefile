@@ -49,6 +49,7 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/performance_take_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/weather_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/weather_controls_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/weather_ocean_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/stars_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/moon_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/bonfire_test.gd

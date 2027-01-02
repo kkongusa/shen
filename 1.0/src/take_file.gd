@@ -91,6 +91,10 @@ func load_take(path: String, scene: Node, require_audio: bool = true) -> String:
 		error = Weather.validate_track(take.get("weather_track"), float(take.duration))
 		if not error.is_empty():
 			return error
+		for entry in take.weather_track:
+			error = Weather.validate_ocean_cascades(entry.state, cascade_count)
+			if not error.is_empty():
+				return error
 	if take.has("score_camera"):
 		error = _validate_score_camera(take.score_camera, take.settings)
 		if not error.is_empty():
