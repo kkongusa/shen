@@ -650,6 +650,28 @@ The recorded kit hits are derived from Lars Muldjord's MuldjordKit,
 assembled by FreePats, under CC BY 4.0; see
 [sample provenance and modifications](../../assets/muldjord-kit/README.md).
 
+### One-note saxophone prototype
+
+In **Instruments...**, select **Saxophone (one note)** and choose **Add
+instrument**, then left-click dry, fairly level island ground to place it.
+Esc cancels without adding an instrument; right mouse still flies while choosing
+the spot. Water or unsuitable ground is rejected so you can try another spot.
+Use **View selected** to frame it, then **Drop hail** to strike its
+key. Its temporary air-pressure slider controls the strength of the sustained
+sound; zero pressure is silent. Manual hail holds the key for 0.8 seconds.
+
+Cloud MIDI can target and calibrate to the saxophone like other instruments,
+but this prototype only accepts concert C4 (MIDI 60); other notes are skipped.
+The key acts only after actual hail contact and stays down for the MIDI
+key-held duration, excluding sustain-pedal extension. A missing note-off uses
+the 0.8-second manual hold; a zero-length note produces no sustained tone.
+Repeated strikes retrigger the single voice. The timbre is an original,
+synthesized reed-like tone, not a recorded or physically modeled saxophone.
+
+The temporary pressure is saved with scene settings. Performance takes record
+the key movement and live audio for replay. This first-stage instrument is
+independent of the windmill and reservoir; no air hose is connected yet.
+
 ### Upright piano
 
 Choose **Upright piano** and **Add instrument** in **Instruments...**. The note

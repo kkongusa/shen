@@ -137,6 +137,7 @@ func _place() -> void:
 	if app.transform_tool != null:
 		app.transform_tool.close_tool()
 	app.bonfire_controls.placing = false
+	app.xylophone_controls.placing = false
 	app.torch_controls.placing = false
 	app.island_object_controls.placing = false
 	app.sign_controls.placing = false

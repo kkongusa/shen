@@ -735,6 +735,10 @@ func note_duration(id: String) -> float:
 	return float(pending.get(id, {}).get("duration", -1.0))
 
 
+func key_note_duration(id: String) -> float:
+	return float(pending.get(id, {}).get("key_duration", -1.0))
+
+
 func on_impact(stone: RigidBody3D, note: int, velocity: int) -> void:
 	on_impact_id(stone.get_meta("launch_id"), note, velocity)
 

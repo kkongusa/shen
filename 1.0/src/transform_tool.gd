@@ -215,6 +215,7 @@ func open_tool(target: Dictionary = {}) -> void:
 	app.torch_controls.placing = false
 	app.bonfire_controls.placing = false
 	app.windmill_controls.placing = false
+	app.xylophone_controls.placing = false
 	app.island_object_controls.placing = false
 	app.sign_controls.placing = false
 	for editor in [app.cloud_controls, app.xylophone_controls, app.torch_controls, app.bonfire_controls, app.windmill_controls, app.island_object_controls, app.swarm_controls, app.sign_controls]:
@@ -736,7 +737,7 @@ func _process(delta: float) -> void:
 	if not active:
 		return
 	var error: String = targets.global_error()
-	if not error.is_empty() or app.auto_flight.active or app.cloud_controls.moving or app.torch_controls.placing or app.bonfire_controls.placing or app.windmill_controls.placing or app.sign_controls.placing:
+	if not error.is_empty() or app.auto_flight.active or app.cloud_controls.moving or app.torch_controls.placing or app.bonfire_controls.placing or app.windmill_controls.placing or app.xylophone_controls.placing or app.sign_controls.placing:
 		close_tool()
 		if not error.is_empty():
 			_report(error)

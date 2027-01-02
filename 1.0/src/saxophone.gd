@@ -1,0 +1,260 @@
+extends "res://impact_receiver.gd"
+
+const FIRST_NOTE := 60
+const LAST_NOTE := 60
+const MANUAL_HOLD := 0.8
+const ATTACK := 0.04
+const RELEASE := 0.08
+
+var pressure := 1.0
+var key: AnimatableBody3D
+var key_visual: MeshInstance3D
+var key_pressed := false
+var note_active := false
+var remaining := 0.0
+var envelope := 0.0
+var base_gain := 0.0
+var note_emitter: WeakRef
+var had_emitter := false
+var tone: AudioStreamWAV
+
+
+func set_enabled(value: bool) -> String:
+	if not value:
+		if emergence != null:
+			emergence.cancel("Instrument disabled.")
+		_stop_note()
+	elif key == null:
+		_build()
+	enabled = value
+	visible = value
+	if key != null:
+		key.collision_layer = HailSystem.RECEIVER_LAYER if value else 0
+	refresh_hail_collisions()
+	return ""
+
+
+func set_pressure(value: float) -> String:
+	if not is_finite(value) or value < 0.0 or value > 1.0:
+		return "Air pressure must be between 0 and 1."
+	if hail_system.preview_paused or hail_system.replaying or get_parent().get_node("OfflineExport").active:
+		return "Resume the preview and stop replay or export before changing air pressure."
+	pressure = value
+	refresh_pause()
+	return ""
+
+
+func _material(color: Color, metallic: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.metallic = metallic
+	material.roughness = 0.28 if metallic > 0 else 0.8
+	return material
+
+
+func _tube(parent: Node3D, from: Vector3, to: Vector3, bottom: float, top: float, material: Material) -> void:
+	var visual := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.bottom_radius = bottom
+	mesh.top_radius = top
+	mesh.height = from.distance_to(to)
+	mesh.radial_segments = 24
+	visual.mesh = mesh
+	visual.material_override = material
+	parent.add_child(visual)
+	visual.position = (from + to) * 0.5
+	visual.basis = Basis(Quaternion(Vector3.UP, (to - from).normalized()))
+
+
+func _build() -> void:
+	build_audio("ShenSaxophone", 1)
+	tone = _reed_tone()
+	var brass := _material(Color(0.69, 0.42, 0.11), 0.8)
+	var dark := _material(Color(0.14, 0.09, 0.045), 0.3)
+	var ivory := _material(Color(0.9, 0.85, 0.68), 0.0)
+	_tube(self, Vector3(0, 1.25, 0), Vector3(0, 5.65, 0), 0.55, 0.28, brass)
+	_tube(self, Vector3(0, 1.25, 0), Vector3(0.25, 0.6, 0), 0.55, 0.52, brass)
+	_tube(self, Vector3(0.25, 0.6, 0), Vector3(1.05, 0.6, 0), 0.52, 0.48, brass)
+	_tube(self, Vector3(1.05, 0.6, 0), Vector3(1.4, 1.25, 0), 0.48, 0.45, brass)
+	_tube(self, Vector3(1.4, 1.25, 0), Vector3(1.4, 2.7, 0), 0.45, 0.7, brass)
+	_tube(self, Vector3(1.4, 2.7, 0), Vector3(1.4, 3.5, 0), 0.7, 1.1, brass)
+	_tube(self, Vector3(1.4, 3.5, 0), Vector3(1.4, 3.52, 0), 0.85, 0.85, dark)
+	_tube(self, Vector3(0, 5.65, 0), Vector3(-0.45, 6.0, 0), 0.28, 0.19, brass)
+	_tube(self, Vector3(-0.45, 6.0, 0), Vector3(-0.9, 6.0, 0), 0.19, 0.14, dark)
+	for y in [2.0, 2.7, 3.4, 4.1, 4.8]:
+		_tube(self, Vector3(0.05, y, 0.4), Vector3(0.05, y, 0.52), 0.2, 0.2, ivory)
+	key = AnimatableBody3D.new()
+	key.name = "BreathKey"
+	key.sync_to_physics = false
+	key.collision_layer = 0
+	key.collision_mask = HailSystem.HAIL_LAYER
+	key.set_meta("hail_receiver", self)
+	key.position = Vector3(0, 6.35, 0)
+	add_child(key)
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(1.2, 0.2, 1.2)
+	collision.shape = shape
+	key.add_child(collision)
+	key_visual = MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = shape.size
+	key_visual.mesh = mesh
+	key_visual.material_override = ivory
+	key.add_child(key_visual)
+
+
+static func _reed_tone() -> AudioStreamWAV:
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = 44100
+	var frames := 3371
+	var samples := PackedByteArray()
+	samples.resize(frames * 2)
+	for index in frames:
+		var phase := TAU * 20.0 * float(index) / frames
+		var value := sin(phase) * 0.55 + sin(phase * 2.0) * 0.26 + sin(phase * 3.0) * 0.18
+		value += sin(phase * 4.0) * 0.10 + sin(phase * 5.0) * 0.07 + sin(phase * 6.0) * 0.04
+		samples.encode_s16(index * 2, clampi(roundi(value * 19000.0), -32768, 32767))
+	stream.data = samples
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_begin = 0
+	stream.loop_end = frames
+	return stream
+
+
+func launch_points() -> Dictionary:
+	return {FIRST_NOTE: key.to_global(Vector3(0, 0.1 + HailSystem.RADIUS - 0.01, 0))}
+
+
+func playable_surfaces() -> Dictionary:
+	return {FIRST_NOTE: key}
+
+
+func hail_placement(clearance: float) -> Vector3:
+	return launch_points()[FIRST_NOTE] + Vector3.UP * clearance
+
+
+func drop(_indices: Array[int] = []) -> String:
+	if not enabled:
+		return "Enable the saxophone before dropping hail."
+	if emergence != null and not emergence.is_playable():
+		return "Finish raising the instrument before dropping hail."
+	var locations: Array[Vector3] = [hail_placement(drop_height)]
+	return hail_system.drop(locations)
+
+
+func focus_camera(_index: int = -1, _source_cloud: Node3D = null) -> void:
+	var target := to_global(Vector3(0.4, 3.4, 0))
+	camera.global_position = target + global_basis * Vector3(4, 4, 15)
+	camera.look_at(target, Vector3.UP)
+
+
+func receive_hail(_body: Node, stone: RigidBody3D, speed: float, velocity: int) -> int:
+	var emitter := HailSystem.owner_of(stone)
+	var length := MANUAL_HOLD
+	if is_instance_valid(emitter) and emitter.has_method("key_note_duration"):
+		var held: float = emitter.key_note_duration(stone.get_meta("launch_id"))
+		if held >= 0.0:
+			length = held
+	_stop_note()
+	if length > 0.0:
+		note_active = true
+		remaining = length
+		had_emitter = is_instance_valid(emitter)
+		note_emitter = weakref(emitter) if had_emitter else null
+		var midi := stone.has_meta("midi_velocity")
+		var playback_velocity: int = 127 if had_emitter and emitter.ignore_velocity else velocity
+		var strength := float(playback_velocity) / 127.0 if midi else clampf(speed / 9.0, 0.15, 1.0)
+		var voice := voices[0]
+		voice.stream = tone
+		voice.global_position = stone.global_position
+		base_gain = STRIKE_GAIN_DB + linear_to_db(strength)
+		var conducted: bool = midi and had_emitter and is_instance_valid(emitter.conductor_owner) and emitter.instrument == self
+		if conducted:
+			base_gain += emitter.conductor_owner.impact_gain_db(instrument_id)
+		voice.set_meta("emitter", emitter)
+		voice.set_meta("conducted", conducted)
+		voice.volume_db = -80.0
+		if pressure > 0.0:
+			voice.play()
+			voice.stream_paused = paused or (had_emitter and emitter.paused)
+		set_key_visual(true)
+	impact_played.emit(FIRST_NOTE, speed)
+	return FIRST_NOTE
+
+
+func set_key_visual(value: bool) -> void:
+	key_pressed = value
+	if key_visual != null:
+		key_visual.position.y = -0.16 if value else 0.0
+
+
+func _physics_process(delta: float) -> void:
+	if voices.is_empty() or not note_active:
+		return
+	var emitter: Node = note_emitter.get_ref() if note_emitter != null else null
+	if had_emitter and not is_instance_valid(emitter):
+		_stop_note()
+		return
+	if paused or (is_instance_valid(emitter) and emitter.paused):
+		return
+	if pressure > 0.0 and not voices[0].playing:
+		voices[0].play()
+	voices[0].stream_paused = pressure <= 0.0
+	if key_pressed:
+		remaining = maxf(0.0, remaining - delta)
+		if remaining <= 0.000001:
+			set_key_visual(false)
+	envelope = move_toward(envelope, 1.0 if key_pressed else 0.0, delta / (ATTACK if key_pressed else RELEASE))
+	if envelope <= 0.0 and not key_pressed:
+		_stop_note()
+		return
+	voices[0].volume_db = base_gain + linear_to_db(maxf(0.0001, envelope * pressure))
+
+
+func _stop_note() -> void:
+	set_key_visual(false)
+	note_active = false
+	remaining = 0.0
+	envelope = 0.0
+	note_emitter = null
+	had_emitter = false
+	for voice in voices:
+		fades.erase(voice)
+		releases.erase(voice)
+		voice.stop()
+		if voice.has_meta("emitter"):
+			voice.remove_meta("emitter")
+
+
+func clear_emitter(emitter: Node) -> void:
+	if not voices.is_empty() and HailSystem.owner_of(voices[0]) == emitter:
+		_stop_note()
+	super.clear_emitter(emitter)
+
+
+func cancel_pending_impacts() -> void:
+	_stop_note()
+
+
+func refresh_pause() -> void:
+	super.refresh_pause()
+	if pressure <= 0.0 and not voices.is_empty():
+		voices[0].stream_paused = true
+
+
+func adjust_conducted_gain(emitter: Node, delta_db: float) -> void:
+	if not voices.is_empty() and voices[0].get_meta("conducted", false) and HailSystem.owner_of(voices[0]) == emitter:
+		base_gain += delta_db
+
+
+func fade_emitter(emitter: Node, _seconds: float) -> void:
+	if not voices.is_empty() and HailSystem.owner_of(voices[0]) == emitter:
+		set_key_visual(false)
+
+
+func ringing_peak(emitter: Node) -> float:
+	if voices.is_empty() or not voices[0].playing or HailSystem.owner_of(voices[0]) != emitter:
+		return 0.0
+	return pressure * envelope * db_to_linear(base_gain)

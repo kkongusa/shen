@@ -246,6 +246,7 @@ func _start(create: bool, mode: String, duplicate: bool = false) -> void:
 	app.island_object_controls.placing = false
 	app.sign_controls.placing = false
 	app.windmill_controls.placing = false
+	app.xylophone_controls.placing = false
 	creating = create
 	placement_mode = mode
 	placing = true

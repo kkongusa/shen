@@ -7,11 +7,12 @@ const Mallet = preload("res://xylophone.gd")
 const Drum = preload("res://drum.gd")
 const Piano = preload("res://piano.gd")
 const DrumKit = preload("res://drum_kit.gd")
+const Saxophone = preload("res://saxophone.gd")
 const Emergence = preload("res://instrument_emergence.gd")
 const Glow = preload("res://instrument_glow.gd")
 const PreferencesFile = preload("res://preferences_file.gd")
-const TYPES := {"mallet": Mallet, "drum": Drum, "piano": Piano, "drum_kit": DrumKit}
-const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad", "piano": "Upright piano", "drum_kit": "Acoustic drum kit"}
+const TYPES := {"mallet": Mallet, "drum": Drum, "piano": Piano, "drum_kit": DrumKit, "saxophone": Saxophone}
+const TYPE_NAMES := {"mallet": "Mallet instrument", "drum": "Drum pad", "piano": "Upright piano", "drum_kit": "Acoustic drum kit", "saxophone": "Saxophone (one note)"}
 const MAX_INSTRUMENTS := 16
 
 var objects: Array[Node3D] = []
@@ -120,6 +121,8 @@ func settings_snapshot() -> Array:
 		elif receiver.instrument_type == "drum":
 			data.size = [receiver.pad_bounds.size.x, receiver.pad_bounds.size.y, receiver.pad_bounds.size.z]
 			data.offset = [receiver.pad_bounds.position.x, receiver.pad_bounds.position.y, receiver.pad_bounds.position.z]
+		elif receiver.instrument_type == "saxophone":
+			data.pressure = receiver.pressure
 		result.append(data)
 	return result
 
@@ -167,6 +170,8 @@ static func validate_settings(data: Variant) -> String:
 				return "Invalid manual instrument note."
 		elif item.type == "drum" and (not _vector(item.get("size"), 0.1, 80.0) or not _vector(item.get("offset"), -1000000.0, 1000000.0)):
 			return "Invalid drum dimensions."
+		elif item.type == "saxophone" and not _number(item.get("pressure"), 0.0, 1.0):
+			return "Invalid saxophone air pressure."
 	return ""
 
 
@@ -242,6 +247,8 @@ func apply_settings(data: Array) -> String:
 			receiver.pad_bounds = AABB(Vector3(item.offset[0], item.offset[1], item.offset[2]), Vector3(item.size[0], item.size[1], item.size[2]))
 			if receiver.body != null:
 				receiver._rebuild()
+		elif item.type == "saxophone":
+			receiver.pressure = float(item.pressure)
 		error = receiver.set_enabled(item.enabled)
 		if not error.is_empty():
 			changed.emit()

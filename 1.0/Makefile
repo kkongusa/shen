@@ -26,6 +26,7 @@ test: all
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/piano_keyboard_physics_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/piano_samples_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/piano_test.gd
+	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/saxophone_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/drum_kit_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/cloud_instrument_fit_test.gd
 	sh build_support/godot.sh --path "$(CURDIR)/build/waves1" --script res://tests/cloud_conductor_test.gd

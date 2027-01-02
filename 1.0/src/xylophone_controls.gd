@@ -3,6 +3,7 @@ extends Button
 const Mallet = preload("res://xylophone.gd")
 const PreferencesFile = preload("res://preferences_file.gd")
 const MenuWindow = preload("res://menu_window.gd")
+const Bonfire = preload("res://bonfire.gd")
 
 @onready var app = get_node("../../../../..")
 @onready var instruments = app.get_node("Instruments")
@@ -32,6 +33,9 @@ var height: SpinBox
 var volume: HSlider
 var sound: OptionButton
 var sound_info: Label
+var pressure_row: HBoxContainer
+var sax_pressure: HSlider
+var pressure_value: Label
 var tail_override: CheckBox
 var quiet_threshold: SpinBox
 var quiet_hold: SpinBox
@@ -44,6 +48,7 @@ var emergence_status: Label
 var glow_mode: OptionButton
 var glow_color: ColorPickerButton
 var glow_inputs := {}
+var placing := false
 
 
 func _ready() -> void:
@@ -104,6 +109,29 @@ func _ready() -> void:
 	sound.item_selected.connect(func(index): instrument.sound_bank = index; update_controls())
 	sound_info = Label.new()
 	layout.add_child(sound_info)
+	pressure_row = HBoxContainer.new()
+	layout.add_child(pressure_row)
+	var pressure_label := Label.new()
+	pressure_label.text = "Temporary sax air pressure"
+	pressure_row.add_child(pressure_label)
+	sax_pressure = HSlider.new()
+	sax_pressure.min_value = 0.0
+	sax_pressure.max_value = 1.0
+	sax_pressure.step = 0.01
+	sax_pressure.custom_minimum_size.x = 200
+	sax_pressure.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pressure_row.add_child(sax_pressure)
+	pressure_value = Label.new()
+	pressure_value.custom_minimum_size.x = 45
+	pressure_row.add_child(pressure_value)
+	sax_pressure.value_changed.connect(func(value):
+		if instrument != null and instrument.instrument_type == "saxophone":
+			var error: String = instrument.set_pressure(value)
+			if not error.is_empty():
+				app.status.text = error
+				sax_pressure.set_value_no_signal(instrument.pressure)
+			pressure_value.text = "%d%%" % roundi(instrument.pressure * 100.0)
+	)
 	tail_override = CheckBox.new()
 	tail_override.text = "Override quiet-tail settings for this instance"
 	layout.add_child(tail_override)
@@ -318,11 +346,58 @@ func select_instance(id: String) -> void:
 
 
 func _create() -> void:
+	if type_choice.get_item_metadata(type_choice.selected) == "saxophone":
+		var error: String = app.transform_tool.targets.global_error()
+		if not error.is_empty():
+			app.status.text = error
+			return
+		if instruments.objects.size() >= instruments.MAX_INSTRUMENTS:
+			app.status.text = "Instrument limit reached (%d)." % instruments.MAX_INSTRUMENTS
+			return
+		app.transform_tool.close_tool()
+		app.auto_flight.stop("Flight stopped: placing a saxophone.")
+		app.bonfire_controls.placing = false
+		app.torch_controls.placing = false
+		app.windmill_controls.placing = false
+		app.island_object_controls.placing = false
+		app.sign_controls.placing = false
+		app.cloud_controls._stop_moving()
+		dialog.hide()
+		placing = true
+		app.status.text = "Saxophone: left-click dry beach ground to add. Esc cancels; right mouse still flies."
+		return
 	var result: Dictionary = instruments.create_instrument(type_choice.get_item_metadata(type_choice.selected))
 	if result.has("error"):
 		app.status.text = result.error
 		return
 	select_instance(result.instrument.instrument_id)
+
+
+func _placement_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		placing = false
+		app.status.text = "Saxophone placement cancelled."
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
+		var error: String = app.transform_tool.targets.global_error()
+		if not error.is_empty():
+			placing = false
+		else:
+			var camera: Camera3D = app.ocean.get_node("Camera")
+			var hit := Bonfire.ground_hit(app, camera.project_ray_origin(event.position), camera.project_ray_normal(event.position))
+			error = str(hit.get("error", ""))
+			if error.is_empty():
+				hit = Bonfire.ground_position(app, hit.position)
+				error = str(hit.get("error", ""))
+			if error.is_empty():
+				var result: Dictionary = instruments.create_instrument("saxophone")
+				error = str(result.get("error", ""))
+				if error.is_empty():
+					result.instrument.move_receiver(hit.position)
+					select_instance(result.instrument.instrument_id)
+					placing = false
+		app.status.text = error if not error.is_empty() else "Saxophone placed. Open Instruments... to view it or drop hail."
+		get_viewport().set_input_as_handled()
 
 
 func _delete() -> void:
@@ -417,6 +492,11 @@ func _emergence(action: String) -> void:
 
 
 func _process(_delta: float) -> void:
+	if placing:
+		var error: String = app.transform_tool.targets.global_error()
+		if not error.is_empty():
+			placing = false
+			app.status.text = "Saxophone placement cancelled: " + error
 	if instrument != null and dialog.visible:
 		_update_glow_lock()
 		emergence_status.text = "Ocean emergence: " + instrument.emergence.state
@@ -445,6 +525,7 @@ func update_controls() -> void:
 	var exists := instrument != null
 	var mallet: bool = exists and instrument.instrument_type == "mallet"
 	var piano: bool = exists and instrument.instrument_type == "piano"
+	var saxophone: bool = exists and instrument.instrument_type == "saxophone"
 	var pitched := mallet or piano
 	var available: bool = exists and instrument.enabled
 	var moving: bool = exists and instrument.emergence.is_active()
@@ -473,7 +554,12 @@ func update_controls() -> void:
 		octaves.select(instrument.manual_note / 12 - 1)
 		_fill_notes()
 		notes.select(notes.get_item_index(instrument.manual_note - Mallet.FIRST_NOTE))
-	sound_info.text = "CC0 mallet samples: Versilian Studios / Sam Gossner." if mallet else ("CC0 upright piano samples: FreePats." if piano else ("Drum kit recordings: Lars Muldjord / FreePats (CC BY 4.0)." if exists and instrument.instrument_type == "drum_kit" else "Original synthesized drum sound."))
+	sound_info.text = "CC0 mallet samples: Versilian Studios / Sam Gossner." if mallet else ("CC0 upright piano samples: FreePats." if piano else ("Original synthesized reed tone (one concert C4)." if saxophone else ("Drum kit recordings: Lars Muldjord / FreePats (CC BY 4.0)." if exists and instrument.instrument_type == "drum_kit" else "Original synthesized drum sound.")))
+	pressure_row.visible = saxophone
+	sax_pressure.editable = saxophone and not app.preview_paused and not app.get_node("Hail").replaying and not app.get_node("OfflineExport").active
+	if saxophone:
+		sax_pressure.set_value_no_signal(instrument.pressure)
+		pressure_value.text = "%d%%" % roundi(instrument.pressure * 100.0)
 	octaves.disabled = not available or not pitched
 	notes.disabled = octaves.disabled
 	for button in [view_button, drop_button, place_button]:
@@ -509,6 +595,9 @@ func update_controls() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if placing:
+		_placement_input(event)
+		return
 	if app.preview_paused or app.cloud_controls.moving or (app.transform_tool != null and app.transform_tool.active):
 		return
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:

@@ -87,6 +87,12 @@ func capture(time: float, scene: Node) -> void:
 	if not comets.is_empty():
 		frame.comets = comets
 	for receiver in scene.get_node("Instruments").objects:
+		if receiver.instrument_type == "saxophone":
+			if receiver.key_pressed:
+				if not frame.has("saxophones"):
+					frame.saxophones = {}
+				frame.saxophones[receiver.instrument_id] = true
+			continue
 		if receiver.instrument_type == "piano":
 			var poses := []
 			for index in receiver.actions.size():
@@ -230,6 +236,11 @@ static func validate(data: Variant, duration: float, scene: Node, settings: Dict
 				if not pose is Array or pose.size() != 3 or not _number(pose[0], 0, 87) or float(pose[0]) != floorf(float(pose[0])) or notes.has(int(pose[0])) or not _number(pose[1], -PI, PI) or not _number(pose[2], -PI, PI):
 					return "Invalid performance piano action."
 				notes[int(pose[0])] = true
+		if not frame.get("saxophones", {}) is Dictionary:
+			return "Invalid performance saxophone state."
+		for id in frame.get("saxophones", {}):
+			if instrument_types.get(id) != "saxophone" or not frame.saxophones[id] is bool or not frame.saxophones[id]:
+				return "Invalid performance saxophone reference or key state."
 		previous = float(frame.time)
 	if absf(previous - duration) > 0.001:
 		return "Performance samples do not span the take."
@@ -252,7 +263,7 @@ static func validate_impacts(data: Variant, duration: float, frames_data: Array)
 			return "Invalid or duplicate performance impact identity."
 		if not event.get("receiver") is String or not receivers.has(event.receiver) or event.get("type") != receivers[event.receiver]:
 			return "Invalid performance impact receiver."
-		var limits: Array = {"mallet": [21, 108], "piano": [21, 108], "drum": [35, 35], "drum_kit": [36, 51], "water": [-1, -1]}[event.type]
+		var limits: Array = {"mallet": [21, 108], "piano": [21, 108], "drum": [35, 35], "drum_kit": [36, 51], "saxophone": [60, 60], "water": [-1, -1]}[event.type]
 		if not _number(event.get("note"), limits[0], limits[1]) or float(event.note) != floorf(float(event.note)):
 			return "Invalid performance impact note."
 		if event.type == "drum_kit" and not Instruments.DrumKit.PIECES.has(int(event.note)):
@@ -404,6 +415,8 @@ func apply_at(time: float, scene: Node) -> String:
 		replay_comets.append([item[0], position.x, position.y, position.z, direction.x, direction.y, direction.z, length])
 	hail.replay_comet_snapshot(replay_comets)
 	for receiver in scene.get_node("Instruments").objects:
+		if receiver.instrument_type == "saxophone":
+			receiver.set_key_visual(a.get("saxophones", {}).get(receiver.instrument_id, false))
 		if receiver.instrument_type == "piano":
 			var before := {}
 			var after := {}
