@@ -1,6 +1,9 @@
 extends "res://impact_receiver.gd"
 
 const Model = preload("res://saxophone_model.gd")
+const DetailedModel = preload("res://saxophone_detailed_model.gd")
+const MODELS := {"prototype-v1": Model, "detailed-v1": DetailedModel}
+const MODEL_NAMES := {"prototype-v1": "Original prototype", "detailed-v1": "Detailed brass (120% size)"}
 const FIRST_NOTE := Model.FIRST_NOTE
 const LAST_NOTE := Model.LAST_NOTE
 const NOTE_COUNT := Model.NOTE_COUNT
@@ -15,6 +18,7 @@ var pressure: float:
 	get:
 		return float(reservoir.state.pressure) if reservoir.outlet_open(instrument_id) else 0.0
 var model: Model
+var model_id := "prototype-v1"
 var note_labels_visible := true
 var manual_note := FIRST_NOTE
 var active_note := FIRST_NOTE
@@ -53,10 +57,77 @@ func air_demand() -> float:
 func _build() -> void:
 	build_audio("ShenSaxophone", 1)
 	tone = _reed_tone()
-	model = Model.new()
-	model.name = "SaxophoneModel"
-	add_child(model)
-	model.build(self, note_labels_visible)
+	model = _build_model(model_id)
+
+
+func _build_model(id: String) -> Model:
+	var result: Model = MODELS[id].new()
+	result.name = "SaxophoneModel"
+	add_child(result)
+	result.build(self, note_labels_visible)
+	return result
+
+
+func model_change_error() -> String:
+	if not enabled:
+		return "Enable the saxophone before changing its model."
+	var app := get_parent()
+	var error: String = app.get_node("Clouds").instrument_refit_error(self)
+	if not error.is_empty():
+		return error
+	if app.get_node("Swarm").show_controller.active:
+		return "Stop the swarm show before changing the saxophone model."
+	if not emergence.is_playable():
+		return "Raise the saxophone before changing its model."
+	if note_active or not hail_system.bodies.is_empty():
+		return "Finish the held note and clear all hail before changing the saxophone model."
+	return ""
+
+
+func set_model(id: String) -> String:
+	if not MODELS.has(id):
+		return "Unknown saxophone model: " + id
+	var error := model_change_error()
+	if not error.is_empty():
+		return error
+	if id == model_id:
+		return ""
+	var previous := model
+	var previous_id := model_id
+	remove_child(previous)
+	model = _build_model(id)
+	model_id = id
+	refresh_hail_collisions()
+	var app := get_parent()
+	error = app.get_node("Clouds").adjust_instrument_clouds(self, true)
+	if not error.is_empty():
+		remove_child(model)
+		model.queue_free()
+		model = previous
+		model_id = previous_id
+		add_child(model)
+		refresh_hail_collisions()
+		return error
+	previous.queue_free()
+	emergence.reset("Saxophone model changed; placement retained.")
+	reservoir.render_frame()
+	app.get_node("Instruments").changed.emit()
+	return ""
+
+
+func restore_model(id: String) -> String:
+	if not MODELS.has(id):
+		return "Unknown saxophone model: " + id
+	if id == model_id:
+		return ""
+	_stop_note()
+	model_id = id
+	if model != null:
+		remove_child(model)
+		model.queue_free()
+		model = _build_model(id)
+		refresh_hail_collisions()
+	return ""
 
 
 static func _reed_tone() -> AudioStreamWAV:

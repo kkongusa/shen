@@ -97,9 +97,9 @@ func instrument_refit_error(receiver: Node3D) -> String:
 	return ""
 
 
-func adjust_instrument_clouds(receiver: Node3D) -> String:
+func adjust_instrument_clouds(receiver: Node3D, force: bool = false) -> String:
 	pending_instrument_refits.erase(receiver.instrument_id)
-	if not auto_adjust_enabled():
+	if not auto_adjust_enabled() and not force:
 		return ""
 	var error := instrument_refit_error(receiver)
 	if not error.is_empty():
@@ -118,6 +118,11 @@ func adjust_instrument_clouds(receiver: Node3D) -> String:
 				error = _alignment_position_error(plan.groups[index].position)
 				if not error.is_empty():
 					return error
+				if force:
+					for points in plan.groups[index].maps.values():
+						error = _refit_hail_error(emitters[index], points, plan.groups[index], true)
+						if not error.is_empty():
+							return error
 				groups[index] = plan.groups[index]
 				canopy_indices[index] = true
 		canopy_plans.append({"conductor": conductor, "plan": {"groups": groups}})
@@ -133,6 +138,10 @@ func adjust_instrument_clouds(receiver: Node3D) -> String:
 		error = _alignment_position_error(plan.transform.origin)
 		if not error.is_empty():
 			return error
+		if force:
+			error = _refit_hail_error(score, receiver.launch_points(), plan, false)
+			if not error.is_empty():
+				return error
 		ordinary_plans.append({"score": score, "plan": plan})
 	for item in ordinary_plans:
 		item.score.aimed_trajectories = false
@@ -140,6 +149,15 @@ func adjust_instrument_clouds(receiver: Node3D) -> String:
 	for item in canopy_plans:
 		item.conductor.fit_canopies(item.plan)
 	return ""
+
+
+func _refit_hail_error(score: Node, points: Dictionary, plan: Dictionary, canopy: bool) -> String:
+	var fitted := plan if canopy else {"size": plan.size, "position": plan.transform.origin, "basis": plan.transform.basis}
+	var origin: Vector3 = Vector3.ZERO if canopy else plan.calibration_origin
+	var basis: Basis = Basis.IDENTITY if canopy else plan.transform.basis
+	var trajectories: Dictionary = score.physics.plan(points, score.cloud, 1.0 / Engine.physics_ticks_per_second,
+		ProjectSettings.get_setting("physics/3d/default_gravity", 9.8), origin, false, basis, canopy, fitted)
+	return trajectories.get("error", "")
 
 
 func _alignment_position_error(location: Vector3) -> String:

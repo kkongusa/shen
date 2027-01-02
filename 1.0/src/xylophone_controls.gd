@@ -33,6 +33,8 @@ var height: SpinBox
 var volume: HSlider
 var sound: OptionButton
 var sound_info: Label
+var model_row: HBoxContainer
+var model_choice: OptionButton
 var pressure_row: HBoxContainer
 var sax_pressure: ProgressBar
 var pressure_value: Label
@@ -109,6 +111,25 @@ func _ready() -> void:
 	sound.item_selected.connect(func(index): instrument.sound_bank = index; update_controls())
 	sound_info = Label.new()
 	layout.add_child(sound_info)
+	model_row = HBoxContainer.new()
+	layout.add_child(model_row)
+	var model_label := Label.new()
+	model_label.text = "Saxophone model"
+	model_row.add_child(model_label)
+	model_choice = OptionButton.new()
+	model_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	model_choice.tooltip_text = "Stop playback and clear hail before switching. Linked clouds are refitted to the new geometry."
+	for id in instruments.Saxophone.MODEL_NAMES:
+		model_choice.add_item(instruments.Saxophone.MODEL_NAMES[id])
+		model_choice.set_item_metadata(model_choice.item_count - 1, id)
+	model_row.add_child(model_choice)
+	model_choice.item_selected.connect(func(index):
+		var error: String = instrument.set_model(model_choice.get_item_metadata(index))
+		if not error.is_empty():
+			app.status.text = error
+			last_hit.text = error
+		update_controls()
+	)
 	pressure_row = HBoxContainer.new()
 	layout.add_child(pressure_row)
 	var pressure_label := Label.new()
@@ -495,6 +516,7 @@ func _process(_delta: float) -> void:
 	if instrument != null and dialog.visible:
 		if instrument.instrument_type == "saxophone":
 			_update_air_supply()
+			model_choice.disabled = not instrument.model_change_error().is_empty()
 		_update_glow_lock()
 		emergence_status.text = "Ocean emergence: " + instrument.emergence.state
 		if instrument.emergence.is_active():
@@ -553,8 +575,13 @@ func update_controls() -> void:
 		notes.select(notes.get_item_index(instrument.manual_note - instrument.FIRST_NOTE))
 	sound_info.text = "CC0 mallet samples: Versilian Studios / Sam Gossner." if mallet else ("CC0 upright piano samples: FreePats." if piano else ("Original synthesized reed tone: concert C4-C5, one note at a time.\nEach note has a hail lever; the latest impact takes over." if saxophone else ("Drum kit recordings: Lars Muldjord / FreePats (CC BY 4.0)." if exists and instrument.instrument_type == "drum_kit" else "Original synthesized drum sound.")))
 	pressure_row.visible = saxophone
+	model_row.visible = saxophone
 	if saxophone:
 		_update_air_supply()
+		for index in model_choice.item_count:
+			if model_choice.get_item_metadata(index) == instrument.model_id:
+				model_choice.select(index)
+		model_choice.disabled = not instrument.model_change_error().is_empty()
 	octaves.visible = not saxophone
 	octaves.disabled = not available or not pitched or saxophone
 	notes.disabled = not available or not pitched

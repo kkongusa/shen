@@ -48,13 +48,7 @@ func _anchor(parent: Node3D, title: String, location: Vector3) -> Marker3D:
 	return marker
 
 
-func build(receiver: Node3D, labels_visible: bool) -> void:
-	air_inlet = _anchor(self, "AirInlet", Vector3(-0.9, 6.0, 0))
-	sound_origin = _anchor(self, "SoundOrigin", Vector3(1.4, 3.5, 0))
-	view_target = _anchor(self, "ViewTarget", Vector3(0.4, 3.4, 0))
-	var brass := _material(Color(0.69, 0.42, 0.11), 0.8)
-	var dark := _material(Color(0.14, 0.09, 0.045), 0.3)
-	var ivory := _material(Color(0.9, 0.85, 0.68), 0.0)
+func _build_body(brass: Material, dark: Material) -> void:
 	_tube(self, Vector3(0, 1.25, 0), Vector3(0, 5.65, 0), 0.55, 0.28, brass)
 	_tube(self, Vector3(0, 1.25, 0), Vector3(0.25, 0.6, 0), 0.55, 0.52, brass)
 	_tube(self, Vector3(0.25, 0.6, 0), Vector3(1.05, 0.6, 0), 0.52, 0.48, brass)
@@ -64,6 +58,20 @@ func build(receiver: Node3D, labels_visible: bool) -> void:
 	_tube(self, Vector3(1.4, 3.5, 0), Vector3(1.4, 3.52, 0), 0.85, 0.85, dark)
 	_tube(self, Vector3(0, 5.65, 0), Vector3(-0.45, 6.0, 0), 0.28, 0.19, brass)
 	_tube(self, Vector3(-0.45, 6.0, 0), Vector3(-0.9, 6.0, 0), 0.19, 0.14, dark)
+
+
+func _pad_position(index: int) -> Vector3:
+	return Vector3(0.05, 1.8 + index * 0.28, 0.52)
+
+
+func build(receiver: Node3D, labels_visible: bool) -> void:
+	air_inlet = _anchor(self, "AirInlet", Vector3(-0.9, 6.0, 0))
+	sound_origin = _anchor(self, "SoundOrigin", Vector3(1.4, 3.5, 0))
+	view_target = _anchor(self, "ViewTarget", Vector3(0.4, 3.4, 0))
+	var brass := _material(Color(0.69, 0.42, 0.11), 0.8)
+	var dark := _material(Color(0.14, 0.09, 0.045), 0.3)
+	var ivory := _material(Color(0.9, 0.85, 0.68), 0.0)
+	_build_body(brass, dark)
 	var wood := _material(Color(0.38, 0.20, 0.08), 0.0)
 	var rail := MeshInstance3D.new()
 	var rail_mesh := BoxMesh.new()
@@ -76,7 +84,7 @@ func build(receiver: Node3D, labels_visible: bool) -> void:
 		_tube(self, Vector3(x, 0.0, 1.45), Vector3(x, 6.2, 1.45), 0.12, 0.12, wood)
 	for index in NOTE_COUNT:
 		var note := FIRST_NOTE + index
-		var pad := Vector3(0.05, 1.8 + index * 0.28, 0.52)
+		var pad := _pad_position(index)
 		_tube(self, pad - Vector3(0, 0, 0.12), pad, 0.14, 0.14, ivory)
 		var key := AnimatableBody3D.new()
 		key.name = "NoteLever%d" % note

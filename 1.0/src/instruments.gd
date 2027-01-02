@@ -118,6 +118,8 @@ func settings_snapshot() -> Array:
 			data.manual_note = receiver.manual_note
 			if receiver.instrument_type == "mallet":
 				data.sound = receiver.sound_bank
+			elif receiver.instrument_type == "saxophone":
+				data.model = receiver.model_id
 		elif receiver.instrument_type == "drum":
 			data.size = [receiver.pad_bounds.size.x, receiver.pad_bounds.size.y, receiver.pad_bounds.size.z]
 			data.offset = [receiver.pad_bounds.position.x, receiver.pad_bounds.position.y, receiver.pad_bounds.position.z]
@@ -169,6 +171,9 @@ static func validate_settings(data: Variant) -> String:
 		elif item.type == "drum" and (not _vector(item.get("size"), 0.1, 80.0) or not _vector(item.get("offset"), -1000000.0, 1000000.0)):
 			return "Invalid drum dimensions."
 		elif item.type == "saxophone":
+			var model: Variant = item.get("model", "prototype-v1")
+			if not model is String or not Saxophone.MODELS.has(model):
+				return "Unknown saxophone model."
 			if item.has("pressure") and not _number(item.pressure, 0.0, 1.0):
 				return "Invalid saxophone air pressure."
 			if not item.get("note_labels", true) is bool:
@@ -254,6 +259,10 @@ func apply_settings(data: Array) -> String:
 		elif item.type == "saxophone":
 			receiver.set_note_labels_visible(item.get("note_labels", true))
 			receiver.manual_note = int(item.get("manual_note", Saxophone.FIRST_NOTE))
+			error = receiver.restore_model(item.get("model", "prototype-v1"))
+			if not error.is_empty():
+				changed.emit()
+				return error
 		error = receiver.set_enabled(item.enabled)
 		if not error.is_empty():
 			changed.emit()

@@ -703,11 +703,48 @@ seeking restores the earlier lever; older boolean-only key poses replay as C4.
 
 #### Saxophone model boundary
 
-The existing prototype remains the only model in this stage; its appearance,
-note range, sound and saved scene/take format are unchanged. `saxophone.gd` owns
+In **Instruments...**, use **Saxophone model** to choose **Original prototype**
+or **Detailed brass (120% size)**. The original appearance is unchanged. The
+detailed model uses one continuous, smooth hollow brass shell through the curved
+neck, slim tapered body, tight lower bow and outward-curving flared bell. The
+bell leans away from the player/mouthpiece side; its shell clears the main tube,
+and its rim, throat band, brace and bow guard follow the revised geometry.
+Inner walls and annular
+end faces leave the bell genuinely open; a rolled rim finishes its edge. There
+are no separate cone joints or a dark disk covering the bell. Its polished brass
+material uses metallic shading, subtle procedural roughness variation and a
+lacquer-like clearcoat, reflecting the scene's existing sky and lighting.
+Body/neck bands, a bell brace, mouthpiece ligature, fitted tone-hole chimneys,
+pad cups, pearl touches, hinge-rod posts and a curved bow guard add detail.
+Its entire instrument and lever rack are 20% larger, so every hail strike point,
+the hose inlet and the sound origin move with the geometry. Both models retain
+concert C4-C5, one sounding voice and the same synthesized tone and air demand.
+This is a more detailed procedural visual model, not authentic saxophone fingering
+or a physical acoustic simulation.
+
+Stop linked MIDI/ensemble playback and the swarm show, finish any held note,
+clear all hail, and resume preview before switching. Capture, recording,
+replay, export and active emergence also lock model changes. The instrument must
+be enabled and playable, not fully submerged. Switching preserves its identity,
+placement, volume and manifold valve, and refits/recalibrates linked clouds even
+when ordinary movement auto-adjust is off. Proposed hail paths are checked before
+applying the refit; an invalid fit restores the previous model. If **Keep current
+size** prevents a fit, enlarge the cloud or turn that option off. Existing
+emergence management is reset at the retained position; use Rise/apply clearance
+or prepare submerged again as appropriate for the new geometry.
+
+Scene settings and performance takes save the exact versioned model ID.
+Older settings/takes without a model ID use the original prototype; unknown
+models are rejected rather than silently substituted. Replay restores model
+geometry before the corresponding lever pose, including backward seeking.
+
+`saxophone.gd` owns
 the musical state, audio, note duration, air demand and replay-facing key state.
 Its child `saxophone_model.gd` owns the meshes, materials, collision surfaces,
-hinged levers, linkages, labels and camera framing.
+hinged levers, linkages, labels and camera framing. `saxophone_detailed_model.gd`
+reuses that physical interface and overrides the cosmetic body and pad layout
+to add the larger, more detailed geometry. These visual upgrades retain the
+`detailed-v1` model ID, scale, strike targets, hose and sound anchors.
 
 Each note has a model-owned `StrikePoint` marker and collision surface. Collisions
 identify the shared saxophone controller, not a separate instrument type.
@@ -716,10 +753,8 @@ audio position; `ViewTarget` supplies camera framing. Cloud fitting continues to
 use the model's actual mesh bounds and note targets. The model uses the existing
 instrument origin for placement.
 
-This establishes the geometry/interaction boundary for future blocky, stylized
-and detailed models, without adding a model picker or changing live geometry.
-Future model selection must preserve instrument identity and safely recalibrate
-dependent clouds; it is not implemented by this extraction.
+These remain models of one saxophone instrument type, not separate musical types.
+World-wide style presets and further instrument variants are not included yet.
 
 ### Upright piano
 

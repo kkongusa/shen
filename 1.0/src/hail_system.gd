@@ -200,7 +200,7 @@ func plan(points: Dictionary, cloud: Node3D, step: float, gravity: float, origin
 	if gravity <= 0 or not is_finite(gravity) or not direction.is_equal_approx(Vector3.DOWN) or not is_equal_approx(Engine.time_scale, 1.0):
 		return {"error": "Hail choreography requires downward gravity and normal simulation speed."}
 	var size: Vector3 = fitted.get("size", cloud.get_node("Volume").mesh.size)
-	var transform := Transform3D(Basis.IDENTITY, fitted.position) if not fitted.is_empty() else cloud.global_transform
+	var transform := Transform3D(fitted.get("basis", Basis.IDENTITY), fitted.position) if not fitted.is_empty() else cloud.global_transform
 	if vertical_world:
 		aimed = false
 	var paths := {}

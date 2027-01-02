@@ -38,6 +38,101 @@ func spectral_power(samples: PackedVector2Array, frequency: float) -> float:
 	return real * real + imaginary * imaginary
 
 
+func check_brass_shell(visual: MeshInstance3D) -> void:
+	var arrays := visual.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var edges := {}
+	var neighbors := {}
+	var valid_faces := true
+	var valid_normals := true
+	var open_bell := true
+	var bell_faces := 0
+	var stride: int = preload("res://saxophone_detailed_model.gd").RADIAL_SEGMENTS + 1
+	var ring_count := (vertices.size() / stride - 4) / 2
+	var bell_direction := normals[vertices.size() - 2 * stride]
+	var bell_center := Vector3.ZERO
+	for segment in stride - 1:
+		bell_center += vertices[(ring_count - 1) * stride + segment] / (stride - 1)
+	for normal in normals:
+		valid_normals = valid_normals and normal.is_finite() and is_equal_approx(normal.length(), 1.0)
+	for triangle in range(0, indices.size(), 3):
+		var a := vertices[indices[triangle]]
+		var b := vertices[indices[triangle + 1]]
+		var c := vertices[indices[triangle + 2]]
+		var cross := (b - a).cross(c - a)
+		var normal := normals[indices[triangle]] + normals[indices[triangle + 1]] + normals[indices[triangle + 2]]
+		valid_faces = valid_faces and cross.length_squared() > 0.0000000001 and cross.dot(normal) < 0.0
+		if absf((a - bell_center).dot(bell_direction)) < 0.00001 \
+			and absf((b - bell_center).dot(bell_direction)) < 0.00001 \
+			and absf((c - bell_center).dot(bell_direction)) < 0.00001:
+			bell_faces += 1
+			for vertex in [a, b, c]:
+				open_bell = open_bell and vertex.distance_to(bell_center) > 0.76
+		for side in 3:
+			var from := Vector3i((vertices[indices[triangle + side]] * 100000.0).round())
+			var to := Vector3i((vertices[indices[triangle + (side + 1) % 3]] * 100000.0).round())
+			var key := "%s:%s" % [from, to] if str(from) < str(to) else "%s:%s" % [to, from]
+			edges[key] = edges.get(key, 0) + 1
+			if not neighbors.has(from):
+				neighbors[from] = {}
+			neighbors[from][to] = true
+			if not neighbors.has(to):
+				neighbors[to] = {}
+			neighbors[to][from] = true
+	var queue: Array = [neighbors.keys()[0]]
+	var visited := {queue[0]: true}
+	var cursor := 0
+	while cursor < queue.size():
+		for neighbor in neighbors[queue[cursor]]:
+			if not visited.has(neighbor):
+				visited[neighbor] = true
+				queue.append(neighbor)
+		cursor += 1
+	check(edges.values().all(func(count): return count == 2) and visited.size() == neighbors.size(),
+		"the brass shell is a single welded surface with no open seams or disconnected cone sections")
+	check(valid_faces and valid_normals,
+		"the shell has nondegenerate, outward-facing triangles and smooth unit normals")
+	check(open_bell and bell_faces > 0, "the inclined bell opening contains only an annular rim, not a solid disk")
+	check(bell_direction.x > 0.35 and bell_direction.y > 0.8 and absf(bell_direction.z) < 0.001,
+		"the actual bell opening leans away from the player on the mouthpiece side")
+	var rim: MeshInstance3D = visual.get_parent().get_node("RolledBellRim")
+	check(rim.position.distance_to(bell_center) < 0.001 and (rim.basis * Vector3.UP).distance_to(bell_direction) < 0.001,
+		"the rolled rim follows the inclined bell's actual center and opening plane")
+	var body_rings: Array[Dictionary] = []
+	var bell_rings: Array[Dictionary] = []
+	var lowest_center := INF
+	for ring in ring_count:
+		var center := Vector3.ZERO
+		for segment in stride - 1:
+			center += vertices[ring * stride + segment] / (stride - 1)
+		var radius := vertices[ring * stride].distance_to(center)
+		lowest_center = minf(lowest_center, center.y)
+		if absf(center.x) < 0.0001 and center.y <= 5.4001:
+			body_rings.append({"center": center, "radius": radius})
+		elif center.x > 0.75 and center.y >= 1.2999:
+			bell_rings.append({"center": center, "radius": radius, "index": ring})
+	body_rings.sort_custom(func(a, b): return a.center.y < b.center.y)
+	bell_rings.sort_custom(func(a, b): return a.center.y < b.center.y)
+	var lower_body: Dictionary = body_rings[0]
+	var upper_body: Dictionary = body_rings[-1]
+	var gap: float = bell_rings[0].center.x - bell_rings[0].radius - lower_body.radius
+	check(lower_body.radius < 0.4 and lower_body.center.y - lowest_center < 0.5 and gap > 0.12 and gap < 0.22,
+		"actual body and bow geometry is slimmer, turns more sharply and leaves a small clear gap between the legs")
+	var clearance := INF
+	for ring in bell_rings:
+		for segment in stride - 1:
+			var vertex := vertices[int(ring.index) * stride + segment]
+			var fraction := clampf((vertex.y - lower_body.center.y) / (upper_body.center.y - lower_body.center.y), 0.0, 1.0)
+			var body_radius := lerpf(lower_body.radius, upper_body.radius, fraction)
+			clearance = minf(clearance, vertex.x - body_radius)
+	check(clearance > 0.12, "every flared-bell mesh vertex clears the tapered body by more than 12 cm in model space")
+	var brass: StandardMaterial3D = visual.material_override
+	check(brass.metallic > 0.9 and brass.clearcoat_enabled and brass.roughness_texture != null,
+		"the continuous shell has polished textured brass and lacquer-like clearcoat")
+
+
 func _run() -> void:
 	var scene = load("res://waves1.tscn").instantiate()
 	scene.use_preferences = false
@@ -307,6 +402,105 @@ func _run() -> void:
 	check(score.calibrate().is_empty(), "restore the original launch layout before persistence checks")
 	check(sax.set_enabled(false).is_empty() and sax.model.keys.all(func(key): return key.collision_layer == 0), "disabling the controller disables all model-owned collision surfaces")
 	check(sax.set_enabled(true).is_empty() and sax.model.keys.all(func(key): return key.collision_layer == hail.RECEIVER_LAYER), "reenabling restores the model's playable surfaces")
+	sax.global_rotation.y = 0.37
+	var prototype_points: Dictionary = sax.launch_points()
+	var prototype_model = sax.model
+	var placement: Transform3D = sax.global_transform
+	check(not sax.set_model("missing").is_empty() and sax.model == prototype_model, "unknown models do not replace the prototype")
+	scene._toggle_preview_pause()
+	check(not sax.set_model("detailed-v1").is_empty() and sax.model == prototype_model, "preview pause blocks model changes")
+	scene._toggle_preview_pause()
+	var volume_mesh: BoxMesh = score.cloud.get_node("Volume").mesh
+	var cloud_size := volume_mesh.size
+	var keep_size: bool = score.keep_current_size
+	score.keep_current_size = true
+	volume_mesh.size = Vector3(2, cloud_size.y, 2)
+	var old_map: Dictionary = score.launch_map.duplicate()
+	check(not sax.set_model("detailed-v1").is_empty() and sax.model == prototype_model and score.launch_map == old_map, "an undersized linked cloud rejects the model swap without changing geometry or calibration")
+	score.keep_current_size = keep_size
+	volume_mesh.size = cloud_size
+	var auto_adjust: bool = scene.general_settings.values.auto_adjust_instrument_clouds
+	scene.general_settings.values.auto_adjust_instrument_clouds = false
+	for index in controls.model_choice.item_count:
+		if controls.model_choice.get_item_metadata(index) == "detailed-v1":
+			controls.model_choice.select(index)
+			controls.model_choice.item_selected.emit(index)
+	check(sax.model_id == "detailed-v1" and sax.global_transform.is_equal_approx(placement), "the UI selects the larger detailed model without replacing the instrument or its placement")
+	check_brass_shell(sax.model.get_node("ContinuousBrassBody"))
+	check(score.launch_map == sax.launch_points(), "a model swap recalibrates linked clouds even when ordinary movement auto-adjust is off")
+	var proposed: Dictionary = score.instrument_fit_plan(false, 1.2, false)
+	var trajectories: Dictionary = hail.plan(sax.launch_points(), score.cloud, 1.0 / Engine.physics_ticks_per_second, 9.8,
+		proposed.calibration_origin, false, proposed.transform.basis, false,
+		{"size": proposed.size, "position": proposed.transform.origin, "basis": proposed.transform.basis})
+	check(not trajectories.has("error"), "proposed rotated-cloud trajectories validate")
+	if not trajectories.has("error"):
+		for path_data in trajectories.paths.values():
+			check(Vector2(path_data.position.x, path_data.position.z).distance_to(Vector2(path_data.target.x, path_data.target.z)) < 0.001,
+				"proposed rotated-cloud hail falls vertically onto the new strike location")
+	var detailed_profile: Dictionary = sax.cloud_fit_profile(Transform3D(sax.global_basis.orthonormalized(), sax.hail_placement(0.0)))
+	check(detailed_profile.bounds.size.x > profile.bounds.size.x * 1.19, "the detailed model has a measurably larger footprint")
+	for note in prototype_points:
+		check(sax.launch_points()[note].distance_to(prototype_points[note]) > 1.0, "the detailed model changes the physical strike location for note %d" % note)
+	mill.render_frame()
+	last_segment = mill.hoses[sax.instrument_id].get_child(15)
+	check(last_segment.to_global(Vector3(0, 0.5, 0)).distance_to(sax.air_inlet_position()) < 0.001, "the hose follows the detailed model's larger mouthpiece")
+	for note in range(60, 73):
+		hail.clear()
+		audio.clear_buffer()
+		var lever: Array[int] = [note - 60]
+		next_contact = contacts + 1
+		check(sax.drop(lever).is_empty(), "drop hail onto detailed note %d" % note)
+		check(not sax.set_model("prototype-v1").is_empty(), "in-flight hail prevents replacing its strike surface")
+		await wait_contacts(next_contact)
+		check(contact_notes.back() == note and sax.key_pressed and sax.voices[0].playing, "real hail plays detailed note %d at its new location" % note)
+		check(sax.voices[0].global_position.distance_to(sax.sound_origin_position()) < 0.001, "detailed audio comes from its own bell")
+		await ticks(6)
+		check(is_equal_approx(sax.air_demand(), sax.AIR_USE_RATE), "the larger model retains single-voice air consumption")
+		if note == 60 or note == 72:
+			var samples := audio.get_buffer(audio.get_frames_available())
+			var frequency := 261.625565 if note == 60 else 523.251131
+			var other_frequency := 523.251131 if note == 60 else 261.625565
+			check(not samples.is_empty() and spectral_power(samples, frequency) > spectral_power(samples, other_frequency) * 3.0, "the detailed model preserves the actual audio pitch for note %d" % note)
+	hail.clear()
+	var clouds = scene.get_node("Clouds")
+	var conductor_index: int = clouds.create_cloud()
+	var musician_index: int = clouds.create_cloud()
+	var conductor = clouds.conductors[conductor_index]
+	var musician_id: String = clouds.configurations[musician_index].id
+	check(conductor.set_enabled(true).is_empty()
+		and conductor.set_route(musician_id, [0], [], true, 0, sax.instrument_id).is_empty(), "assign the detailed saxophone to a Rain Canopy")
+	check(sax.set_model("prototype-v1").is_empty() and sax.set_model("detailed-v1").is_empty(), "model changes safely refit ordinary and Rain Canopy routes together")
+	conductor.path = "synthetic.mid"
+	conductor.source_notes = [{"time": 0.2, "note": 64, "velocity": 100, "channel": 0, "track": 0, "duration": 0.6, "key_duration": 0.6}]
+	conductor.duration = 1.2
+	next_contact = contacts + 1
+	check(conductor.play().is_empty(), "play the detailed saxophone through the ensemble Rain Canopy")
+	check(not sax.set_model("prototype-v1").is_empty(), "ensemble playback locks model selection")
+	await wait_contacts(next_contact)
+	await ticks(6)
+	check(contact_notes.back() == 64 and sax.key_pressed and sax.voices[0].playing and sax.voices[0].volume_db > -50.0, "actual ensemble hail plays the detailed saxophone with manifold air")
+	conductor.stop()
+	hail.clear()
+	clouds.delete_cloud(musician_index)
+	clouds.delete_cloud(conductor_index)
+	scene.general_settings.values.auto_adjust_instrument_clouds = auto_adjust
+	if not args.is_empty():
+		sax.focus_camera()
+		scene.get_node("Controls").hide()
+		await ticks(5)
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0].get_basename() + "-detailed.png") == OK, "save the detailed saxophone for visual inspection")
+		var full_view: Transform3D = camera.global_transform
+		var views := {"detail-close": Vector3(4, 4, 8), "detail-profile": Vector3(0.7, 3.4, 8),
+			"detail-rear": Vector3(-4, 4, -8), "detail-bell": Vector3(3, 7, 4)}
+		for title in views:
+			camera.global_position = sax.model.to_global(views[title])
+			camera.look_at(sax.model.to_global(Vector3(0.4, 3.4, 0)), Vector3.UP)
+			await ticks(3)
+			await RenderingServer.frame_post_draw
+			check(root.get_texture().get_image().save_png(args[0].get_basename() + "-" + title + ".png") == OK, "save the detailed model view: " + title)
+		camera.global_transform = full_view
+		scene.get_node("Controls").show()
 	sax.set_note_labels_visible(false)
 	check(sax.model.note_labels.all(func(label): return not label.visible), "saxophone note labels can be hidden")
 	var settings = preload("res://settings_file.gd").new()
@@ -323,6 +517,11 @@ func _run() -> void:
 		if item.id == sax.instrument_id:
 			item.manual_note = 73
 	check(not settings._validate(bad, scene).is_empty(), "saved manual notes outside the saxophone range are rejected")
+	bad = saved.duplicate(true)
+	for item in bad.instruments:
+		if item.id == sax.instrument_id:
+			item.model = "missing"
+	check(not settings._validate(bad, scene).is_empty(), "unknown saved model IDs are rejected")
 	var legacy: Dictionary = saved.duplicate(true)
 	for item in legacy.instruments:
 		if item.id == sax.instrument_id:
@@ -330,11 +529,12 @@ func _run() -> void:
 			item.pressure = 0.35
 			item.erase("manual_note")
 			item.erase("note_labels")
+			item.erase("model")
 	check(settings._apply(scene, legacy, {}, {}).is_empty(), "older saxophone settings still load")
 	sax = manager.get_instrument(sax.instrument_id)
-	check(sax.manual_note == 60 and sax.note_labels_visible, "older saxophone settings default to C4 and visible labels")
+	check(sax.manual_note == 60 and sax.note_labels_visible and sax.model_id == "prototype-v1", "older saxophone settings default to the original model, C4 and visible labels")
 	check(sax.pressure == 0.0 and mill.state.closed_outlets.has(sax.instrument_id) and mill.state.sails_locked, "scene settings restore the closed manifold valve and sail lock while ignoring old temporary pressure")
-	check(settings._apply(scene, saved, {}, {}).is_empty() and sax.manual_note == 72 and not sax.note_labels_visible, "scene settings restore selected C5 and hidden labels")
+	check(settings._apply(scene, saved, {}, {}).is_empty() and sax.manual_note == 72 and not sax.note_labels_visible and sax.model_id == "detailed-v1", "scene settings restore the detailed model, selected C5 and hidden labels")
 	check(mill.set_outlet_open(sax.instrument_id, true).is_empty(), "open the restored outlet before capture")
 	hail.clear()
 	var prefix := ProjectSettings.globalize_path("user://sax-test-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
@@ -344,6 +544,7 @@ func _run() -> void:
 	mill.set_process(true)
 	var before_capture: float = mill.state.pressure
 	check(capture.start(path, scene).is_empty(), "start a saxophone performance take")
+	check(not sax.set_model("prototype-v1").is_empty() and sax.model_id == "detailed-v1", "capture locks the recorded model selection")
 	next_contact = contacts + 1
 	check(sax.drop(low_lever).is_empty(), "play C4 during capture")
 	await wait_contacts(next_contact)
@@ -393,17 +594,21 @@ func _run() -> void:
 		check(not preload("res://performance_take.gd").validate(malformed, take.data.duration, scene, take.data.settings).is_empty(), "take validation rejects out-of-range saxophone notes")
 		check(low_time >= 0.0 and high_time > low_time, "the take preserves the selected pitch across note changes")
 		if low_time >= 0.0 and high_time > low_time:
-			check(take.apply_at(low_time, scene).is_empty() and sax.key_pressed and sax.active_note == 60, "replay restores the C4 lever")
+			check(take.apply_at(low_time, scene).is_empty() and sax.key_pressed and sax.active_note == 60 and sax.model_id == "detailed-v1", "replay restores the detailed model and C4 lever")
 			check(take.apply_at(high_time, scene).is_empty() and sax.key_pressed and sax.active_note == 72 and sax.model.levers[0].rotation.x == 0.0 and not sax.voices[0].playing, "replay restores only the C5 lever without retriggering sound")
 			check(take.apply_at(low_time, scene).is_empty() and sax.key_pressed and sax.active_note == 60, "backward seeking restores the earlier pitch")
 			var old_frames: Array = take.data.performance.duplicate(true)
 			for frame in old_frames:
 				if frame.get("saxophones", {}).has(sax.instrument_id):
 					frame.saxophones[sax.instrument_id] = true
+				for item in frame.get("instruments", []):
+					if item.id == sax.instrument_id:
+						item.erase("model")
 			var performance = preload("res://performance_take.gd").new()
 			check(preload("res://performance_take.gd").validate(old_frames, take.data.duration, scene, take.data.settings).is_empty(), "older boolean saxophone takes remain valid")
 			performance.frames = old_frames
-			check(performance.apply_at(high_time, scene).is_empty() and sax.key_pressed and sax.active_note == 60, "older boolean key poses replay as concert C4")
+			check(performance.apply_at(high_time, scene).is_empty() and sax.key_pressed and sax.active_note == 60 and sax.model_id == "prototype-v1", "older takes restore the original model and boolean key poses replay as concert C4")
+			check(take.apply_at(0.0, scene).is_empty() and sax.model_id == "detailed-v1", "return to the detailed take's original model")
 		if pressed_time >= 0.0 and released_time > pressed_time:
 			check(take.apply_at(pressed_time, scene).is_empty() and sax.key_pressed and not sax.voices[0].playing, "replay restores the pressed key without retriggering audio")
 			check(take.apply_at(released_time, scene).is_empty() and not sax.key_pressed, "replay restores key release")
@@ -413,6 +618,15 @@ func _run() -> void:
 			check(take.apply_at(closed_time, scene).is_empty() and not mill.outlet_open(sax.instrument_id), "take replay restores the closed valve")
 			check(take.apply_at(reopened_time, scene).is_empty() and mill.outlet_open(sax.instrument_id), "take replay restores the reopened valve")
 			check(take.apply_at(closed_time, scene).is_empty() and not mill.outlet_open(sax.instrument_id), "backward seeking restores manifold isolation")
+		var changing = preload("res://performance_take.gd").new()
+		check(sax.restore_model("prototype-v1").is_empty(), "prepare an original-model replay sample")
+		changing.capture(0.0, scene)
+		check(sax.restore_model("detailed-v1").is_empty(), "prepare a detailed-model replay sample")
+		changing.capture(1.0, scene)
+		check(preload("res://performance_take.gd").validate(changing.frames, 1.0, scene, saved).is_empty(), "performance snapshots validate changes between known model IDs")
+		check(changing.apply_at(0.0, scene).is_empty() and sax.model_id == "prototype-v1", "replay restores the original model sample")
+		check(changing.apply_at(1.0, scene).is_empty() and sax.model_id == "detailed-v1", "replay restores the detailed model sample")
+		check(changing.apply_at(0.0, scene).is_empty() and sax.model_id == "prototype-v1", "backward seeking restores the earlier model geometry")
 		for file in [path, take.audio_path]:
 			if FileAccess.file_exists(file):
 				check(DirAccess.remove_absolute(file) == OK, "clean up saxophone take output")
