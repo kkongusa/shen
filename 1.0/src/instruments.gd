@@ -121,8 +121,6 @@ func settings_snapshot() -> Array:
 		elif receiver.instrument_type == "drum":
 			data.size = [receiver.pad_bounds.size.x, receiver.pad_bounds.size.y, receiver.pad_bounds.size.z]
 			data.offset = [receiver.pad_bounds.position.x, receiver.pad_bounds.position.y, receiver.pad_bounds.position.z]
-		elif receiver.instrument_type == "saxophone":
-			data.pressure = receiver.pressure
 		result.append(data)
 	return result
 
@@ -170,7 +168,7 @@ static func validate_settings(data: Variant) -> String:
 				return "Invalid manual instrument note."
 		elif item.type == "drum" and (not _vector(item.get("size"), 0.1, 80.0) or not _vector(item.get("offset"), -1000000.0, 1000000.0)):
 			return "Invalid drum dimensions."
-		elif item.type == "saxophone" and not _number(item.get("pressure"), 0.0, 1.0):
+		elif item.type == "saxophone" and item.has("pressure") and not _number(item.pressure, 0.0, 1.0):
 			return "Invalid saxophone air pressure."
 	return ""
 
@@ -247,8 +245,6 @@ func apply_settings(data: Array) -> String:
 			receiver.pad_bounds = AABB(Vector3(item.offset[0], item.offset[1], item.offset[2]), Vector3(item.size[0], item.size[1], item.size[2]))
 			if receiver.body != null:
 				receiver._rebuild()
-		elif item.type == "saxophone":
-			receiver.pressure = float(item.pressure)
 		error = receiver.set_enabled(item.enabled)
 		if not error.is_empty():
 			changed.emit()

@@ -34,7 +34,7 @@ var volume: HSlider
 var sound: OptionButton
 var sound_info: Label
 var pressure_row: HBoxContainer
-var sax_pressure: HSlider
+var sax_pressure: ProgressBar
 var pressure_value: Label
 var tail_override: CheckBox
 var quiet_threshold: SpinBox
@@ -112,26 +112,18 @@ func _ready() -> void:
 	pressure_row = HBoxContainer.new()
 	layout.add_child(pressure_row)
 	var pressure_label := Label.new()
-	pressure_label.text = "Temporary sax air pressure"
+	pressure_label.text = "Windmill reservoir supply"
 	pressure_row.add_child(pressure_label)
-	sax_pressure = HSlider.new()
+	sax_pressure = ProgressBar.new()
 	sax_pressure.min_value = 0.0
 	sax_pressure.max_value = 1.0
-	sax_pressure.step = 0.01
+	sax_pressure.show_percentage = false
 	sax_pressure.custom_minimum_size.x = 200
 	sax_pressure.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pressure_row.add_child(sax_pressure)
 	pressure_value = Label.new()
 	pressure_value.custom_minimum_size.x = 45
 	pressure_row.add_child(pressure_value)
-	sax_pressure.value_changed.connect(func(value):
-		if instrument != null and instrument.instrument_type == "saxophone":
-			var error: String = instrument.set_pressure(value)
-			if not error.is_empty():
-				app.status.text = error
-				sax_pressure.set_value_no_signal(instrument.pressure)
-			pressure_value.text = "%d%%" % roundi(instrument.pressure * 100.0)
-	)
 	tail_override = CheckBox.new()
 	tail_override.text = "Override quiet-tail settings for this instance"
 	layout.add_child(tail_override)
@@ -498,6 +490,8 @@ func _process(_delta: float) -> void:
 			placing = false
 			app.status.text = "Saxophone placement cancelled: " + error
 	if instrument != null and dialog.visible:
+		if instrument.instrument_type == "saxophone":
+			_update_air_supply()
 		_update_glow_lock()
 		emergence_status.text = "Ocean emergence: " + instrument.emergence.state
 		if instrument.emergence.is_active():
@@ -556,10 +550,8 @@ func update_controls() -> void:
 		notes.select(notes.get_item_index(instrument.manual_note - Mallet.FIRST_NOTE))
 	sound_info.text = "CC0 mallet samples: Versilian Studios / Sam Gossner." if mallet else ("CC0 upright piano samples: FreePats." if piano else ("Original synthesized reed tone (one concert C4)." if saxophone else ("Drum kit recordings: Lars Muldjord / FreePats (CC BY 4.0)." if exists and instrument.instrument_type == "drum_kit" else "Original synthesized drum sound.")))
 	pressure_row.visible = saxophone
-	sax_pressure.editable = saxophone and not app.preview_paused and not app.get_node("Hail").replaying and not app.get_node("OfflineExport").active
 	if saxophone:
-		sax_pressure.set_value_no_signal(instrument.pressure)
-		pressure_value.text = "%d%%" % roundi(instrument.pressure * 100.0)
+		_update_air_supply()
 	octaves.disabled = not available or not pitched
 	notes.disabled = octaves.disabled
 	for button in [view_button, drop_button, place_button]:
@@ -592,6 +584,11 @@ func update_controls() -> void:
 	_update_glow_lock()
 	play_hint.visible = instruments.any_enabled() and not (app.transform_tool != null and app.transform_tool.active)
 	displayed_id = selected_id
+
+
+func _update_air_supply() -> void:
+	sax_pressure.value = instrument.pressure
+	pressure_value.text = "%d%% (shared)" % roundi(instrument.pressure * 100.0) if app.windmill.state.enabled else "No windmill - place one in Windmill..."
 
 
 func _unhandled_input(event: InputEvent) -> void:

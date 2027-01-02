@@ -92,6 +92,11 @@ func _run() -> void:
 	var sax = controls.instrument
 	var expected: Vector3 = preload("res://bonfire.gd").ground_position(scene, beach).position
 	check(sax.global_position.distance_to(expected) < 0.01, "the saxophone is placed at the clicked ground location")
+	var mill = scene.windmill
+	mill.set_process(false)
+	check(mill.place_at(beach).is_empty(), "place the shared windmill reservoir")
+	mill.advance(3.0, 3.0)
+	check(mill.set_parameter("sails_locked", true).is_empty(), "lock the sails after charging")
 	scene.island_controls.enabled.button_pressed = false
 	sax.move_receiver(Vector3(0, 6, 0))
 	sax.global_rotation = Vector3.ZERO
@@ -111,7 +116,19 @@ func _run() -> void:
 			contacts += 1
 	)
 	controls.select_instance(sax.instrument_id)
-	check(controls.pressure_row.visible and controls.sax_pressure.editable and not controls.drop_button.disabled, "instrument controls expose temporary pressure and manual hail")
+	check(controls.pressure_row.visible and controls.sax_pressure is ProgressBar and not controls.drop_button.disabled, "instrument controls show read-only reservoir supply and manual hail")
+	mill.render_frame()
+	check(mill.hoses.has(sax.instrument_id), "the saxophone is visibly connected to the shared reservoir")
+	var hose: Node3D = mill.hoses[sax.instrument_id]
+	var last_segment: MeshInstance3D = hose.get_child(15)
+	var end: Vector3 = last_segment.to_global(Vector3(0, 0.5, 0))
+	check(end.distance_to(sax.to_global(Vector3(-0.9, 6.0, 0))) < 0.001, "the hose reaches the saxophone mouthpiece")
+	sax.move_receiver(sax.global_position + Vector3(3, 0, 0))
+	mill.render_frame()
+	end = last_segment.to_global(Vector3(0, 0.5, 0))
+	check(end.distance_to(sax.to_global(Vector3(-0.9, 6.0, 0))) < 0.001, "the hose follows saxophone movement")
+	sax.move_receiver(sax.global_position - Vector3(3, 0, 0))
+	mill.render_frame()
 	check(sax.launch_points().size() == 1 and sax.launch_points().has(60), "only concert C4 is mapped")
 	check(not sax.key_pressed and not sax.voices[0].playing, "no sound or key action occurs before impact")
 	var audio := AudioEffectCapture.new()
@@ -126,24 +143,28 @@ func _run() -> void:
 	for frame in audio.get_buffer(audio.get_frames_available()):
 		peak = maxf(peak, frame.length())
 	check(peak > 0.0001, "the synthesized saxophone produces actual audio")
-	controls.sax_pressure.value = 0.0
+	var filled: float = mill.state.pressure
+	mill.advance(0.25, mill.wind_strength())
+	check(mill.state.pressure < filled - 0.02, "a real held note draws air from the locked reservoir")
+	mill.advance(20.0, mill.wind_strength())
 	await ticks(5)
-	check(sax.voices[0].stream_paused and sax.key_pressed, "zero pressure silences a held note without releasing its key")
+	check(mill.state.pressure == 0.0 and sax.voices[0].stream_paused and sax.key_pressed, "depleting the reservoir silences a held note without releasing its key")
 	scene._toggle_preview_pause()
 	var held: float = sax.remaining
 	await ticks(3)
 	check(sax.remaining == held and sax.voices[0].stream_paused, "preview pause freezes the held note and audio")
 	scene._toggle_preview_pause()
-	controls.sax_pressure.value = 1.0
+	check(mill.set_parameter("sails_locked", false).is_empty(), "unlock the sails to recharge")
+	mill.advance(3.0, 3.0)
+	check(mill.set_parameter("sails_locked", true).is_empty(), "lock the recharged reservoir")
 	await ticks(3)
-	check(sax.voices[0].volume_db > -50.0 and sax.key_pressed, "restoring pressure resumes the held tone")
+	check(sax.voices[0].volume_db > -50.0 and sax.key_pressed, "recharging the reservoir resumes the held tone")
 	hail.clear()
 	check(not sax.key_pressed and not sax.voices[0].playing, "clearing hail releases the key and stops sound")
-	check(not sax.set_pressure(NAN).is_empty() and not sax.set_pressure(1.1).is_empty(), "invalid pressure is rejected")
-	check(sax.set_pressure(0.0).is_empty() and sax.drop(manual).is_empty(), "drop hail while air pressure is zero")
+	check(mill.set_parameter("enabled", false).is_empty() and sax.drop(manual).is_empty(), "drop hail with the windmill removed")
 	await wait_contacts(2)
-	check(sax.key_pressed and not sax.voices[0].playing, "an impact without air still moves the key but produces no sound")
-	check(sax.set_pressure(1.0).is_empty(), "restore air while the key is held")
+	check(sax.key_pressed and not sax.voices[0].playing and sax.pressure == 0.0, "an impact without a windmill moves the key but produces no sound")
+	check(mill.set_parameter("enabled", true).is_empty(), "reconnect the reservoir while the key is held")
 	await ticks(3)
 	check(not sax.voices[0].stream_paused and sax.voices[0].volume_db > -50.0, "air entering an already-held note starts the tone")
 	hail.clear()
@@ -160,17 +181,22 @@ func _run() -> void:
 	check(score.play().is_empty(), "start MIDI-directed saxophone hail")
 	await wait_contacts(3)
 	check(sax.key_pressed and sax.remaining > 0.9 and sax.remaining <= 1.0, "MIDI impact uses key-held duration, not pedal-extended duration")
+	mill.set_process(true)
+	var before_note: float = mill.state.pressure
 	score.set_paused(true)
 	held = sax.remaining
 	await ticks(3)
 	check(sax.remaining == held and sax.voices[0].stream_paused, "cloud pause freezes the saxophone note")
+	check(sax.air_demand() == 0.0, "a paused cloud does not consume reservoir air")
 	score.set_paused(false)
 	var impact_clock: float = score.clock
 	var deadline := Time.get_ticks_msec() + 10000
 	while sax.key_pressed and Time.get_ticks_msec() < deadline:
 		await ticks(1)
 	check(not sax.key_pressed and score.clock - impact_clock < 1.2 and score.clock - impact_clock > 0.8, "the key releases after its MIDI key-held duration")
+	check(mill.state.pressure < before_note - 0.05, "live MIDI playback depletes the locked reservoir")
 	score.stop()
+	mill.set_process(false)
 	score.source_notes = [{"time": 0.2, "note": 60, "velocity": 100, "channel": 0, "key_duration": 0.0}]
 	score.duration = 0.4
 	score._filter_notes()
@@ -187,28 +213,37 @@ func _run() -> void:
 	score.stop()
 	var settings = preload("res://settings_file.gd").new()
 	var saved: Dictionary = settings._snapshot(scene)
-	check(settings._validate(saved, scene).is_empty(), "saxophone and pressure are valid scene settings")
+	check(settings._validate(saved, scene).is_empty(), "saxophone and shared reservoir are valid scene settings")
 	var bad: Dictionary = saved.duplicate(true)
 	for item in bad.instruments:
 		if item.id == sax.instrument_id:
 			item.pressure = INF
 	check(not settings._validate(bad, scene).is_empty(), "invalid saved pressure is rejected")
-	check(sax.set_pressure(0.35).is_empty() and settings._apply(scene, saved, {}, {}).is_empty(), "scene settings restore the saxophone")
+	var legacy: Dictionary = saved.duplicate(true)
+	for item in legacy.instruments:
+		if item.id == sax.instrument_id:
+			check(not item.has("pressure"), "new settings do not store a temporary saxophone supply")
+			item.pressure = 0.35
+	check(settings._apply(scene, legacy, {}, {}).is_empty(), "older saxophone settings still load")
 	sax = manager.get_instrument(sax.instrument_id)
-	check(is_equal_approx(sax.pressure, 1.0), "the temporary pressure round-trips")
+	check(is_equal_approx(sax.pressure, mill.state.pressure) and mill.state.sails_locked, "old temporary pressure is ignored and the shared reservoir and lock round-trip")
 	hail.clear()
 	var prefix := ProjectSettings.globalize_path("user://sax-test-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var path := prefix + ".json"
 	var capture = scene.take_capture
+	mill.set_process(true)
+	var before_capture: float = mill.state.pressure
 	check(capture.start(path, scene).is_empty(), "start a saxophone performance take")
 	check(sax.drop(manual).is_empty(), "play the saxophone during capture")
 	await wait_contacts(6)
 	await ticks(75)
 	capture.stop()
+	mill.set_process(false)
 	var take = preload("res://take_file.gd").new()
 	var error: String = take.load_take(path, scene)
 	check(error.is_empty(), "a take with saxophone impacts loads: " + error)
 	if error.is_empty():
+		check(mill.state.pressure < before_capture - 0.05 and take.data.performance[0].windmill.sails_locked, "the take captures the locked reservoir while live playing drains it")
 		var pressed_time := -1.0
 		var released_time := -1.0
 		for frame in take.data.performance:

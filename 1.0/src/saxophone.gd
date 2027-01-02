@@ -5,8 +5,12 @@ const LAST_NOTE := 60
 const MANUAL_HOLD := 0.8
 const ATTACK := 0.04
 const RELEASE := 0.08
+const AIR_USE_RATE := 0.12
 
-var pressure := 1.0
+@onready var reservoir = $"../Windmill"
+var pressure: float:
+	get:
+		return float(reservoir.state.pressure) if reservoir.state.enabled else 0.0
 var key: AnimatableBody3D
 var key_visual: MeshInstance3D
 var key_pressed := false
@@ -34,14 +38,13 @@ func set_enabled(value: bool) -> String:
 	return ""
 
 
-func set_pressure(value: float) -> String:
-	if not is_finite(value) or value < 0.0 or value > 1.0:
-		return "Air pressure must be between 0 and 1."
-	if hail_system.preview_paused or hail_system.replaying or get_parent().get_node("OfflineExport").active:
-		return "Resume the preview and stop replay or export before changing air pressure."
-	pressure = value
-	refresh_pause()
-	return ""
+func air_demand() -> float:
+	if not enabled or not note_active or paused or hail_system.replaying:
+		return 0.0
+	var emitter: Node = note_emitter.get_ref() if note_emitter != null else null
+	if had_emitter and (not is_instance_valid(emitter) or emitter.paused):
+		return 0.0
+	return AIR_USE_RATE * envelope
 
 
 func _material(color: Color, metallic: float) -> StandardMaterial3D:

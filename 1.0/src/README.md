@@ -657,8 +657,11 @@ instrument**, then left-click dry, fairly level island ground to place it.
 Esc cancels without adding an instrument; right mouse still flies while choosing
 the spot. Water or unsuitable ground is rejected so you can try another spot.
 Use **View selected** to frame it, then **Drop hail** to strike its
-key. Its temporary air-pressure slider controls the strength of the sustained
-sound; zero pressure is silent. Manual hail holds the key for 0.8 seconds.
+key. Place a windmill through **Windmill...** to supply it with air. All enabled
+saxophones automatically connect to that windmill's reservoir through visible
+leather hoses. The instrument panel shows the shared pressure rather than a
+temporary pressure slider. An absent windmill or empty reservoir is silent;
+hail still moves the key. Manual hail holds the key for 0.8 seconds.
 
 Cloud MIDI can target and calibrate to the saxophone like other instruments,
 but this prototype only accepts concert C4 (MIDI 60); other notes are skipped.
@@ -668,9 +671,17 @@ the 0.8-second manual hold; a zero-length note produces no sustained tone.
 Repeated strikes retrigger the single voice. The timbre is an original,
 synthesized reed-like tone, not a recorded or physically modeled saxophone.
 
-The temporary pressure is saved with scene settings. Performance takes record
-the key movement and live audio for replay. This first-stage instrument is
-independent of the windmill and reservoir; no air hose is connected yet.
+Held notes draw air from the shared reservoir, including the short release
+envelope. Loudness follows reservoir pressure; recharging can resume a still-held
+note. Cloud pause stops that cloud's air demand, and preview pause freezes both
+the instrument and windmill. Disabling or removing a saxophone stops its demand
+and removes its hose. Hoses follow instrument and windmill movement, but are
+visual connections, not terrain-colliding pipes.
+
+Scene settings save the reservoir and sail lock. Older saxophone settings still
+load, but their temporary pressure value is no longer used. Performance takes
+record key movement, reservoir pressure, sail-lock state and live audio for
+replay, without consuming air again.
 
 ### Upright piano
 
@@ -2198,15 +2209,26 @@ The windmill is initially off. Show the island, open **Windmill...**, choose
 cancels. Use the panel to adjust position and heading, or remove the prototype.
 The main **Save as default** and scene JSON retain its state.
 
-The existing weather wind turns the sails and drives a crank and bellows.
-Reservoir pressure rises while the pump supplies air, and falls through a small
-leak. For a simple test, let pressure build, set **Weather wind multiplier** to
-zero, then open the **Test air valve** and watch the pressure gauge drain.
+The existing weather wind turns the sails and drives a crank and bellows. Sail
+speed is proportional to wind strength, and pumping is proportional to sail
+speed. Reservoir pressure rises while supply exceeds the combined demand of
+all enabled saxophones, the small leak, and the **Test air valve**. A full
+reservoir stays at 100%; pressure cannot fall below zero.
+
+To test stored air, let pressure build with the test valve closed. Engage
+**Master lever: lock sails (stop pumping)**, then drop hail on a saxophone or
+play C4 MIDI through it. The visible lever changes position, the sails and
+bellows stop, and stored pressure falls as the saxophone plays even though
+weather wind continues. Unlock the lever to resume pumping. The panel reports
+sail speed, pump rate, instrument demand and reservoir pressure. Several
+saxophones share the same supply, so simultaneous notes drain it faster.
+
 The multiplier represents local wind exposure; it does not change the weather
 itself. Pressure and motion pause with the preview and are captured in
-performance takes. This is a simplified visual and airflow model: the test
-valve is not yet connected to an instrument and produces no sound. Wind
-direction does not yet affect the sails.
+performance takes. Older windmill settings default to unlocked sails. This is
+a simplified visual and airflow model, not a physical pressure/acoustic
+simulation; the test valve itself produces no sound. Wind direction does not
+yet affect the sails.
 
 ### Beach bonfire
 

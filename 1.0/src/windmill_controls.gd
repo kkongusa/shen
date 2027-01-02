@@ -14,6 +14,7 @@ var reading: Label
 var message: Label
 var placing := false
 var refreshing := false
+var sail_lock: CheckBox
 
 
 func _ready() -> void:
@@ -35,8 +36,15 @@ func _ready() -> void:
 	buttons.add_child(remove_button)
 	remove_button.pressed.connect(func(): _report(mill.set_parameter("enabled", false)))
 	var note := Label.new()
-	note.text = "Weather wind turns the sails and pumps air. Open the test valve to release it.\nPrototype only: no instrument or sound is connected yet."
+	note.text = "All enabled saxophones share this reservoir through leather air hoses.\nLock the sails to stop pumping while instruments consume stored air."
 	layout.add_child(note)
+	sail_lock = CheckBox.new()
+	sail_lock.text = "Master lever: lock sails (stop pumping)"
+	layout.add_child(sail_lock)
+	sail_lock.toggled.connect(func(value):
+		if not refreshing:
+			_report(mill.set_parameter("sails_locked", value))
+	)
 	var position_row := _row(layout, "Position X / Y / Z (m)")
 	for axis in 3:
 		var number := SpinBox.new()
@@ -118,8 +126,11 @@ func _refresh() -> void:
 			positions[axis].set_value_no_signal(mill.state.position[axis])
 	place_button.disabled = locked
 	remove_button.disabled = locked or not mill.state.enabled
+	sail_lock.disabled = locked
+	sail_lock.set_pressed_no_signal(mill.state.sails_locked)
 	pressure.value = float(mill.state.pressure) * 100.0
-	reading.text = "Pressure: %.0f%%    Weather wind: %.2f" % [pressure.value, mill.wind_strength()]
+	var speed: float = mill.rotor_speed(mill.wind_strength()) if mill.state.enabled else 0.0
+	reading.text = "Pressure: %.1f%%    Wind: %.2f    Sails: %.2f rad/s\nPump: %.1f%%/s    Instrument demand: %.1f%%/s" % [pressure.value, mill.wind_strength(), speed, speed / mill.ROTATION_RATE * mill.PUMP_RATE * 100.0, mill.air_demand() * 100.0]
 	refreshing = false
 
 

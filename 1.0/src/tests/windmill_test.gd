@@ -129,7 +129,7 @@ func _run() -> void:
 	check(changed_pixels > 100, "the windmill geometry is visible in the rendered scene")
 	mill.show()
 	mill.set_paused(false)
-	for change in [{"pressure": NAN}, {"wind_multiplier": -1.0}, {"angle": INF}, {"air_release": 2.0}, {"position": [0, "bad", 0]}]:
+	for change in [{"pressure": NAN}, {"wind_multiplier": -1.0}, {"angle": INF}, {"air_release": 2.0}, {"position": [0, "bad", 0]}, {"sails_locked": 1}]:
 		var invalid: Dictionary = mill.settings_snapshot()
 		invalid.merge(change, true)
 		check(not Windmill.validate(invalid).is_empty(), "invalid windmill state is rejected: " + str(change))
@@ -142,6 +142,66 @@ func _run() -> void:
 	mill.render_frame()
 	check(mill.state.pressure > 0.3 and mill.state.angle != initial_angle, "wind turns the rotor and builds reservoir pressure")
 	check(not is_equal_approx(mill.bellows_top.position.y, initial_top) and is_equal_approx(mill.rotor.rotation.z, mill.crank.rotation.z), "the bellows and crank follow the rotating sails")
+	var charged: Dictionary = mill.settings_snapshot()
+	mill.state.pressure = 0.0
+	mill.state.angle = 0.0
+	mill.advance(0.5, 0.2)
+	var slow: Dictionary = mill.settings_snapshot()
+	mill.state.pressure = 0.0
+	mill.state.angle = 0.0
+	mill.advance(0.5, 0.4)
+	check(is_equal_approx(mill.state.pressure, slow.pressure * 2.0) and is_equal_approx(mill.state.angle, slow.angle * 2.0), "doubling wind doubles sail rotation and pumping")
+	check(mill.apply_settings(charged).is_empty(), "restore charged reservoir")
+	controls.sail_lock.button_pressed = true
+	var locked: Dictionary = mill.settings_snapshot()
+	mill.advance(1.0, strength)
+	mill.render_frame()
+	check(mill.state.angle == locked.angle and mill.state.pressure < locked.pressure and mill.rotor_speed(strength) == 0.0, "the master lever freezes sails and pumping without removing wind or stored air")
+	check(mill.brake_lever.rotation.z < 0.0, "the visible lever shows the locked position")
+	controls.sail_lock.button_pressed = false
+	mill.advance(1.0, strength)
+	check(mill.state.angle != locked.angle and mill.state.pressure > locked.pressure - 0.02, "unlocking resumes wind-driven rotation and pumping")
+	var manager = scene.get_node("Instruments")
+	var consumers: Array[Node3D] = []
+	for index in 2:
+		var result: Dictionary = manager.create_instrument("saxophone")
+		check(not result.has("error"), "add a shared-reservoir consumer")
+		if result.has("error"):
+			quit(1)
+			return
+		var sax: Node3D = result.instrument
+		sax.move_receiver(mill.global_position + Vector3(8 + index * 3, 0, index * 4))
+		sax.set_physics_process(false)
+		sax.note_active = true
+		sax.remaining = 10.0
+		sax.envelope = 1.0
+		sax.set_key_visual(true)
+		consumers.append(sax)
+	check(mill.set_parameter("sails_locked", true).is_empty(), "lock sails for combined-demand test")
+	var before_demand: float = mill.state.pressure
+	mill.advance(0.5, strength)
+	var expected := before_demand - (0.24 + before_demand * Windmill.LEAK_RATE) * 0.5
+	check(is_equal_approx(mill.state.pressure, expected), "two saxophones deplete one reservoir by their combined demand")
+	mill.render_frame()
+	check(mill.hoses.size() == 2 and consumers[0].pressure == consumers[1].pressure, "both consumers have hoses and receive the same pressure")
+	if not args.is_empty():
+		var target: Vector3 = mill.global_position + Vector3(5, 3, 1)
+		camera.global_position = target + Vector3(12, 8, 22)
+		camera.look_at(target, Vector3.UP)
+		for frame in 5:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0]) == OK, "save connected saxophones and locked windmill for visual inspection")
+	consumers[0].set_enabled(false)
+	check(is_equal_approx(mill.air_demand(), 0.12), "disabled instruments stop consuming air")
+	scene._toggle_preview_pause()
+	check(mill.air_demand() == 0.0, "global pause stops instrument demand")
+	scene._toggle_preview_pause()
+	for sax in consumers:
+		check(manager.remove_instrument(sax.instrument_id).is_empty(), "remove shared-reservoir consumer")
+	mill.render_frame()
+	check(mill.hoses.is_empty() and mill.air_demand() == 0.0, "removing consumers cleans up hoses and demand")
+	controls.sail_lock.button_pressed = false
 	var filled: float = mill.state.pressure
 	controls.fields.wind_multiplier.value = 0.0
 	controls.fields.air_release.value = 1.0
@@ -174,6 +234,8 @@ func _run() -> void:
 	scene.bonfire_controls.placing = false
 	var settings = preload("res://settings_file.gd").new()
 	var saved: Dictionary = settings._snapshot(scene)
+	check(mill.set_parameter("sails_locked", true).is_empty(), "set the master lever before saving")
+	saved = settings._snapshot(scene)
 	check(settings._validate(saved, scene).is_empty(), "scene settings validate the windmill state")
 	var bad: Dictionary = saved.duplicate(true)
 	bad.windmill.pressure = -1.0
@@ -186,15 +248,19 @@ func _run() -> void:
 	performance.capture(0.0, scene)
 	mill.state.pressure = 0.6
 	mill.state.angle = 0.5
+	check(mill.set_parameter("sails_locked", false).is_empty(), "unlock sails during the take")
 	mill.render_frame()
 	performance.capture(1.0, scene)
 	mill.set_parameter("enabled", false)
 	performance.capture(2.0, scene)
 	check(PerformanceTake.validate(performance.frames, 2.0, scene, saved).is_empty(), "recorded windmill samples validate")
-	check(performance.apply_at(0.5, scene).is_empty() and is_equal_approx(mill.state.pressure, 0.4) and is_equal_approx(mill.state.angle, 0.3), "take replay interpolates pressure and rotor motion")
+	check(performance.apply_at(0.5, scene).is_empty() and is_equal_approx(mill.state.pressure, 0.4) and is_equal_approx(mill.state.angle, 0.3) and mill.state.sails_locked, "take replay interpolates pressure and rotor motion while retaining the earlier lever state")
+	check(performance.apply_at(1.0, scene).is_empty() and not mill.state.sails_locked, "take replay restores unlocking at its recorded time")
 	check(performance.apply_at(2.0, scene).is_empty() and not mill.visible, "take replay restores removal")
-	check(performance.apply_at(0.0, scene).is_empty() and mill.visible and is_equal_approx(mill.state.pressure, 0.2), "backward seeking restores the original windmill state")
+	check(performance.apply_at(0.0, scene).is_empty() and mill.visible and is_equal_approx(mill.state.pressure, 0.2) and mill.state.sails_locked, "backward seeking restores the original windmill and locked lever")
 	var legacy: Dictionary = saved.duplicate(true)
+	legacy.windmill.erase("sails_locked")
+	check(settings._apply(scene, legacy, {}, {}).is_empty() and not mill.state.sails_locked, "older windmill settings default to unlocked sails")
 	legacy.erase("windmill")
 	check(settings._apply(scene, legacy, {}, {}).is_empty() and not mill.visible and not mill.replaying, "older scene settings disable the prototype and exit replay")
 	scene.queue_free()

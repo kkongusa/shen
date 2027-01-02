@@ -6,6 +6,7 @@ const Bonfire = preload("res://bonfire.gd")
 const DEFAULTS := {
 	"enabled": false, "position": [0.0, 0.0, 0.0], "heading": 0.0,
 	"wind_multiplier": 1.0, "air_release": 0.0, "pressure": 0.0, "angle": 0.0,
+	"sails_locked": false,
 }
 const PUMP_RATE := 0.18
 const LEAK_RATE := 0.012
@@ -26,6 +27,8 @@ var dark_wood: StandardMaterial3D
 var cloth: StandardMaterial3D
 var iron: StandardMaterial3D
 var gauge_material: StandardMaterial3D
+var brake_lever: Node3D
+var hoses := {}
 
 
 func _ready() -> void:
@@ -35,6 +38,8 @@ func _ready() -> void:
 static func validate(data: Variant) -> String:
 	if not data is Dictionary or not data.get("enabled") is bool:
 		return "Invalid windmill settings."
+	if not data.get("sails_locked", false) is bool:
+		return "Invalid windmill sail lock."
 	if not data.get("position") is Array or data.position.size() != 3:
 		return "Invalid windmill position."
 	for coordinate in data.position:
@@ -65,7 +70,7 @@ func set_parameter(key: String, value: Variant) -> String:
 	var error := _guard()
 	if not error.is_empty():
 		return error
-	if key not in ["enabled", "position", "heading", "wind_multiplier", "air_release"]:
+	if key not in ["enabled", "position", "heading", "wind_multiplier", "air_release", "sails_locked"]:
 		return "Unknown or read-only windmill parameter: " + key
 	var candidate := state.duplicate(true)
 	candidate[key] = value
@@ -108,16 +113,29 @@ func wind_strength() -> float:
 
 
 func _process(delta: float) -> void:
-	if paused or replaying or not state.enabled:
-		return
-	advance(delta, wind_strength())
+	if not paused and not replaying and state.enabled:
+		advance(delta, wind_strength())
 	render_frame()
 
 
+func rotor_speed(wind: float) -> float:
+	return 0.0 if state.sails_locked else wind * ROTATION_RATE
+
+
+func air_demand() -> float:
+	var demand := 0.0
+	for receiver in get_parent().get_node("Instruments").objects:
+		if receiver.instrument_type == "saxophone":
+			demand += receiver.air_demand()
+	return demand
+
+
 func advance(delta: float, wind: float) -> void:
-	state.angle = fposmod(float(state.angle) + wind * ROTATION_RATE * delta, TAU)
+	var speed := rotor_speed(wind)
+	state.angle = fposmod(float(state.angle) + speed * delta, TAU)
 	var pressure: float = state.pressure
-	state.pressure = clampf(pressure + (wind * PUMP_RATE - pressure * (LEAK_RATE + float(state.air_release) * RELEASE_RATE)) * delta, 0.0, 1.0)
+	var pumping := speed / ROTATION_RATE * PUMP_RATE
+	state.pressure = clampf(pressure + (pumping - air_demand() - pressure * (LEAK_RATE + float(state.air_release) * RELEASE_RATE)) * delta, 0.0, 1.0)
 
 
 func set_paused(value: bool) -> void:
@@ -133,6 +151,7 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 	if not error.is_empty():
 		return error
 	state = data.duplicate(true)
+	state.sails_locked = data.get("sails_locked", false)
 	replaying = replay
 	render_frame()
 	changed.emit()
@@ -227,12 +246,21 @@ func _build() -> void:
 	pipe.rotation.z = PI / 2.0
 	_box(self, "PressureGauge", Vector3(0.25, 1.1, 0.08), Vector3(4.5, 1.05, 0.72), iron)
 	gauge_fill = _box(self, "Pressure", Vector3(0.14, 1.0, 0.09), Vector3(4.5, 0.55, 0.78), gauge_material)
+	brake_lever = Node3D.new()
+	brake_lever.name = "SailLockLever"
+	brake_lever.position = Vector3(0.85, 0.85, 0.85)
+	add_child(brake_lever)
+	_box(brake_lever, "LeverArm", Vector3(0.10, 0.8, 0.10), Vector3(0, 0.4, 0), iron)
+	_box(brake_lever, "WoodenGrip", Vector3(0.4, 0.12, 0.15), Vector3(0, 0.8, 0), wood)
 
 
 func render_frame() -> void:
 	visible = state.enabled
 	position = Vector3(state.position[0], state.position[1], state.position[2])
 	rotation.y = deg_to_rad(state.heading)
+	if not state.enabled:
+		for hose in hoses.values():
+			hose.hide()
 	if rotor == null:
 		if not state.enabled:
 			return
@@ -250,3 +278,41 @@ func render_frame() -> void:
 	connecting_rod.basis = Basis(Quaternion(Vector3.UP, (to - from).normalized())) * Basis.from_scale(Vector3(1, from.distance_to(to), 1))
 	gauge_fill.scale.y = maxf(0.001, float(state.pressure))
 	gauge_fill.position.y = 0.55 + float(state.pressure) * 0.5
+	brake_lever.rotation.z = -0.65 if state.sails_locked else 0.65
+	_render_hoses()
+
+
+func _render_hoses() -> void:
+	var instruments = get_parent().get_node("Instruments")
+	var connected := {}
+	for receiver in instruments.objects:
+		if receiver.instrument_type != "saxophone" or not receiver.enabled or not state.enabled:
+			continue
+		var id: String = receiver.instrument_id
+		connected[id] = true
+		if not hoses.has(id):
+			var hose := Node3D.new()
+			hose.name = "ReservoirHose"
+			# Keep plumbing out of instrument/windmill bounds used for picking and cloud fitting.
+			instruments.add_child(hose)
+			for index in 16:
+				_cylinder(hose, "LeatherTube", 0.10, 1.0, Vector3.ZERO, dark_wood)
+			hoses[id] = hose
+		var hose: Node3D = hoses[id]
+		hose.show()
+		var start := to_global(Vector3(4.5, 1.6, 0.75))
+		var end: Vector3 = receiver.to_global(Vector3(-0.9, 6.0, 0))
+		for index in hose.get_child_count():
+			var from := start.lerp(end, float(index) / 16.0) + Vector3.UP * sin(PI * float(index) / 16.0)
+			var to := start.lerp(end, float(index + 1) / 16.0) + Vector3.UP * sin(PI * float(index + 1) / 16.0)
+			var segment: MeshInstance3D = hose.get_child(index)
+			if from.distance_squared_to(to) < 0.000001:
+				segment.hide()
+				continue
+			segment.show()
+			segment.global_position = (from + to) * 0.5
+			segment.global_basis = Basis(Quaternion(Vector3.UP, (to - from).normalized())) * Basis.from_scale(Vector3(1, maxf(0.001, from.distance_to(to)), 1))
+	for id in hoses.keys():
+		if not connected.has(id):
+			hoses[id].queue_free()
+			hoses.erase(id)
