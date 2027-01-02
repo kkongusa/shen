@@ -133,6 +133,55 @@ func _run() -> void:
 	check(changed_pixels > 100, "the windmill geometry is visible in the rendered scene")
 	mill.show()
 	mill.set_paused(false)
+	var unit_state: Dictionary = mill.settings_snapshot()
+	var base_position: Vector3 = mill.global_position
+	var windmill_target := {"kind": "windmill", "id": "windmill", "node": mill, "label": "Windmill"}
+	var unit_bounds: AABB = mill.global_transform * tool.targets.bounds(windmill_target)
+	mill.advance(0.5, 0.3)
+	var unit_flow: Dictionary = mill.settings_snapshot()
+	check(mill.apply_settings(unit_state).is_empty(), "restore the unit-size windmill before resizing")
+	for size in [0.5, 4.0]:
+		check(mill.set_parameter("size_multiplier", size).is_empty() and mill.scale.is_equal_approx(Vector3.ONE * size),
+			"the exact supported size boundary is accepted: " + str(size))
+	controls.fields.size_multiplier.value = 2.5
+	var enlarged: Dictionary = mill.settings_snapshot()
+	var enlarged_bounds: AABB = mill.global_transform * tool.targets.bounds(windmill_target)
+	check(is_equal_approx(mill.state.size_multiplier, 2.5) and mill.scale.is_equal_approx(Vector3.ONE * 2.5)
+		and mill.global_position.is_equal_approx(base_position), "the UI uniformly resizes the complete windmill without moving its base")
+	check(enlarged_bounds.size.distance_to(unit_bounds.size * 2.5) < 0.001,
+		"actual world-space picking bounds grow with the windmill")
+	var enlarged_foundation: MeshInstance3D = mill.get_node("Foundation")
+	check(enlarged_foundation.to_global(Vector3(0, -0.125, 0)).distance_to(base_position) < 0.001,
+		"the enlarged foundation remains seated at the original ground placement")
+	var enlarged_hit: Vector3 = mill.to_global(Vector3(1.2, 0.125, 0))
+	check(tool.targets.pick(enlarged_hit + Vector3.BACK * 8.0, Vector3.FORWARD).get("node") == mill,
+		"picking the enlarged foundation outside its original footprint selects the windmill")
+	mill.advance(0.5, 0.3)
+	check(is_equal_approx(mill.state.pressure, unit_flow.pressure) and is_equal_approx(mill.state.angle, unit_flow.angle),
+		"resizing leaves the same wind-driven pumping, pressure and sail speed")
+	check(mill.apply_settings(enlarged).is_empty(), "restore the enlarged windmill after the airflow comparison")
+	for value in [0.0, 0.49, 4.01, NAN, INF, true, "large"]:
+		check(not mill.set_parameter("size_multiplier", value).is_empty() and mill.settings_snapshot() == enlarged,
+			"invalid sizes are rejected without changing geometry or saved state: " + str(value))
+	tool.open_tool(windmill_target)
+	check(tool.begin_edit("test") and tool.translate_by(Vector3(1, 0, 0)), "move the resized windmill")
+	tool.finish_edit()
+	check(tool.begin_edit("test") and tool.rotate_by(Vector3.UP, 0.4), "rotate the resized windmill")
+	tool.finish_edit()
+	check(is_equal_approx(float(mill.state.heading), rad_to_deg(0.4)) and mill.scale.is_equal_approx(Vector3.ONE * 2.5),
+		"heading extraction uses the resized basis without changing its size")
+	tool.undo()
+	tool.undo()
+	check(mill.global_position.is_equal_approx(base_position) and mill.scale.is_equal_approx(Vector3.ONE * 2.5),
+		"transform undo retains the visual size and returns the windmill to its base")
+	tool.close_tool()
+	if not args.is_empty():
+		camera.global_position = base_position + outward.normalized() * 35.0 + Vector3.UP * 17.5
+		camera.look_at(base_position + Vector3(3.75, 6.25, 0), Vector3.UP)
+		for frame in 5:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png(args[0].get_basename() + "-resized.png") == OK, "save the enlarged windmill for visual inspection")
 	for change in [{"pressure": NAN}, {"wind_multiplier": -1.0}, {"angle": INF}, {"air_release": 2.0}, {"position": [0, "bad", 0]}, {"sails_locked": 1}]:
 		var invalid: Dictionary = mill.settings_snapshot()
 		invalid.merge(change, true)
@@ -189,6 +238,15 @@ func _run() -> void:
 	mill.render_frame()
 	check(mill.hoses.size() == 2 and consumers[0].pressure == consumers[1].pressure, "both consumers have hoses and receive the same pressure")
 	check(mill.manifold != null and mill.outlets.size() == 2, "the manifold has an outlet for each saxophone")
+	for sax in consumers:
+		var hose: Node3D = mill.hoses[sax.instrument_id]
+		var first: MeshInstance3D = hose.get_child(0)
+		var last: MeshInstance3D = hose.get_child(hose.get_child_count() - 1)
+		var outlet: Node3D = mill.outlets[sax.instrument_id]
+		check(first.to_global(Vector3(0, -0.5, 0)).distance_to(outlet.to_global(Vector3(0, 0, 0.35))) < 0.001
+			and last.to_global(Vector3(0, 0.5, 0)).distance_to(sax.air_inlet_position()) < 0.001,
+			"the flexible hose joins the scaled manifold outlet and unchanged instrument inlet")
+		check(is_equal_approx(first.global_basis.x.length(), 1.0), "external hoses retain their world-space thickness")
 	controls.outlet_buttons[consumers[0].instrument_id].button_pressed = false
 	check(consumers[0].pressure == 0.0 and consumers[1].pressure > 0.0 and is_equal_approx(mill.air_demand(), 0.12), "closing one UI outlet isolates only its instrument and demand")
 	check(is_equal_approx(mill.outlets[consumers[0].instrument_id].get_node("ValveHandle").rotation.y, PI / 2.0), "the physical outlet handle shows the closed state")
@@ -210,6 +268,9 @@ func _run() -> void:
 	check(is_equal_approx(mill.air_demand(), 0.12), "disabled instruments stop consuming air")
 	scene._toggle_preview_pause()
 	check(mill.air_demand() == 0.0, "global pause stops instrument demand")
+	controls._refresh()
+	check(not controls.fields.size_multiplier.editable and not mill.set_parameter("size_multiplier", 3.0).is_empty()
+		and is_equal_approx(mill.state.size_multiplier, 2.5), "preview pause locks resizing in the UI and controller")
 	check(not mill.set_outlet_open(consumers[0].instrument_id, true).is_empty() and not mill.outlet_open(consumers[0].instrument_id), "preview pause rejects outlet edits without changing valve state")
 	scene._toggle_preview_pause()
 	for sax in consumers:
@@ -257,6 +318,12 @@ func _run() -> void:
 	check(not settings._validate(bad, scene).is_empty(), "scene settings reject invalid reservoir pressure")
 	check(mill.set_parameter("wind_multiplier", 0.0).is_empty() and settings._apply(scene, saved, {}, {}).is_empty()
 		and mill.state == saved.windmill, "scene settings restore the windmill and its reservoir")
+	var settings_path := ProjectSettings.globalize_path("user://windmill-size-%d-%d.json" % [OS.get_process_id(), Time.get_ticks_usec()])
+	check(settings.export_settings(scene, settings_path).is_empty(), "write an actual scene JSON with the enlarged windmill")
+	check(mill.set_parameter("size_multiplier", 1.0).is_empty() and settings.import_settings(scene, settings_path).is_empty()
+		and is_equal_approx(mill.state.size_multiplier, 2.5) and mill.scale.is_equal_approx(Vector3.ONE * 2.5),
+		"scene JSON round-trip restores the multiplier and actual geometry")
+	check(DirAccess.remove_absolute(settings_path) == OK, "remove the temporary windmill scene JSON")
 	var performance = PerformanceTake.new()
 	mill.state.pressure = 0.2
 	mill.state.angle = 0.1
@@ -264,19 +331,39 @@ func _run() -> void:
 	mill.state.pressure = 0.6
 	mill.state.angle = 0.5
 	check(mill.set_parameter("sails_locked", false).is_empty(), "unlock sails during the take")
+	check(mill.set_parameter("size_multiplier", 3.0).is_empty(), "resize the windmill during the take")
 	mill.render_frame()
 	performance.capture(1.0, scene)
 	mill.set_parameter("enabled", false)
 	performance.capture(2.0, scene)
+	var serialized: Array = JSON.parse_string(JSON.stringify(performance.frames))
+	performance.frames.assign(serialized)
 	check(PerformanceTake.validate(performance.frames, 2.0, scene, saved).is_empty(), "recorded windmill samples validate")
 	check(performance.apply_at(0.5, scene).is_empty() and is_equal_approx(mill.state.pressure, 0.4) and is_equal_approx(mill.state.angle, 0.3) and mill.state.sails_locked, "take replay interpolates pressure and rotor motion while retaining the earlier lever state")
+	check(mill.scale.is_equal_approx(Vector3.ONE * 2.5), "serialized take replay holds the earlier size until the recorded change")
+	controls._refresh()
+	check(not controls.fields.size_multiplier.editable and not mill.set_parameter("size_multiplier", 1.0).is_empty(),
+		"replay locks resizing in the UI and controller")
 	check(performance.apply_at(1.0, scene).is_empty() and not mill.state.sails_locked, "take replay restores unlocking at its recorded time")
+	check(mill.scale.is_equal_approx(Vector3.ONE * 3.0), "take replay restores the resized geometry at its recorded time")
 	check(performance.apply_at(2.0, scene).is_empty() and not mill.visible, "take replay restores removal")
 	check(performance.apply_at(0.0, scene).is_empty() and mill.visible and is_equal_approx(mill.state.pressure, 0.2) and mill.state.sails_locked, "backward seeking restores the original windmill and locked lever")
+	check(mill.scale.is_equal_approx(Vector3.ONE * 2.5), "backward seeking restores the earlier windmill size")
+	var legacy_performance = PerformanceTake.new()
+	legacy_performance.frames.assign(performance.frames.duplicate(true))
+	for frame in legacy_performance.frames:
+		if frame.has("windmill"):
+			frame.windmill.erase("size_multiplier")
+	check(PerformanceTake.validate(legacy_performance.frames, 2.0, scene, saved).is_empty()
+		and legacy_performance.apply_at(0.0, scene).is_empty() and mill.scale.is_equal_approx(Vector3.ONE),
+		"older recorded takes without a size multiplier restore unit-size geometry")
 	var legacy: Dictionary = saved.duplicate(true)
 	legacy.windmill.erase("sails_locked")
 	legacy.windmill.erase("closed_outlets")
-	check(settings._apply(scene, legacy, {}, {}).is_empty() and not mill.state.sails_locked and mill.state.closed_outlets.is_empty(), "older windmill settings default to unlocked sails and open outlets")
+	legacy.windmill.erase("size_multiplier")
+	check(settings._apply(scene, legacy, {}, {}).is_empty() and not mill.state.sails_locked and mill.state.closed_outlets.is_empty()
+		and is_equal_approx(mill.state.size_multiplier, 1.0) and mill.scale.is_equal_approx(Vector3.ONE),
+		"older windmill settings default to unit size, unlocked sails and open outlets")
 	legacy.erase("windmill")
 	check(settings._apply(scene, legacy, {}, {}).is_empty() and not mill.visible and not mill.replaying, "older scene settings disable the prototype and exit replay")
 	scene.queue_free()

@@ -7,6 +7,7 @@ const Instruments = preload("res://instruments.gd")
 const DEFAULTS := {
 	"enabled": false, "position": [0.0, 0.0, 0.0], "heading": 0.0,
 	"wind_multiplier": 1.0, "air_release": 0.0, "pressure": 0.0, "angle": 0.0,
+	"size_multiplier": 1.0,
 	"sails_locked": false,
 	"closed_outlets": [],
 }
@@ -14,6 +15,8 @@ const PUMP_RATE := 0.18
 const LEAK_RATE := 0.012
 const RELEASE_RATE := 0.18
 const ROTATION_RATE := 1.8
+const MIN_SIZE := 0.5
+const MAX_SIZE := 4.0
 
 var state: Dictionary = DEFAULTS.duplicate(true)
 var paused := false
@@ -45,6 +48,8 @@ static func validate(data: Variant) -> String:
 		return "Invalid windmill settings."
 	if not data.get("sails_locked", false) is bool:
 		return "Invalid windmill sail lock."
+	if not _number(data.get("size_multiplier", 1.0), MIN_SIZE, MAX_SIZE):
+		return "Invalid windmill size multiplier."
 	var closed: Variant = data.get("closed_outlets", [])
 	if not closed is Array or closed.size() > Instruments.MAX_INSTRUMENTS:
 		return "Invalid manifold outlet valves."
@@ -83,7 +88,7 @@ func set_parameter(key: String, value: Variant) -> String:
 	var error := _guard()
 	if not error.is_empty():
 		return error
-	if key not in ["enabled", "position", "heading", "wind_multiplier", "air_release", "sails_locked"]:
+	if key not in ["enabled", "position", "heading", "wind_multiplier", "air_release", "sails_locked", "size_multiplier"]:
 		return "Unknown or read-only windmill parameter: " + key
 	var candidate := state.duplicate(true)
 	candidate[key] = value
@@ -185,6 +190,7 @@ func apply_settings(data: Dictionary, replay: bool = false) -> String:
 	if not error.is_empty():
 		return error
 	state = data.duplicate(true)
+	state.size_multiplier = data.get("size_multiplier", 1.0)
 	state.sails_locked = data.get("sails_locked", false)
 	state.closed_outlets = data.get("closed_outlets", []).duplicate()
 	replaying = replay
@@ -304,6 +310,7 @@ func render_frame() -> void:
 	visible = state.enabled
 	position = Vector3(state.position[0], state.position[1], state.position[2])
 	rotation.y = deg_to_rad(state.heading)
+	scale = Vector3.ONE * float(state.size_multiplier)
 	if not state.enabled:
 		for hose in hoses.values():
 			hose.hide()

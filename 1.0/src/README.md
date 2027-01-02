@@ -2321,6 +2321,18 @@ The windmill is initially off. Show the island, open **Windmill...**, choose
 cancels. Use the panel to adjust position and heading, or remove the prototype.
 The main **Save as default** and scene JSON retain its state.
 
+**Size multiplier (visual only)** ranges from 0.5x to 4x; 1x is the original
+size and 2x-3x helps the windmill match larger instruments. It uniformly scales
+the tower, sails, bellows, reservoir and manifold around the placement origin,
+keeping the foundation's bottom at that origin. Move/rotate picking and bounds
+follow the resized geometry. Flexible hoses reconnect to the scaled manifold
+outlets while retaining their world-space thickness and instrument endpoints.
+Size does not change sail speed, pumping, reservoir capacity, leaks or air demand.
+Scenes and recorded takes retain the multiplier; replay restores size changes at
+their recorded frame times, including backward seeking. Older files default to 1x.
+Like the other windmill controls, resizing is locked during preview pause and
+offline replay/rendering.
+
 The existing weather wind turns the sails and drives a crank and bellows. Sail
 speed is proportional to wind strength, and pumping is proportional to sail
 speed. Reservoir pressure rises while supply exceeds the combined demand of

@@ -65,13 +65,14 @@ func _ready() -> void:
 				_report(mill.set_parameter("position", [positions[0].value, positions[1].value, positions[2].value]))
 		)
 	for item in [
+		{"key": "size_multiplier", "label": "Size multiplier (visual only)", "min": mill.MIN_SIZE, "max": mill.MAX_SIZE, "step": 0.1},
 		{"key": "heading", "label": "Rotation (degrees)", "max": 360.0, "step": 1.0},
 		{"key": "wind_multiplier", "label": "Weather wind multiplier (0 = calm)", "max": 3.0, "step": 0.1},
 		{"key": "air_release", "label": "Test air valve (0 = closed)", "max": 1.0, "step": 0.05},
 	]:
 		var key: String = item.key
 		var number := SpinBox.new()
-		number.min_value = 0.0
+		number.min_value = item.get("min", 0.0)
 		number.max_value = item.max
 		number.step = item.step
 		number.custom_minimum_size.x = 120

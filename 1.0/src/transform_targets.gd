@@ -189,7 +189,7 @@ func apply(target: Dictionary, pose: Transform3D, restored: Dictionary = {}) -> 
 			var local: Vector3 = parent.to_local(pose.origin) if parent is Node3D else pose.origin
 			data.position = [local.x, local.y, local.z]
 			var orientation: Basis = parent.global_basis.inverse() * pose.basis if parent is Node3D else pose.basis
-			data.heading = fposmod(rad_to_deg(orientation.get_euler().y), 360.0)
+			data.heading = fposmod(rad_to_deg(orientation.orthonormalized().get_euler().y), 360.0)
 			return node.apply_settings(data)
 		"cloud":
 			var clouds = app.get_node("Clouds")
