@@ -11,6 +11,9 @@ var app: Node
 var rows: Dictionary = {}
 var source_buses: Dictionary = {}
 var routed_players: Dictionary = {}
+var instrument_captures: Dictionary = {}
+var source_limited := false
+var source_sync_pending := false
 var capture: AudioEffectCapture
 var capture_discards := 0
 var monitor_gap := false
@@ -46,7 +49,7 @@ func _ready() -> void:
 	add_child(master_value)
 	warning = Button.new()
 	warning.text = "No clips"
-	warning.tooltip_text = "Red: a peak reached 0 dBFS. Check audio: a stalled frame caused a monitoring gap. Click to reset held peaks and warnings."
+	warning.tooltip_text = "CLIPPED: Master reached 0 dBFS. Source limited: an instrument hit its limiter before Master. Check audio: monitoring missed samples. Click to reset."
 	warning.pressed.connect(reset_peaks)
 	add_child(warning)
 	var details := Button.new()
@@ -68,7 +71,7 @@ func _ready() -> void:
 	var hint := Label.new()
 	hint.custom_minimum_size.x = 420
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.text = "Output sample peaks (dBFS); aim for -6 to -3 on Master.\nYellow: above -1. Red: reached 0. Held peaks persist until reset.\nInstrument meters are after their limiters. Not a true-peak meter."
+	hint.text = "Output sample peaks (dBFS); aim for -6 to -3 on Master.\nCLIP: output reached 0. LIMITED: instrument input reached its limiter's clipping region, even if Master is safe. Lower ensemble gain for that instrument.\nHeld warnings persist until reset. Not a true-peak meter."
 	layout.add_child(hint)
 	var reset := Button.new()
 	reset.text = "Reset peaks and clipping warnings"
@@ -99,6 +102,19 @@ func _bar() -> ProgressBar:
 func _node_added(node: Node) -> void:
 	if node is AudioStreamPlayer or node is AudioStreamPlayer3D:
 		_route_player(node)
+		if not instrument_captures.has(str(node.bus)):
+			for receiver in app.get_node("Hail").receivers():
+				if receiver.audio_bus == str(node.bus):
+					_watch_instrument(str(node.bus))
+					break
+		if source_list != null and not source_sync_pending:
+			source_sync_pending = true
+			_sync_sources_deferred.call_deferred()
+
+
+func _sync_sources_deferred() -> void:
+	source_sync_pending = false
+	_sync_sources()
 
 
 func _route_tree(node: Node) -> void:
@@ -132,8 +148,10 @@ func _sync_sources() -> void:
 			if label.is_empty():
 				label = {"WaterReceiver": "Water splashes", "Drum": "Manual drum"}.get(str(receiver.name), str(receiver.name))
 			sources[receiver.audio_bus] = label
+			_watch_instrument(receiver.audio_bus)
 	for bus in rows.keys():
 		if not sources.has(bus):
+			_remove_instrument_capture(bus)
 			rows[bus].container.queue_free()
 			rows.erase(bus)
 	for bus in sources:
@@ -150,8 +168,75 @@ func _sync_sources() -> void:
 			var value := Label.new()
 			value.custom_minimum_size.x = 200
 			row.add_child(value)
-			rows[bus] = {"container": row, "label": label, "bar": bar, "value": value, "peak": -INF, "clipped": false}
+			rows[bus] = {"container": row, "label": label, "bar": bar, "value": value, "peak": -INF, "clipped": false,
+				"limited": false, "input_peak": -INF}
 		rows[bus].label.text = sources[bus]
+
+
+func _watch_instrument(bus: String) -> void:
+	if instrument_captures.has(bus):
+		return
+	var index := AudioServer.get_bus_index(bus)
+	if index < 0:
+		return
+	for effect_index in AudioServer.get_bus_effect_count(index):
+		var effect := AudioServer.get_bus_effect(index, effect_index)
+		if effect is AudioEffectLimiter:
+			var input := AudioEffectCapture.new()
+			input.buffer_length = 0.5
+			AudioServer.add_bus_effect(index, input, effect_index)
+			instrument_captures[bus] = {"capture": input, "limiter": effect, "discarded": 0}
+			return
+
+
+func _remove_instrument_capture(bus: String) -> void:
+	if not instrument_captures.has(bus):
+		return
+	var index := AudioServer.get_bus_index(bus)
+	if index >= 0:
+		for effect_index in AudioServer.get_bus_effect_count(index):
+			if AudioServer.get_bus_effect(index, effect_index) == instrument_captures[bus].capture:
+				AudioServer.remove_bus_effect(index, effect_index)
+				break
+	instrument_captures.erase(bus)
+
+
+func _sample_peak(input: AudioEffectCapture) -> float:
+	var peak := 0.0
+	var frames := input.get_frames_available()
+	if frames > 0:
+		for frame in input.get_buffer(frames):
+			peak = maxf(peak, maxf(absf(frame.x), absf(frame.y)))
+	return linear_to_db(peak)
+
+
+func _monitor_instruments() -> void:
+	for bus in instrument_captures:
+		var index := AudioServer.get_bus_index(bus)
+		if index < 0 or not rows.has(bus):
+			continue
+		var watched: Dictionary = instrument_captures[bus]
+		var input: AudioEffectCapture = watched.capture
+		var level := _sample_peak(input)
+		var discarded := input.get_discarded_frames()
+		if discarded > watched.discarded:
+			monitor_gap = true
+			monitor_status.text = "Monitoring missed audio during a stalled frame; clipping may have gone undetected. Reset to clear."
+			watched.discarded = discarded
+		if AudioServer.is_bus_mute(index):
+			continue
+		var row: Dictionary = rows[bus]
+		row.input_peak = maxf(row.input_peak, level)
+		var limiter: AudioEffectLimiter = watched.limiter
+		# Godot 4.3 applies makeup gain, then soft clipping, then the ceiling.
+		var threshold := minf(limiter.threshold_db, -limiter.soft_clip_db - (limiter.ceiling_db - limiter.threshold_db))
+		var active := false
+		for effect_index in AudioServer.get_bus_effect_count(index):
+			if AudioServer.get_bus_effect(index, effect_index) == limiter:
+				active = AudioServer.is_bus_effect_enabled(index, effect_index) and not AudioServer.is_bus_bypassing_effects(index)
+				break
+		row.limited = row.limited or (active and level >= threshold)
+		source_limited = source_limited or row.limited
 
 
 func _db_text(value: float) -> String:
@@ -162,10 +247,15 @@ func _display(row: Dictionary, level: float) -> void:
 	row.peak = maxf(row.peak, level)
 	row.clipped = row.clipped or level >= 0.0
 	row.bar.value = maxf(FLOOR_DB, level)
-	var color := CLIP_COLOR if row.clipped else (WARNING_COLOR if level >= WARNING_DB else SAFE_COLOR)
+	var color := CLIP_COLOR if row.clipped or row.limited else (WARNING_COLOR if level >= WARNING_DB else SAFE_COLOR)
 	row.bar.modulate = color
 	row.value.modulate = color
 	row.value.text = "%s | peak %s%s" % [_db_text(level), _db_text(row.peak), " CLIP" if row.clipped else ""]
+	if row.limited:
+		row.value.text += " LIMITED"
+	row.value.tooltip_text = "Output sample peaks (dBFS)."
+	if row.input_peak != -INF:
+		row.value.tooltip_text += "\nPre-limiter held peak: " + _db_text(row.input_peak)
 
 
 func _update_master(level: float) -> void:
@@ -175,8 +265,8 @@ func _update_master(level: float) -> void:
 	master_value.text = _db_text(level)
 	master_value.tooltip_text = "dBFS; held peak: " + _db_text(master_peak)
 	master_bar.modulate = CLIP_COLOR if clipped else (WARNING_COLOR if level >= WARNING_DB else SAFE_COLOR)
-	warning.text = "CLIPPED" if clipped else ("Check audio" if monitor_gap else "No clips")
-	warning.modulate = CLIP_COLOR if clipped else (WARNING_COLOR if monitor_gap else Color.WHITE)
+	warning.text = "CLIPPED" if clipped else ("Source limited" if source_limited else ("Check audio" if monitor_gap else "No clips"))
+	warning.modulate = CLIP_COLOR if clipped or source_limited else (WARNING_COLOR if monitor_gap else Color.WHITE)
 
 
 func _process(delta: float) -> void:
@@ -184,13 +274,9 @@ func _process(delta: float) -> void:
 	if refresh_elapsed >= 0.25:
 		refresh_elapsed = 0.0
 		_sync_sources()
-	var master_linear := 0.0
-	var frames := capture.get_frames_available()
-	if frames > 0:
-		for frame in capture.get_buffer(frames):
-			master_linear = maxf(master_linear, maxf(absf(frame.x), absf(frame.y)))
+	_monitor_instruments()
 	# Capture effects run before the bus fader; source peak queries run after it.
-	var master_db := linear_to_db(master_linear) + AudioServer.get_bus_volume_db(0)
+	var master_db := _sample_peak(capture) + AudioServer.get_bus_volume_db(0)
 	if AudioServer.is_bus_mute(0):
 		master_db = -INF
 	var discarded := capture.get_discarded_frames()
@@ -214,12 +300,18 @@ func reset_peaks() -> void:
 	capture.clear_buffer()
 	master_peak = -INF
 	clipped = false
+	source_limited = false
 	monitor_gap = false
 	capture_discards = capture.get_discarded_frames()
 	monitor_status.text = ""
+	for watched in instrument_captures.values():
+		watched.capture.clear_buffer()
+		watched.discarded = watched.capture.get_discarded_frames()
 	for row in rows.values():
 		row.peak = -INF
 		row.clipped = false
+		row.limited = false
+		row.input_peak = -INF
 		_display(row, -INF)
 	_update_master(-INF)
 
@@ -227,6 +319,8 @@ func reset_peaks() -> void:
 func _exit_tree() -> void:
 	if get_tree().node_added.is_connected(_node_added):
 		get_tree().node_added.disconnect(_node_added)
+	for bus in instrument_captures.keys():
+		_remove_instrument_capture(bus)
 	for reference in routed_players.values():
 		var player: Node = reference.get_ref()
 		if is_instance_valid(player) and player.bus in source_buses.values():

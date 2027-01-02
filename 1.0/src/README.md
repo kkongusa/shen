@@ -54,13 +54,24 @@ including after playback stops or the source window closes. Nothing is muted,
 normalized or turned down automatically. Use the existing source volume controls
 to adjust the mix.
 
+**Source limited** is a separate red warning: an instrument's buffered input
+reached its limiter's soft-clipping or ceiling region before reaching Master.
+This can happen with high ensemble master/instrument gains even when Master is
+below 0 dBFS. **Audio...** marks the affected instrument **LIMITED** and exposes
+its held pre-limiter peak in the value tooltip. Lower that instrument's ensemble
+gain (or the ensemble master gain); its ordinary volume fader is after the limiter
+and cannot undo distortion already introduced there. The warning remains until
+reset, and does not change gain, limiter settings or the sound.
+
 Master detection checks buffered audio samples, including brief peaks between
 UI frames; an explicit warning appears if a long UI stall overflows that buffer.
 Source meters sample the audio buses after gain, spatial attenuation and effects
 (including instrument limiters); they identify loud contributors, but can miss
 very short source transients. This is sample-peak monitoring, not inter-sample
-true-peak measurement, and it cannot identify distortion baked into recordings
-or occurring before a limiter. The monitor is not included in exported movies.
+true-peak measurement. Instrument limiter detection also uses buffered samples,
+with an explicit monitoring-gap warning on overflow. It cannot identify distortion
+already baked into recordings or clipping in external audio hardware. The monitor
+is not included in exported movies.
 
 ## Ocean configuration
 

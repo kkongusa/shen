@@ -81,6 +81,8 @@ func _run() -> void:
 	monitor.reset_peaks()
 	player.play()
 	rain_player.play()
+	await create_timer(0.2).timeout
+	monitor.reset_peaks()
 	await create_timer(0.3).timeout
 	check(monitor.clipped and monitor.master_peak > 0.0, "safe individual sources can still overload their summed master mix")
 	check(not monitor.rows[source_bus].clipped and not monitor.rows[monitor.source_buses.Rain].clipped,
@@ -105,9 +107,66 @@ func _run() -> void:
 		await create_timer(0.4).timeout
 		var bus: String = created.instrument.audio_bus
 		check(monitor.rows.has(bus), "new instruments receive individually named source meters")
+		check(monitor.instrument_captures.has(bus), "instrument input is monitored before its limiter")
+		var clouds = scene.get_node("Clouds")
+		var cloud_index: int = clouds.create_cloud()
+		var emitter = clouds.emitters[cloud_index]
+		var conductor = clouds.conductors[cloud_index]
+		check(emitter.set_target(created.instrument.instrument_id).is_empty(), "route ensemble impact audio to the instrument")
+		emitter.conductor_owner = conductor
+		conductor.master_gain_db = 12.0
+		conductor.instrument_gains_db[created.instrument.instrument_id] = 12.0
+		var instrument = created.instrument
+		var camera: Camera3D = scene.ocean.get_node("Camera")
+		var instrument_tone := _tone()
+		instrument_tone.loop_mode = AudioStreamWAV.LOOP_DISABLED
+		monitor.reset_peaks()
+		check(instrument.play_impact_event({"stream": instrument_tone}, camera.global_position, emitter, true, 9.0, 127),
+			"play an actual instrument voice through the combined ensemble gains")
+		await create_timer(0.3).timeout
+		check(monitor.rows[bus].limited and monitor.rows[bus].input_peak > 0.0
+			and monitor.warning.text == "Source limited" and not monitor.clipped and monitor.master_peak < 0.0,
+			"ensemble limiter distortion is identified even though the post-limiter master never clips")
+		check(monitor.rows[bus].value.text.contains("LIMITED"), "the affected instrument is identified in the source window")
+		instrument.clear_emitter(emitter)
+		await create_timer(0.2).timeout
+		check(monitor.source_limited and monitor.warning.text == "Source limited", "silence retains the source-limiter warning")
+		monitor.reset_peaks()
+		conductor.master_gain_db = -24.0
+		conductor.instrument_gains_db.clear()
+		check(instrument.play_impact_event({"stream": instrument_tone}, camera.global_position, emitter, true, 9.0, 127),
+			"play a reduced-gain ensemble voice")
+		await create_timer(0.3).timeout
+		check(not monitor.source_limited and not monitor.rows[bus].limited and not monitor.clipped,
+			"reset and reduced ensemble gain clear the warning without changing the limiter")
+		instrument.clear_emitter(emitter)
+		await create_timer(0.2).timeout
+		monitor.reset_peaks()
+		conductor.master_gain_db = 12.0
+		conductor.instrument_gains_db[instrument.instrument_id] = 12.0
+		monitor.set_process(false)
+		check(instrument.play_impact_event({"stream": instrument_tone}, camera.global_position, emitter, true, 9.0, 127),
+			"play a short ensemble burst between monitoring updates")
+		await create_timer(0.08).timeout
+		instrument.clear_emitter(emitter)
+		await create_timer(0.08).timeout
+		monitor.set_process(true)
+		await create_timer(0.1).timeout
+		check(monitor.source_limited and not monitor.clipped, "buffered instrument input catches limiting between UI updates")
+		monitor.reset_peaks()
+		AudioServer.set_bus_mute(AudioServer.get_bus_index(bus), true)
+		check(instrument.play_impact_event({"stream": instrument_tone}, camera.global_position, emitter, true, 9.0, 127),
+			"play a muted ensemble voice")
+		await create_timer(0.2).timeout
+		check(not monitor.source_limited and not monitor.clipped, "muted instrument input does not report audible limiting")
+		instrument.clear_emitter(emitter)
+		AudioServer.set_bus_mute(AudioServer.get_bus_index(bus), false)
+		emitter.conductor_owner = null
+		clouds.delete_cloud(cloud_index)
 		check(scene.instruments.remove_instrument(created.instrument.instrument_id).is_empty(), "remove the dynamic instrument")
 		await create_timer(0.4).timeout
 		check(not monitor.rows.has(bus), "removed instruments do not leave stale meters")
+		check(not monitor.instrument_captures.has(bus), "removed instruments do not leave stale input captures")
 	monitor.dialog.popup_centered_clamped(Vector2i(640, 480))
 	await create_timer(0.2).timeout
 	check(monitor.dialog.size.x <= root.size.x and monitor.dialog.size.y <= root.size.y,
